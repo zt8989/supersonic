@@ -8,7 +8,11 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import java.io.Serializable;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * 大模型连接配置。apiKey 输出侧始终缺位：REST 模型列表与 MCP 任何响应都不回显秘钥（owner #59 决议）， 前端编辑表单因此拿不到原值——updateChatModel
@@ -29,7 +33,6 @@ public class ChatModelConfig implements Serializable {
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private Integer id;
     private String modelName;
-    private String apiVersion;
     private Double temperature = 0.0d;
     /** 单次大模型请求的超时时间（秒），即「模型管理 → 编辑大模型」里的“超时时间(秒)”，默认 60 */
     private Long timeOut = 60L;
@@ -45,6 +48,21 @@ public class ChatModelConfig implements Serializable {
     private Boolean enableSearch = false;
     private Boolean jsonFormat = false;
     private String jsonFormatType = "json_schema";
+    /**
+     * 可选思考强度多选（模型管理页配置）。候选值见 {@link #THINKING_LEVEL_CANDIDATES}；
+     * 为空/未配置 = 该模型不启用思考强度选项，助理侧不展示思考强度下拉。随 config 持久化于 s2_chat_model.config JSON。
+     */
+    private List<String> thinkingLevels;
+    /**
+     * 本次调用生效的思考强度（运行期由助理的 ChatApp.thinkingLevel 注入），仅传递给底层模型，不持久化。
+     * 取值约定：OpenAI 兼容接口映射为 reasoning_effort（langchain4j 1.0.1 原生支持）。
+     */
+    @JsonIgnore
+    private String reasoningEffort;
+
+    /** 思考强度候选值：off=关闭思考；low/medium/high=思考力度 */
+    public static final List<String> THINKING_LEVEL_CANDIDATES =
+            Arrays.asList("off", "low", "medium", "high");
 
     public String keyDecrypt() {
         return AESEncryptionUtil.aesDecryptECB(getApiKey());

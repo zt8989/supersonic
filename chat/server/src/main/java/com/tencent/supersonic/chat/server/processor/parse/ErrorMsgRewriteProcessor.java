@@ -7,7 +7,7 @@ import com.tencent.supersonic.common.util.ChatAppManager;
 import com.tencent.supersonic.headless.api.pojo.response.ParseResp;
 import com.tencent.supersonic.headless.server.utils.ModelConfigHelper;
 import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.model.chat.ChatLanguageModel;
+import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.input.Prompt;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.model.output.Response;
@@ -77,9 +77,10 @@ public class ErrorMsgRewriteProcessor implements ParseResultProcessor {
 
         Prompt prompt = PromptTemplate.from(chatApp.getPrompt()).apply(variables);
         try {
-            ChatLanguageModel chatLanguageModel =
+            ChatModel chatLanguageModel =
                     ModelProvider.getChatModel(ModelConfigHelper.getChatModelConfig(chatApp));
-            Response<AiMessage> response = chatLanguageModel.generate(prompt.toUserMessage());
+            Response<AiMessage> response = Response.from(
+                    chatLanguageModel.chat(prompt.toUserMessage()).aiMessage());
             String rewrittenMsg = response.content().text();
             parseContext.getResponse().setErrorMsg(rewrittenMsg);
             keyPipelineLog.info("ErrorMessageProcessor modelReq:\n{} \nmodelResp:\n{}",

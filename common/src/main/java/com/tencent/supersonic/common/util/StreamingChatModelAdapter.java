@@ -1,21 +1,19 @@
 package com.tencent.supersonic.common.util;
 
 import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.model.StreamingResponseHandler;
-import dev.langchain4j.model.chat.ChatLanguageModel;
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
-import dev.langchain4j.model.output.Response;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.StringUtils;
 
-import java.util.List;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * 把流式大模型（{@link StreamingChatLanguageModel}）适配成同步 {@link ChatLanguageModel}，
+ * 把流式大模型（{@link StreamingChatModel}）适配成同步 {@link ChatModel}，
  * 并把超时语义从「整个请求一刀切」改为「空闲超时」：
  *
  * <ul>
@@ -27,8 +25,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * </ul>
  *
  * <p>
- * 聚合所有数据块还原完整回复，行为与同步版等价。langchain4j 0.36.2 的流式模型没有暴露底层 HTTP 连接的取消句柄（openai4j ResponseHandle
- * 未透出），因此取消是尽力而为：停止等待、忽略后续回调， 底层连接在服务端流结束后由 HTTP 客户端自行回收。
+ * 聚合所有数据块还原完整回复，行为与同步版等价。langchain4j 1.0.1 的流式模型没有暴露底层 HTTP 连接的取消句柄，
+ * 因此取消是尽力而为：停止等待、忽略后续回调， 底层连接在服务端流结束后由 HTTP 客户端自行回收。
  * </p>
  *
  * <p>
@@ -36,16 +34,16 @@ import java.util.concurrent.atomic.AtomicReference;
  * </p>
  */
 @Slf4j
-public class StreamingChatLanguageModelAdapter implements ChatLanguageModel {
+public class StreamingChatModelAdapter implements ChatModel {
 
-    private final StreamingChatLanguageModel streamingModel;
+    private final StreamingChatModel streamingModel;
     private final long firstChunkTimeoutMs;
     private final long idleTimeoutMs;
     /** 流式阶段回调（首包/增量/完成/失败，如向前端转发标准事件），可为 null */
     private final StreamingCallback callback;
 
     /**
-     * 流式阶段回调：把 langchain4j 的数据块事件转发给上层（如 SSE 标准事件流）。 langchain4j 0.36.2
+     * 流式阶段回调：把 langchain4j 的数据块事件转发给上层（如 SSE 标准事件流）。 langchain4j 1.0.1
      * 只透出正文增量（delta.content），reasoning_content 不可见， 因此上层据此只能产生 message_* 事件；thinking_* 事件由上层在拿到
      * provider 推理信号时另行触发。
      */
@@ -63,7 +61,7 @@ public class StreamingChatLanguageModelAdapter implements ChatLanguageModel {
         default void onError(Throwable t) {}
     }
 
-    public StreamingChatLanguageModelAdapter(StreamingChatLanguageModel streamingModel,
+    public StreamingChatModelAdapter(StreamingChatModel streamingModel,
             long firstChunkTimeoutMs, long idleTimeoutMs, StreamingCallback callback) {
         this.streamingModel = streamingModel;
         this.firstChunkTimeoutMs = firstChunkTimeoutMs;
@@ -72,11 +70,11 @@ public class StreamingChatLanguageModelAdapter implements ChatLanguageModel {
     }
 
     @Override
-    public Response<AiMessage> generate(List<ChatMessage> messages) {
+    public ChatResponse chat(ChatRequest request) {
         CallState state = new CallState();
-        streamingModel.generate(messages, new StreamingResponseHandler<AiMessage>() {
+        streamingModel.chat(request.messages(), new StreamingChatResponseHandler() {
             @Override
-            public void onNext(String token) {
+            public void onPartialResponse(String token) {
                 if (state.cancelled.get()) {
                     return;
                 }
@@ -93,15 +91,16 @@ public class StreamingChatLanguageModelAdapter implements ChatLanguageModel {
             }
 
             @Override
-            public void onComplete(Response<AiMessage> response) {
+            public void onCompleteResponse(ChatResponse response) {
                 if (state.cancelled.get()) {
                     return;
                 }
-                if (response != null && response.content() != null
-                        && StringUtils.isNotBlank(response.content().text())) {
+                if (response != null && response.aiMessage() != null
+                        && response.aiMessage().text() != null) {
                     state.result.set(response);
                 } else {
-                    state.result.set(Response.from(AiMessage.from(state.aggregate.toString())));
+                    state.result.set(ChatResponse.builder()
+                            .aiMessage(AiMessage.from(state.aggregate.toString())).build());
                 }
                 if (callback != null) {
                     safeCallback(callback::onCompleted);
@@ -137,9 +136,10 @@ public class StreamingChatLanguageModelAdapter implements ChatLanguageModel {
             throw new RuntimeException("streaming model call failed: " + failure.getMessage(),
                     failure);
         }
-        Response<AiMessage> response = state.result.get();
-        if (response == null || response.content() == null) {
-            return Response.from(AiMessage.from(state.aggregate.toString()));
+        ChatResponse response = state.result.get();
+        if (response == null || response.aiMessage() == null) {
+            return ChatResponse.builder()
+                    .aiMessage(AiMessage.from(state.aggregate.toString())).build();
         }
         return response;
     }
@@ -198,7 +198,7 @@ public class StreamingChatLanguageModelAdapter implements ChatLanguageModel {
         final StringBuilder aggregate = new StringBuilder();
         final AtomicBoolean firstChunkFired = new AtomicBoolean(false);
         final AtomicBoolean cancelled = new AtomicBoolean(false);
-        final AtomicReference<Response<AiMessage>> result = new AtomicReference<>();
+        final AtomicReference<ChatResponse> result = new AtomicReference<>();
         final AtomicReference<Throwable> error = new AtomicReference<>();
         volatile boolean done;
         volatile boolean firstChunkReceived;

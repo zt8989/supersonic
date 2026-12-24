@@ -9,7 +9,7 @@ import com.tencent.supersonic.headless.chat.ChatQueryContext;
 import com.tencent.supersonic.headless.chat.knowledge.EmbeddingResult;
 import com.tencent.supersonic.headless.chat.knowledge.MetaEmbeddingService;
 import com.tencent.supersonic.headless.chat.knowledge.helper.HanlpHelper;
-import dev.langchain4j.model.chat.ChatLanguageModel;
+import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.input.Prompt;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.provider.ModelProvider;
@@ -171,8 +171,8 @@ public class EmbeddingMatchStrategy extends BatchMatchStrategy<EmbeddingResult> 
                 chatModelConfig = chatQueryContext.getRequest().getChatAppConfig()
                         .get("REWRITE_MULTI_TURN").getChatModelConfig();
             }
-            ChatLanguageModel chatLanguageModel = ModelProvider.getChatModel(chatModelConfig);
-            String response = chatLanguageModel.generate(prompt.toUserMessage().singleText());
+            ChatModel chatLanguageModel = ModelProvider.getChatModel(chatModelConfig);
+            String response = chatLanguageModel.chat(prompt.toUserMessage().singleText());
 
             if (StringUtils.isBlank(response)) {
                 results.clear();

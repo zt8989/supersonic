@@ -10,7 +10,7 @@ import com.tencent.supersonic.common.util.ChatAppManager;
 import com.tencent.supersonic.headless.chat.parser.ParserConfig;
 import com.tencent.supersonic.headless.chat.query.llm.s2sql.LLMReq;
 import com.tencent.supersonic.headless.chat.query.llm.s2sql.LLMResp;
-import dev.langchain4j.model.chat.ChatLanguageModel;
+import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.input.Prompt;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.model.output.structured.Description;
@@ -108,7 +108,7 @@ public class OnePassSCSqlGenStrategy extends SqlGenStrategy {
             chatModelConfig
                     .setJsonFormatType(parserConfig.getParameterValue(PARSER_FORMAT_JSON_TYPE));
         }
-        ChatLanguageModel chatLanguageModel =
+        ChatModel chatLanguageModel =
                 getChatLanguageModel(chatModelConfig, llmReq.getQueryId());
         SemanticSqlExtractor extractor =
                 AiServices.create(SemanticSqlExtractor.class, chatLanguageModel);

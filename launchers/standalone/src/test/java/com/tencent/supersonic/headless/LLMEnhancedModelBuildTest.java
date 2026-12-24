@@ -12,8 +12,6 @@ import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.service.ChatModelService;
 import com.tencent.supersonic.util.DataUtils;
 import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.model.chat.ChatLanguageModel;
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.provider.ModelFactory;
@@ -72,12 +70,19 @@ public class LLMEnhancedModelBuildTest extends BaseApplication {
     public void setUp() {
         ModelProvider.add(TEST_PROVIDER, new ModelFactory() {
             @Override
-            public ChatLanguageModel createChatModel(ChatModelConfig modelConfig) {
-                return messages -> Response.from(AiMessage.from(LLM_MODEL_SCHEMA_JSON));
+            public dev.langchain4j.model.chat.ChatModel createChatModel(ChatModelConfig modelConfig) {
+                return new dev.langchain4j.model.chat.ChatModel() {
+                    @Override
+                    public dev.langchain4j.model.chat.response.ChatResponse chat(
+                            dev.langchain4j.model.chat.request.ChatRequest request) {
+                        return dev.langchain4j.model.chat.response.ChatResponse.builder()
+                                .aiMessage(AiMessage.from(LLM_MODEL_SCHEMA_JSON)).build();
+                    }
+                };
             }
 
             @Override
-            public StreamingChatLanguageModel createChatStreamingModel(
+            public dev.langchain4j.model.chat.StreamingChatModel createChatStreamingModel(
                     ChatModelConfig modelConfig) {
                 throw new UnsupportedOperationException("Not supported yet.");
             }
@@ -168,8 +173,8 @@ public class LLMEnhancedModelBuildTest extends BaseApplication {
         }
     }
 
-    private void recreateChatModel(ChatModel existing) {
-        ChatModel restored = new ChatModel();
+    private void recreateChatModel(com.tencent.supersonic.common.config.ChatModel existing) {
+        com.tencent.supersonic.common.config.ChatModel restored = new com.tencent.supersonic.common.config.ChatModel();
         restored.setName(existing.getName());
         restored.setDescription(existing.getDescription());
         restored.setConfig(existing.getConfig());

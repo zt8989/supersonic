@@ -7,6 +7,7 @@ import com.tencent.supersonic.common.persistence.dataobject.ChatModelDO;
 import com.tencent.supersonic.common.persistence.mapper.ChatModelMapper;
 import com.tencent.supersonic.common.pojo.ChatModelConfig;
 import com.tencent.supersonic.common.pojo.User;
+import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
 import com.tencent.supersonic.common.service.ChatModelService;
 import com.tencent.supersonic.common.util.JsonUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -45,6 +46,7 @@ public class ChatModelServiceImpl extends ServiceImpl<ChatModelMapper, ChatModel
 
     @Override
     public ChatModel createChatModel(ChatModel chatModel, User user) {
+        checkThinkingLevels(chatModel);
         ChatModelDO chatModelDO = convert(chatModel);
         chatModelDO.setCreatedBy(user.getName());
         chatModelDO.setCreatedAt(new Date());
@@ -64,6 +66,7 @@ public class ChatModelServiceImpl extends ServiceImpl<ChatModelMapper, ChatModel
 
     @Override
     public ChatModel updateChatModel(ChatModel chatModel, User user) {
+        checkThinkingLevels(chatModel);
         // REST/MCP 不回显 apiKey，前端无法携带原值：空/缺位 apiKey = 沿用库内原值，仅非空才覆盖
         if (chatModel.getConfig() != null
                 && StringUtils.isBlank(chatModel.getConfig().getApiKey())) {
@@ -88,6 +91,27 @@ public class ChatModelServiceImpl extends ServiceImpl<ChatModelMapper, ChatModel
         }
         updateById(chatModelDO);
         return chatModel;
+    }
+
+    /**
+     * 校验可选思考强度取值必须属于候选集合（off/low/medium/high），重复值去重、顺序按配置保留。
+     */
+    private void checkThinkingLevels(ChatModel chatModel) {
+        ChatModelConfig config = chatModel.getConfig();
+        if (config == null || config.getThinkingLevels() == null) {
+            return;
+        }
+        List<String> invalid = config.getThinkingLevels().stream()
+                .filter(level -> !ChatModelConfig.THINKING_LEVEL_CANDIDATES.contains(level))
+                .collect(Collectors.toList());
+        if (!invalid.isEmpty()) {
+            throw new InvalidArgumentException(String.format(
+                    "可选思考强度取值不合法：%s，候选值%s", invalid,
+                    ChatModelConfig.THINKING_LEVEL_CANDIDATES));
+        }
+        // 去重
+        config.setThinkingLevels(config.getThinkingLevels().stream().distinct()
+                .collect(Collectors.toList()));
     }
 
     @Override

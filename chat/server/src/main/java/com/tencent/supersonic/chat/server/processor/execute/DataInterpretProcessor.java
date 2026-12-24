@@ -12,9 +12,10 @@ import com.tencent.supersonic.common.pojo.enums.AppModule;
 import com.tencent.supersonic.common.util.ChatAppManager;
 import com.tencent.supersonic.common.util.ContextUtils;
 import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.model.StreamingResponseHandler;
-import dev.langchain4j.model.chat.ChatLanguageModel;
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.input.Prompt;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.model.output.Response;
@@ -25,6 +26,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -91,19 +93,19 @@ public class DataInterpretProcessor implements ExecuteResultProcessor {
 
         Prompt prompt = PromptTemplate.from(chatApp.getPrompt()).apply(variable);
         if (executeContext.getRequest().isStreamingResult()) {
-            StreamingChatLanguageModel chatLanguageModel =
+            StreamingChatModel chatLanguageModel =
                     ModelProvider.getChatStreamingModel(chatApp.getChatModelConfig());
             final Long queryId = executeContext.getRequest().getQueryId();
             resultCache.put(queryId, new StringBuffer(tip));
-            chatLanguageModel.generate(prompt.toUserMessage(),
-                    new StreamingResponseHandler<AiMessage>() {
+            chatLanguageModel.chat(List.of(prompt.toUserMessage()),
+                    new StreamingChatResponseHandler() {
                         @Override
-                        public void onNext(String token) {
+                        public void onPartialResponse(String token) {
                             resultCache.get(queryId).append(token);
                         }
 
                         @Override
-                        public void onComplete(Response<AiMessage> response) {
+                        public void onCompleteResponse(ChatResponse response) {
                             ChatQueryRepository chatQueryRepository =
                                     ContextUtils.getBean(ChatQueryRepository.class);
                             ChatQueryDO chatQueryDO = chatQueryRepository.getChatQueryDO(queryId);
@@ -122,9 +124,10 @@ public class DataInterpretProcessor implements ExecuteResultProcessor {
                         }
                     });
         } else {
-            ChatLanguageModel chatLanguageModel =
+            ChatModel chatLanguageModel =
                     ModelProvider.getChatModel(chatApp.getChatModelConfig());
-            Response<AiMessage> response = chatLanguageModel.generate(prompt.toUserMessage());
+            Response<AiMessage> response = Response.from(
+                    chatLanguageModel.chat(prompt.toUserMessage()).aiMessage());
             String anwser = response.content().text();
             keyPipelineLog.info("DataInterpretProcessor modelReq:\n{} \nmodelResp:\n{}",
                     prompt.text(), anwser);

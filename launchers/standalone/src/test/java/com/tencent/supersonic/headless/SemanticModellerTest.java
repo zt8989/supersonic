@@ -22,7 +22,7 @@ import java.util.Map;
 @TestPropertySource(properties = {"s2.model.building.exemplars.enabled = false"})
 public class SemanticModellerTest extends BaseTest {
 
-    private LLMConfigUtils.LLMType llmType = LLMConfigUtils.LLMType.OLLAMA_LLAMA3;
+    private LLMConfigUtils.LLMType llmType = LLMConfigUtils.LLMType.OPENAI_GPT;
 
     @Autowired
     private ModelService modelService;
