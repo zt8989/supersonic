@@ -26,52 +26,44 @@ public class ChatModelParameters {
     public static final Parameter CHAT_MODEL_API_KEY = new Parameter("apiKey", "", "ApiKey", "",
             "password", MODULE_NAME, null, getApiKeyDependency());
 
-    public static final Parameter CHAT_MODEL_API_VERSION = new Parameter("apiVersion", "2024-02-01",
-            "ApiVersion", "", "string", MODULE_NAME, null, getApiVersionDependency());
-
     public static final Parameter CHAT_MODEL_TEMPERATURE =
             new Parameter("temperature", "0.0", "Temperature", "", "slider", MODULE_NAME);
 
     public static final Parameter CHAT_MODEL_TIMEOUT =
             new Parameter("timeOut", "60", "超时时间(秒)", "", "number", MODULE_NAME);
 
+    /**
+     * 可选思考强度多选：候选 off/low/medium/high；为空表示该模型不启用思考强度选项， 助理编辑页不展示思考强度下拉。以数组形式落在
+     * ChatModelConfig.thinkingLevels。
+     */
+    public static final Parameter CHAT_MODEL_THINKING_LEVELS =
+            new Parameter("thinkingLevels", "", "可选思考强度", "为空表示不启用思考强度选项", "multiList", MODULE_NAME,
+                    ChatModelConfig.THINKING_LEVEL_CANDIDATES);
+
     public static List<Parameter> getParameters() {
         return Lists.newArrayList(CHAT_MODEL_PROVIDER, CHAT_MODEL_BASE_URL, CHAT_MODEL_API_KEY,
-                CHAT_MODEL_NAME, CHAT_MODEL_API_VERSION, CHAT_MODEL_TEMPERATURE,
-                CHAT_MODEL_TIMEOUT);
+                CHAT_MODEL_NAME, CHAT_MODEL_TEMPERATURE, CHAT_MODEL_TIMEOUT,
+                CHAT_MODEL_THINKING_LEVELS);
     }
 
     private static List<String> getCandidateProviders() {
-        return Lists.newArrayList(OpenAiModelFactory.PROVIDER, OllamaModelFactory.PROVIDER,
-                DifyModelFactory.PROVIDER);
+        return Lists.newArrayList(OpenAiModelFactory.PROVIDER);
     }
 
     private static List<Parameter.Dependency> getBaseUrlDependency() {
         return getDependency(CHAT_MODEL_PROVIDER.getName(), getCandidateProviders(),
-                ImmutableMap.of(OpenAiModelFactory.PROVIDER, OpenAiModelFactory.DEFAULT_BASE_URL,
-                        OllamaModelFactory.PROVIDER, OllamaModelFactory.DEFAULT_BASE_URL,
-                        DifyModelFactory.PROVIDER, DifyModelFactory.DEFAULT_BASE_URL));
+                ImmutableMap.of(OpenAiModelFactory.PROVIDER, OpenAiModelFactory.DEFAULT_BASE_URL));
     }
 
     private static List<Parameter.Dependency> getApiKeyDependency() {
         return getDependency(CHAT_MODEL_PROVIDER.getName(),
-                Lists.newArrayList(OpenAiModelFactory.PROVIDER, DifyModelFactory.PROVIDER),
-                ImmutableMap.of(OpenAiModelFactory.PROVIDER,
-                        ModelProvider.DEMO_CHAT_MODEL.getApiKey(), DifyModelFactory.PROVIDER,
-                        ModelProvider.DEMO_CHAT_MODEL.getApiKey()));
-    }
-
-    private static List<Parameter.Dependency> getApiVersionDependency() {
-        return getDependency(CHAT_MODEL_PROVIDER.getName(),
-                Lists.newArrayList(OpenAiModelFactory.PROVIDER), ImmutableMap
-                        .of(OpenAiModelFactory.PROVIDER, OpenAiModelFactory.DEFAULT_API_VERSION));
+                Lists.newArrayList(OpenAiModelFactory.PROVIDER), ImmutableMap.of(
+                        OpenAiModelFactory.PROVIDER, ModelProvider.DEMO_CHAT_MODEL.getApiKey()));
     }
 
     private static List<Parameter.Dependency> getModelNameDependency() {
-        return getDependency(CHAT_MODEL_PROVIDER.getName(), getCandidateProviders(),
-                ImmutableMap.of(OpenAiModelFactory.PROVIDER, OpenAiModelFactory.DEFAULT_MODEL_NAME,
-                        OllamaModelFactory.PROVIDER, OllamaModelFactory.DEFAULT_MODEL_NAME,
-                        DifyModelFactory.PROVIDER, DifyModelFactory.DEFAULT_MODEL_NAME));
+        return getDependency(CHAT_MODEL_PROVIDER.getName(), getCandidateProviders(), ImmutableMap
+                .of(OpenAiModelFactory.PROVIDER, OpenAiModelFactory.DEFAULT_MODEL_NAME));
     }
 
     private static List<Parameter.Dependency> getEndpointDependency() {

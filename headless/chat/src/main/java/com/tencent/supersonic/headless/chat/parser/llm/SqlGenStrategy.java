@@ -1,12 +1,12 @@
 package com.tencent.supersonic.headless.chat.parser.llm;
 
 import com.tencent.supersonic.common.pojo.ChatModelConfig;
-import com.tencent.supersonic.common.util.StreamingChatLanguageModelAdapter;
+import com.tencent.supersonic.common.util.StreamingChatModelAdapter;
 import com.tencent.supersonic.headless.chat.parser.ParserConfig;
 import com.tencent.supersonic.headless.chat.query.llm.s2sql.LLMReq;
 import com.tencent.supersonic.headless.chat.query.llm.s2sql.LLMResp;
-import dev.langchain4j.model.chat.ChatLanguageModel;
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.provider.ModelProvider;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,7 +28,7 @@ public abstract class SqlGenStrategy implements InitializingBean {
     @Autowired
     protected ParserConfig parserConfig;
 
-    protected ChatLanguageModel getChatLanguageModel(ChatModelConfig modelConfig) {
+    protected ChatModel getChatLanguageModel(ChatModelConfig modelConfig) {
         return getChatLanguageModel(modelConfig, null);
     }
 
@@ -38,15 +38,15 @@ public abstract class SqlGenStrategy implements InitializingBean {
      *
      * @param queryId 当前解析的问题 id，用于关联首包监听器；可为 null（无 SSE 订阅时事件自然丢弃）
      */
-    protected ChatLanguageModel getChatLanguageModel(ChatModelConfig modelConfig, Long queryId) {
+    protected ChatModel getChatLanguageModel(ChatModelConfig modelConfig, Long queryId) {
         boolean streamingEnabled =
                 Boolean.parseBoolean(parserConfig.getParameterValue(PARSER_LLM_STREAMING_ENABLE));
         if (streamingEnabled) {
-            StreamingChatLanguageModel streamingModel =
+            StreamingChatModel streamingModel =
                     ModelProvider.getChatStreamingModelIfSupported(modelConfig);
             if (streamingModel != null) {
                 long idleTimeoutMs = resolveIdleTimeoutMs();
-                return new StreamingChatLanguageModelAdapter(streamingModel, idleTimeoutMs,
+                return new StreamingChatModelAdapter(streamingModel, idleTimeoutMs,
                         idleTimeoutMs, streamCallbackFor(queryId));
             }
         }
@@ -58,8 +58,8 @@ public abstract class SqlGenStrategy implements InitializingBean {
      * message_end，流异常结束发 error（带真实原因）。 langchain4j 0.36.2 不透出 reasoning_content，thinking_*
      * 事件由监听器接口保留、 后端拿到 provider 推理信号时另行触发。
      */
-    private StreamingChatLanguageModelAdapter.StreamingCallback streamCallbackFor(Long queryId) {
-        return new StreamingChatLanguageModelAdapter.StreamingCallback() {
+    private StreamingChatModelAdapter.StreamingCallback streamCallbackFor(Long queryId) {
+        return new StreamingChatModelAdapter.StreamingCallback() {
             @Override
             public void onFirstChunk(String token) {
                 LlmStreamEventPublisher.fireMessageStart(queryId);

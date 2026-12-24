@@ -5,7 +5,7 @@ import com.tencent.supersonic.common.config.ParameterConfig;
 import com.tencent.supersonic.common.pojo.ChatModelConfig;
 import com.tencent.supersonic.common.pojo.EmbeddingModelConfig;
 import dev.langchain4j.data.embedding.Embedding;
-import dev.langchain4j.model.chat.ChatLanguageModel;
+import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.provider.EmbeddingModelConstant;
@@ -30,8 +30,8 @@ public class ModelProviderTest extends BaseApplication {
         modelConfig.setBaseUrl(OpenAiModelFactory.DEFAULT_BASE_URL);
         modelConfig.setApiKey(ParameterConfig.DEMO);
 
-        ChatLanguageModel chatModel = ModelProvider.getChatModel(modelConfig);
-        String response = chatModel.generate("hi");
+        ChatModel chatModel = ModelProvider.getChatModel(modelConfig);
+        String response = chatModel.chat("hi");
         assertNotNull(response);
     }
 

@@ -51,6 +51,14 @@ const LlmTable: React.FC<Props> = ({}) => {
       search: false,
     },
     {
+      dataIndex: ['config', 'thinkingLevels'],
+      title: '可选思考强度',
+      search: false,
+      render: (value: any) => {
+        return Array.isArray(value) && value.length ? value.join('、') : '-';
+      },
+    },
+    {
       dataIndex: 'createdBy',
       title: '创建人',
       search: false,

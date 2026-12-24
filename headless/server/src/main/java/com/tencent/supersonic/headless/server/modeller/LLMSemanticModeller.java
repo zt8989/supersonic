@@ -14,7 +14,7 @@ import com.tencent.supersonic.common.util.JsonUtil;
 import com.tencent.supersonic.headless.api.pojo.DbSchema;
 import com.tencent.supersonic.headless.api.pojo.ModelSchema;
 import com.tencent.supersonic.headless.api.pojo.request.ModelBuildReq;
-import dev.langchain4j.model.chat.ChatLanguageModel;
+
 import dev.langchain4j.model.input.Prompt;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.provider.ModelProvider;
@@ -115,7 +115,7 @@ public class LLMSemanticModeller implements SemanticModeller {
         if (modelSchemaGenerator != null) {
             return modelSchemaGenerator.generate(dbSchema, otherDbSchema, chatModelConfig);
         }
-        ChatLanguageModel chatModel = ModelProvider.getChatModel(chatModelConfig);
+        dev.langchain4j.model.chat.ChatModel chatModel = ModelProvider.getChatModel(chatModelConfig);
         ModelSchemaExtractor extractor = AiServices.create(ModelSchemaExtractor.class, chatModel);
         Prompt prompt = generatePrompt(dbSchema, otherDbSchema, chatApp);
         return extractor.generateModelSchema(prompt.toUserMessage().singleText());

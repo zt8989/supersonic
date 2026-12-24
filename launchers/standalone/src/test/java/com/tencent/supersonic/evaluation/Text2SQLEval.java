@@ -36,7 +36,7 @@ import java.util.Objects;
 @Disabled
 public class Text2SQLEval extends BaseTest {
 
-    private final LLMConfigUtils.LLMType llmType = LLMConfigUtils.LLMType.OLLAMA_LLAMA3;
+    private final LLMConfigUtils.LLMType llmType = LLMConfigUtils.LLMType.OPENAI_GPT;
     private final boolean enableLLMCorrection = true;
     protected final List<Long> dataSetIds = Lists.newArrayList();
 

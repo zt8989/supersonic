@@ -14,8 +14,10 @@ import com.tencent.supersonic.chat.server.service.ChatQueryService;
 import com.tencent.supersonic.chat.server.service.MemoryService;
 import com.tencent.supersonic.common.config.ChatModel;
 import com.tencent.supersonic.common.pojo.ChatApp;
+import com.tencent.supersonic.common.pojo.ChatModelConfig;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.AuthType;
+import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
 import com.tencent.supersonic.common.service.ChatModelService;
 import com.tencent.supersonic.common.util.JsonUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -83,6 +85,7 @@ public class AgentServiceImpl extends ServiceImpl<AgentDOMapper, AgentDO> implem
 
     @Override
     public Agent createAgent(Agent agent, User user) {
+        checkThinkingLevel(agent);
         agent.createdBy(user.getName());
         AgentDO agentDO = convert(agent);
         save(agentDO);
@@ -93,6 +96,7 @@ public class AgentServiceImpl extends ServiceImpl<AgentDOMapper, AgentDO> implem
 
     @Override
     public Agent updateAgent(Agent agent, User user) {
+        checkThinkingLevel(agent);
         agent.updatedBy(user.getName());
         updateById(convert(agent));
         executeAgentExamplesAsync(agent);
@@ -143,6 +147,34 @@ public class AgentServiceImpl extends ServiceImpl<AgentDOMapper, AgentDO> implem
                                 .queryText(example).user(User.getDefaultUser()).build());
             } catch (Exception e) {
                 log.warn("agent:{} example execute failed:{}", agent.getName(), example);
+            }
+        }
+    }
+
+    /**
+     * 校验思考强度必须在所选模型配置的可选集合内（空值跳过；模型不存在或未配置可选集合时也报错，
+     * 避免保存后静默失效）。
+     */
+    private void checkThinkingLevel(Agent agent) {
+        if (agent.getChatAppConfig() == null) {
+            return;
+        }
+        for (ChatApp chatApp : agent.getChatAppConfig().values()) {
+            String thinkingLevel = chatApp.getThinkingLevel();
+            if (chatApp.getChatModelId() == null || thinkingLevel == null
+                    || thinkingLevel.trim().isEmpty()) {
+                continue;
+            }
+            ChatModel chatModel = chatModelService.getChatModel(chatApp.getChatModelId());
+            if (chatModel == null || chatModel.getConfig() == null
+                    || chatModel.getConfig().getThinkingLevels() == null) {
+                throw new InvalidArgumentException(String.format(
+                        "模型%d未配置可选思考强度，请先在大模型管理中勾选", chatApp.getChatModelId()));
+            }
+            if (!chatModel.getConfig().getThinkingLevels().contains(thinkingLevel)) {
+                throw new InvalidArgumentException(String.format(
+                        "思考强度%s不在模型%d允许的集合%s内", thinkingLevel, chatApp.getChatModelId(),
+                        chatModel.getConfig().getThinkingLevels()));
             }
         }
     }

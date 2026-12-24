@@ -223,6 +223,24 @@ export const genneratorFormItemList = (itemList: ConfigParametersItem[]) => {
         );
         break;
       }
+      case 'multiList': {
+        const { candidateValues = [] } = item;
+        const options = candidateValues.map((item: string | { label: string; value: string }) => {
+          if (isString(item)) {
+            return { label: item, value: item };
+          }
+          return { label: item?.label ?? item, value: item?.value ?? item };
+        });
+        defaultItem = (
+          <Select
+            mode="multiple"
+            style={{ width: '100%' }}
+            options={options}
+            placeholder={placeholder}
+          />
+        );
+        break;
+      }
       default:
         defaultItem = <Input placeholder={placeholder} />;
         break;

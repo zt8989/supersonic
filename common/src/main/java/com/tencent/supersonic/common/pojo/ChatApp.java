@@ -19,6 +19,11 @@ public class ChatApp implements Serializable {
     private String prompt;
     private boolean enable;
     private Integer chatModelId;
+    /**
+     * 思考强度（助理编辑页在选模型后选择，取值必须在该模型的 ChatModelConfig.thinkingLevels 内）。 随 chatAppConfig 持久化于
+     * s2_agent.chat_model_config JSON，无需新增表列。
+     */
+    private String thinkingLevel;
     @JsonIgnore
     private ChatModelConfig chatModelConfig;
     @JsonIgnore
