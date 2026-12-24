@@ -136,8 +136,8 @@ export async function login(page: Page): Promise<void> {
   const userInput = page.getByPlaceholder(/^用户名/);
   await expect(userInput).toBeVisible();
   // Playwright 的 fill 会派发 input 事件，AntD 受控组件直接生效
-  await userInput.fill(env.adminUser);
-  await page.locator('input[type="password"]').fill(env.adminPassword);
+  await userInput.fill(env.e2eUser);
+  await page.locator('input[type="password"]').fill(env.e2ePassword);
   // AntD 两字按钮默认插入空格，渲染为「登 录」，正则兼容两种形态
   await page.getByRole("button", { name: /登\s*录/ }).click();
   await expect(userInput).toBeHidden();

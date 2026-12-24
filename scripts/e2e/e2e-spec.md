@@ -79,3 +79,62 @@ Q1/Q2 为单候选直执行（用例已断言候选数 = 1）；多候选卡片�
 - **自动化**：`npm run test:e2e` 退出码 0（setup 1 条 + chromium 3 条全部通过），`test-results/` 下 4 张关键截图齐全、`q2-rows.json` 行数 ≥2 → 通过。
 - **人工兜底**：按第 3 节逐项核对，截图命名与用例一致，多候选按第 4 节补充。
 - 已知非验收项（记录即可）：表头列名带下划线原样显示；意图解析「下钻维度」重复截断（#30 已修重复，文案展示另有小瑕疵）。
+
+## 6. 思考强度 E2E（owner 口径，浏览器级 + HTTP 级）
+
+思考强度（reasoning effort）功能的两条自动化链路，均在浏览器级用真实页面操作完成，
+HTTP 级走实例 REST。目标实例地址用 `E2E_BASE_URL` 指定（默认 `http://localhost:9080`，
+指向独立 dev 部署时设为 `http://localhost:9081`）。
+
+### 前置
+
+1. 目标实例已启动且 `admin/123456` 可登录；
+2. 宿主机已启动两个自建 mock（实例容器经 `http://172.18.0.1:<port>` 访问）：
+   - `python3 ~/supersonic-deploy/openai_mock.py 18081`（返回普通对话内容，
+     请求体日志 `/tmp/openai_mock_requests.log`，供 reasoning_effort 断言）；
+   - `python3 ~/supersonic-deploy/s2sql_mock.py 18001`（返回合法 S2SQL，可真正出数，
+     请求体日志 `/tmp/s2sql_mock_requests.log`，HTTP 主链路的「问答出数」用它）。
+
+### 浏览器级（Playwright）
+
+```bash
+cd scripts/e2e
+npx playwright test --project=chromium e2e/thinking-levels.spec.ts
+```
+
+7 条 serial 用例：① 准备（辅助模型：乱序候选落库回显按固定顺序排序、候选为空模型）；
+② 大模型管理——候选思考强度为固定有序下拉多选（off→minimal→low→medium→high→xhigh→max），
+不可输入自定义（搜 ultra 无自定义项、回车不产生标签），勾选 minimal/high/xhigh 后
+「连接测试」不报 JSON parse error、「保存」成功，列表列回显 `minimal、high、xhigh`，
+重新编辑回显一致；③ 助理管理——大模型配置选模型后出现「思考强度」单选下拉，
+选项 = 该模型勾选的候选且顺序一致，选 xhigh 保存重开回显 xhigh，切换候选不同的模型
+选项随之变化且已选值重置，候选为空的模型不显示该下拉；④–⑥ 对话透传——
+用该助理发起问答，断言 mock 收到的解析请求 `reasoning_effort` 分别为 xhigh / off（不出现）/ max；
+（串行组失败重试时会整组重跑，模型/助理一律按名称前缀反查，不跨用例共享常量。）
+
+### HTTP 级主链路
+
+```bash
+E2E_BASE_URL=http://localhost:9081 node scripts/e2e/http-main-chain.mjs
+```
+
+登录 → 大模型管理（乱序候选排序回显、非法候选 400、连接测试）→ 助理管理（S2SQL_PARSER
+绑模型 + thinkingLevel=xhigh 落库回显）→ 问答出数（parse + execute，queryState=SUCCESS
+且有结果行）→ 透传断言（mock 请求体 reasoning_effort=xhigh / off 不出现 / max），共 21 项断言。
+
+### 产物
+
+关键截图在 `scripts/e2e/test-results/thinking-levels/`；mock 请求日志在
+`/tmp/openai_mock_requests.log`、`/tmp/s2sql_mock_requests.log`（断言依据）。
+测试数据（前缀 `e2e-think-` 的模型/助理）由 afterAll 兜底清理。
+
+### E2E 专用账号与数据清理
+
+- 所有 e2e（playwright 登录、http-main-chain.mjs、mock 模型/助理夹具）一律使用专用账号
+  `E2E_USER`/`E2E_PASSWORD`（默认 e2e_bot/123456，见 `.env.e2e.example`）；账号不存在时
+  各入口会通过 `/api/auth/user/register` 幂等自动创建（见 `e2e/support/account.ts`）。
+  admin 留给人工测试，e2e 不改动 admin 的密码与 demo 助理/模型配置。
+- e2e 造的数据统一用 `E2E`/`e2e-` 前缀命名（模型 e2e-think-*、助理 E2E 主链路助理 等）。
+  thinking-levels.spec 的 afterAll 会兜底删除本次创建的前缀对象；chatbi/agui 用的
+  「E2E 主链路助理」为共享夹具，保留供重复运行，如需彻底清理可手工删除该助理与
+  `e2e-s2sql-mock` 模型（均不影响 demo 数据）。
