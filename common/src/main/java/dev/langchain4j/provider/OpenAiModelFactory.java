@@ -35,8 +35,9 @@ public class OpenAiModelFactory implements ModelFactory, InitializingBean {
             openAiChatModelBuilder.strictJsonSchema(true)
                     .responseFormat(modelConfig.getJsonFormatType());
         }
-        // 思考强度：langchain4j 1.0.1 原生支持 reasoning_effort（OpenAiChatRequestParameters），
-        // off 与未配置一样不传（OpenAI 官方接口无显式关闭档位，见 ChatModelConfig 注释）
+        // 思考强度：langchain4j 1.0.1 原生支持 reasoning_effort（OpenAiChatRequestParameters，字符串
+        // 任意值透传）。off 与未配置一样不传（OpenAI 无显式关闭档位）；minimal/xhigh/自定义值
+        // 原样透传，取值是否合法由目标模型决定（见 ChatModelConfig.THINKING_LEVEL_CANDIDATES 注释）
         String effort = modelConfig.getReasoningEffort();
         if (effort != null && !effort.isEmpty() && !"off".equalsIgnoreCase(effort)) {
             openAiChatModelBuilder.defaultRequestParameters(
@@ -50,15 +51,15 @@ public class OpenAiModelFactory implements ModelFactory, InitializingBean {
         OpenAiStreamingChatModel.OpenAiStreamingChatModelBuilder builder = OpenAiStreamingChatModel
                 .builder().baseUrl(modelConfig.getBaseUrl()).modelName(modelConfig.getModelName())
                 .apiKey(modelConfig.keyDecrypt()).temperature(modelConfig.getTemperature())
-                .topP(modelConfig.getTopP())
-                .timeout(Duration.ofSeconds(modelConfig.getTimeOut()))
+                .topP(modelConfig.getTopP()).timeout(Duration.ofSeconds(modelConfig.getTimeOut()))
                 .logRequests(modelConfig.getLogRequests())
                 .logResponses(modelConfig.getLogResponses());
-        // 思考强度：与非流式一致，走 1.x 原生 reasoning_effort 请求参数
+        // 思考强度：与非流式一致，走 1.x 原生 reasoning_effort 请求参数；off 不传，
+        // minimal/xhigh/自定义值原样透传
         String effort = modelConfig.getReasoningEffort();
         if (effort != null && !effort.isEmpty() && !"off".equalsIgnoreCase(effort)) {
-            builder.defaultRequestParameters(OpenAiChatRequestParameters.builder()
-                    .reasoningEffort(effort).build());
+            builder.defaultRequestParameters(
+                    OpenAiChatRequestParameters.builder().reasoningEffort(effort).build());
         }
         return builder.build();
     }

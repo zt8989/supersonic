@@ -94,23 +94,16 @@ public class ChatModelServiceImpl extends ServiceImpl<ChatModelMapper, ChatModel
     }
 
     /**
-     * 校验可选思考强度取值必须属于候选集合（off/low/medium/high），重复值去重、顺序按配置保留。
+     * 校验可选思考强度：内置候选（off/minimal/low/medium/high/xhigh）之外允许自定义值 （小写字母数字与 -/_），空值/非法字符/重复值报
+     * 400，校验后原样保存到 ChatModelConfig.thinkingLevels。
      */
     private void checkThinkingLevels(ChatModel chatModel) {
         ChatModelConfig config = chatModel.getConfig();
-        if (config == null || config.getThinkingLevels() == null) {
+        if (config == null) {
             return;
         }
-        List<String> invalid = config.getThinkingLevels().stream()
-                .filter(level -> !ChatModelConfig.THINKING_LEVEL_CANDIDATES.contains(level))
-                .collect(Collectors.toList());
-        if (!invalid.isEmpty()) {
-            throw new InvalidArgumentException(String.format("可选思考强度取值不合法：%s，候选值%s", invalid,
-                    ChatModelConfig.THINKING_LEVEL_CANDIDATES));
-        }
-        // 去重
         config.setThinkingLevels(
-                config.getThinkingLevels().stream().distinct().collect(Collectors.toList()));
+                ChatModelConfig.validateThinkingLevels(config.getThinkingLevels()));
     }
 
     @Override

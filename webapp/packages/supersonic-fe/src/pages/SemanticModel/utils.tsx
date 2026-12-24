@@ -231,15 +231,46 @@ export const genneratorFormItemList = (itemList: ConfigParametersItem[]) => {
           }
           return { label: item?.label ?? item, value: item?.value ?? item };
         });
+        // 思考强度（可选思考强度）除勾选候选外，还支持以 tag 形式填写自定义值
+        // （小写字母数字与 -/_，后端同样校验；off = 不发送 reasoning_effort）
+        const supportCustom = name === 'thinkingLevels';
+        const rules = supportCustom
+          ? [
+              {
+                validator: (_: any, value: string[]) => {
+                  const invalid = (value || []).filter(
+                    (item) => !/^[a-z0-9_-]+$/.test(item),
+                  );
+                  if (invalid.length) {
+                    return Promise.reject(
+                      `自定义思考强度只允许小写字母数字与 -/_：${invalid.join('、')}`,
+                    );
+                  }
+                  return Promise.resolve();
+                },
+              },
+            ]
+          : undefined;
         defaultItem = (
           <Select
-            mode="multiple"
+            mode={supportCustom ? 'tags' : 'multiple'}
+            tokenSeparators={supportCustom ? [',', '，'] : undefined}
             style={{ width: '100%' }}
             options={options}
-            placeholder={placeholder}
+            placeholder={supportCustom ? '勾选候选或输入自定义强度后回车' : placeholder}
           />
         );
-        break;
+        itemList.push(
+          <FormItem
+            name={name}
+            key={name}
+            rules={rules}
+            label={<FormItemTitle title={comment} subTitle={description} />}
+          >
+            {defaultItem}
+          </FormItem>,
+        );
+        return itemList;
       }
       default:
         defaultItem = <Input placeholder={placeholder} />;

@@ -345,7 +345,7 @@ const AgentForm: React.FC<Props> = ({ editAgent, onSaveAgent, onCreateToolBtnCli
                           <FormItem
                             name={['chatAppConfig', item.value, 'thinkingLevel']}
                             label="思考强度"
-                            tooltip="取值范围由大模型管理中该模型勾选的可选思考强度决定；模型未配置时不可用"
+                            tooltip="取值范围由大模型管理中该模型勾选的可选思考强度及自定义项决定；模型未配置时不可用"
                           >
                             <Select
                               allowClear

@@ -3,6 +3,7 @@ package com.tencent.supersonic.common.pojo;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
 import com.tencent.supersonic.common.util.AESEncryptionUtil;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -11,7 +12,9 @@ import lombok.NoArgsConstructor;
 
 import java.io.Serializable;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * 大模型连接配置。apiKey 输出侧始终缺位：REST 模型列表与 MCP 任何响应都不回显秘钥（owner #59 决议）， 前端编辑表单因此拿不到原值——updateChatModel
@@ -59,9 +62,46 @@ public class ChatModelConfig implements Serializable {
     @JsonIgnore
     private String reasoningEffort;
 
-    /** 思考强度候选值：off=关闭思考；low/medium/high=思考力度 */
+    /**
+     * 思考强度候选值：off=关闭思考（等价于不发送 reasoning_effort）；minimal/low/medium/high/xhigh=思考力度档位。 注意：OpenAI 的
+     * reasoning_effort 合法取值随模型变化（gpt-5: low/medium/high；gpt-5.1: minimal/none； gpt-5.1-codemax:
+     * xhigh），其他厂商（兼容 OpenAI 协议）也可能有自己的取值， 因此除候选外还允许自定义值（小写字母数字与 -/_，见
+     * {@link #THINKING_LEVEL_PATTERN}）， 自定义项原样透传 reasoning_effort。
+     */
     public static final List<String> THINKING_LEVEL_CANDIDATES =
-            Arrays.asList("off", "low", "medium", "high");
+            Arrays.asList("off", "minimal", "low", "medium", "high", "xhigh");
+
+    /** 自定义思考强度的合法取值：非空、小写字母数字与 -/_ */
+    public static final String THINKING_LEVEL_PATTERN = "^[a-z0-9_-]+[a-z0-9_-]*$";
+
+    /**
+     * 校验并规范化可选思考强度列表：每个取值非空且匹配 {@link #THINKING_LEVEL_PATTERN} （内置候选
+     * off/minimal/low/medium/high/xhigh 均满足该模式，其余为自定义值原样保存）； 列表内不允许重复（含与内置候选重复的自定义值）。不合法时抛
+     * {@link InvalidArgumentException}（REST 层映射 400）。
+     *
+     * @return 原顺序的去空校验后的列表（值本身不改写，自定义项原样保留）
+     */
+    public static List<String> validateThinkingLevels(List<String> levels) {
+        if (levels == null) {
+            return null;
+        }
+        for (String level : levels) {
+            if (level == null || level.trim().isEmpty()) {
+                throw new InvalidArgumentException("可选思考强度存在空值");
+            }
+            if (!level.matches(THINKING_LEVEL_PATTERN)) {
+                throw new InvalidArgumentException(
+                        String.format("可选思考强度取值不合法：%s（只允许小写字母数字与 -/_）", level));
+            }
+        }
+        List<String> duplicates =
+                levels.stream().distinct().filter(level -> Collections.frequency(levels, level) > 1)
+                        .collect(Collectors.toList());
+        if (!duplicates.isEmpty()) {
+            throw new InvalidArgumentException(String.format("可选思考强度存在重复值：%s", duplicates));
+        }
+        return levels;
+    }
 
     public String keyDecrypt() {
         return AESEncryptionUtil.aesDecryptECB(getApiKey());
