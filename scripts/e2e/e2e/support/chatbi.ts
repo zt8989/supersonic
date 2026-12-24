@@ -87,9 +87,9 @@ export async function login(page: Page): Promise<void> {
   await expect(page).not.toHaveURL(/login/);
 }
 
-/** 进入指定助理的聊天页，等待输入框就绪，返回输入框定位器。 */
-export async function openChatPage(page: Page): Promise<Locator> {
-  await page.goto(`${CHAT_PATH}?agentId=${env.agentId}`);
+/** 进入指定助理的聊天页（默认 env.agentId），等待输入框就绪，返回输入框定位器。 */
+export async function openChatPage(page: Page, agentId?: number | string): Promise<Locator> {
+  await page.goto(`${CHAT_PATH}?agentId=${agentId ?? env.agentId}`);
   const input = chatInput(page);
   await expect(input).toBeVisible({ timeout: 90_000 });
   return input;
@@ -103,22 +103,104 @@ export async function startNewConversation(page: Page): Promise<void> {
 }
 
 /**
- * 发送问题，等待 parse（候选）与 execute（权威结果）两个接口返回。
- * 两个等待都在发送前注册，避免 execute 紧跟 parse 返回时漏接。
+ * 发送问题，等待回答产生：
+ * - 新链路（AG-UI 全链路流）：等 /chat/query/stream（SSE）响应，从事件流归约出
+ *   parse（候选数）与 execute（queryState/rows）等价载荷；
+ * - 旧链路回退（REST parse+execute）：接口返回体直接作为载荷。
+ * 等待都在发送前注册，避免响应紧跟发送时漏接。
  */
 export async function askQuestion(page: Page, input: Locator, question: string): Promise<AskResult> {
-  const isPostTo = (response: Response, endpoint: string) =>
-    response.url().includes(`/chat/query/${endpoint}`) && response.request().method() === "POST";
-  const parseResponse = page.waitForResponse((response) => isPostTo(response, "parse"), { timeout: 180_000 });
-  const executeResponse = page.waitForResponse((response) => isPostTo(response, "execute"), { timeout: 180_000 });
-  // 用例若在 parse 之后失败，executeResponse 不会有人 await；挂一个空 catch 避免其超时后成为未处理的 rejection
-  executeResponse.catch(() => {});
+  const streamResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes("/chat/query/stream") && response.request().method() === "POST",
+    { timeout: 180_000 }
+  );
+  const parseResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes("/chat/query/parse") &&
+      !response.url().includes("/stream") &&
+      response.request().method() === "POST",
+    { timeout: 180_000 }
+  );
+  const executeResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes("/chat/query/execute") && response.request().method() === "POST",
+    { timeout: 180_000 }
+  );
+  // 挂起未消费的等待，避免超时后成为未处理的 rejection
+  [parseResponsePromise, executeResponsePromise].forEach((promise) => promise.catch(() => {}));
 
   await input.fill(question);
   await input.press("Enter");
 
-  const parse = unwrap<ParsePayload>(await readJson(await parseResponse));
-  const execute = unwrap<ExecutePayload>(await readJson(await executeResponse));
+  const streamResponse = await streamResponsePromise;
+  const streamText = await streamResponse.text().catch(() => "");
+  const streamEvents = parseSseEvents(streamText);
+  if (streamEvents.length > 0) {
+    return askResultFromAgUiEvents(streamEvents);
+  }
+
+  // 旧链路回退：REST parse + execute
+  const parse = unwrap<ParsePayload>(await readJson(await parseResponsePromise));
+  const execute = unwrap<ExecutePayload>(await readJson(await executeResponsePromise));
+  return { parse, execute };
+}
+
+interface AgUiSseEvent {
+  type?: string;
+  toolCallName?: string;
+  snapshot?: { candidates?: unknown[]; queryId?: number };
+  deltaOps?: { op: string; path: string; value: unknown }[];
+  content?: Record<string, unknown>;
+  name?: string;
+  value?: Record<string, unknown>;
+  code?: string;
+  message?: string;
+}
+
+function parseSseEvents(text: string): AgUiSseEvent[] {
+  const events: AgUiSseEvent[] = [];
+  for (const frame of text.split("\n\n")) {
+    const lines = frame.split("\n");
+    const eventLine = lines.find((line) => line.startsWith("event:"));
+    if (!eventLine) {
+      continue;
+    }
+    const dataText = lines
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trim())
+      .join("");
+    try {
+      events.push(JSON.parse(dataText) as AgUiSseEvent);
+    } catch {
+      // 忽略残帧
+    }
+  }
+  return events;
+}
+
+/** AG-UI 事件流 → AskResult 等价载荷：候选取自 STATE_SNAPSHOT，执行结果取自 STATE_DELTA + a2ui table。 */
+function askResultFromAgUiEvents(events: AgUiSseEvent[]): AskResult {
+  const snapshot = events.find((event) => event.type === "STATE_SNAPSHOT");
+  const delta = events.find((event) => event.type === "STATE_DELTA");
+  const toolResult = events.find((event) => event.type === "TOOL_CALL_RESULT");
+  const runError = events.find((event) => event.type === "RUN_ERROR");
+  const patch = Object.fromEntries((delta?.deltaOps ?? []).map((op) => [op.path, op.value]));
+  const table = events
+    .filter((event) => event.type === "CUSTOM" && event.name === "a2ui")
+    .map((event) => (event.value?.component as Record<string, unknown>) ?? {})
+    .find((component) => component.type === "table");
+  const parse: ParsePayload = {
+    state: runError ? "FAILED" : "COMPLETED",
+    selectedParses: (snapshot?.snapshot?.candidates ?? []) as unknown[],
+    queryId: (snapshot?.snapshot?.queryId as number) ?? undefined,
+    errorMsg: runError?.message,
+  };
+  const execute: ExecutePayload = {
+    queryState: (patch["/executeState"] as string) ?? (runError ? "FAILED" : undefined),
+    queryResults: (table?.data as Record<string, unknown>[]) ?? [],
+    errorMsg: runError?.message,
+  };
   return { parse, execute };
 }
 
@@ -176,7 +258,10 @@ export interface TrendChartShape {
  */
 export async function readEChartsOption(page: Page): Promise<Record<string, any> | null> {
   return page.evaluate(() => {
-    const containers = Array.from(document.querySelectorAll("[_echarts_instance_]"));
+    // 主聊天区与隐藏的悬浮聊天弹层（chatPopover）各有一套 DOM：只取可见容器，
+    // 否则可能读到弹层里的图表实例（option 形态与主区不同导致误报）
+    const containers = Array.from(document.querySelectorAll("[_echarts_instance_]"))
+      .filter(el => (el as HTMLElement).offsetParent !== null);
     const el = containers[containers.length - 1] as (HTMLElement & Record<string, any>) | undefined;
     if (!el) {
       return null;

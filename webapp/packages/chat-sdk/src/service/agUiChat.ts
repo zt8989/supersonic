@@ -83,6 +83,14 @@ function buildParseInfos(state: AgUiRunState): any[] {
   }));
 }
 
+function isDateColumn(column: { bizName?: string }, rows: Record<string, any>[]): boolean {
+  const key = column.bizName;
+  if (!key || rows.length === 0) {
+    return false;
+  }
+  return rows.every(row => /^\d{4}-\d{2}-\d{2}/.test(String(row[key] ?? '')));
+}
+
 /** a2ui chart/table/metric_card/markdown 组件 → MsgDataType（ChatMsg 可渲染） */
 function buildMsgData(state: AgUiRunState): any | undefined {
   const queryId = state.queryId ?? state.snapshot?.queryId;
@@ -104,8 +112,15 @@ function buildMsgData(state: AgUiRunState): any | undefined {
   }
   const columns = (source.columns || []).map((column, index) => ({
     ...column,
-    // chart 组件需要 showType：首列类别、其余数值
-    showType: chart ? (index === 0 ? 'CATEGORY' : 'NUMBER') : undefined,
+    // chart 组件需要 showType：首列类别、其余数值；首列全为 yyyy-MM-dd 日期时标 DATE，
+    // 让 ChatMsg 走 MetricTrend（折线图）分支
+    showType: chart
+      ? index === 0
+        ? isDateColumn(column, source.data || [])
+          ? 'DATE'
+          : 'CATEGORY'
+        : 'NUMBER'
+      : undefined,
     authorized: true,
   }));
   return {

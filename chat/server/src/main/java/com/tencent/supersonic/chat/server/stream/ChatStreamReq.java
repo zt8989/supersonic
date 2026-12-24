@@ -35,4 +35,7 @@ public class ChatStreamReq {
 
     /** 切换候选 run：目标 parseId */
     private Integer parseId;
+
+    /** 跳过大模型解析（规则路径，供 e2e/回退场景） */
+    private boolean disableLLM = false;
 }

@@ -283,6 +283,13 @@ class ChatStreamServiceImplTest {
     }
 
     @Test
+    void runIdAcquireIsIdempotentWithinRetention() {
+        assertTrue(service.tryAcquireRunId("dup-check"));
+        // 在途/保留期内重用同 runId 直接拒绝
+        assertFalse(service.tryAcquireRunId("dup-check"));
+    }
+
+    @Test
     void duplicateRunIdRejectedWithRunError() {
         List<AgUiEvent> events = new ArrayList<>();
         service.sendDuplicateError("run-dup", events::add);

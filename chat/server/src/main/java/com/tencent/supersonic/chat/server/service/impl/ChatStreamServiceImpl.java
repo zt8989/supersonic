@@ -55,8 +55,11 @@ public class ChatStreamServiceImpl implements ChatStreamService {
     /** keep-alive 注释行间隔（秒）：必须小于前端空闲超时（默认 30s） */
     private static final long KEEP_ALIVE_INTERVAL_SECONDS = 15;
 
-    /** 在途 runId 注册表（幂等） */
-    private static final ConcurrentHashMap<String, Boolean> ACTIVE_RUNS = new ConcurrentHashMap<>();
+    /** runId 注册表（幂等）：runId → 首次使用时间戳；结束后仍保留一段保留期，窗口内重用直接拒绝 */
+    private static final ConcurrentHashMap<String, Long> ACTIVE_RUNS = new ConcurrentHashMap<>();
+
+    /** runId 保留期（毫秒）：run 结束后窗口内重用同 runId 仍拒绝（幂等语义） */
+    static final long RUN_ID_RETENTION_MS = 10 * 60 * 1000L;
 
     private static final ExecutorService STREAM_EXECUTOR = Executors.newFixedThreadPool(16, r -> {
         Thread thread = new Thread(r, "chat-stream");
@@ -89,18 +92,15 @@ public class ChatStreamServiceImpl implements ChatStreamService {
                 : UUID.randomUUID().toString();
         req.setRunId(runId);
 
-        // runId 幂等：重复 runId 不开新 run，直接回 RUN_ERROR
-        if (ACTIVE_RUNS.putIfAbsent(runId, Boolean.TRUE) != null) {
+        // runId 幂等：在途或保留期内的 runId 不开新 run，直接回 RUN_ERROR
+        if (!tryAcquireRunId(runId)) {
             sendDuplicateError(runId, event -> sendEvent(emitter, closed, event));
             completeQuietly(emitter);
             return emitter;
         }
 
         keepAlive(emitter, closed);
-        Runnable cleanup = () -> {
-            closed.set(true);
-            ACTIVE_RUNS.remove(runId);
-        };
+        Runnable cleanup = () -> closed.set(true);
         emitter.onCompletion(cleanup);
         emitter.onTimeout(cleanup);
         emitter.onError(t -> cleanup.run());
@@ -109,11 +109,22 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             try {
                 run(req, user, event -> sendEvent(emitter, closed, event));
             } finally {
-                ACTIVE_RUNS.remove(runId);
                 completeQuietly(emitter);
             }
         });
         return emitter;
+    }
+
+    /** 清理超过保留期的 runId，避免注册表无限增长 */
+    private static void sweepStaleRunIds() {
+        long now = System.currentTimeMillis();
+        ACTIVE_RUNS.entrySet().removeIf(entry -> now - entry.getValue() > RUN_ID_RETENTION_MS);
+    }
+
+    /** 尝试占用 runId：成功返回 true；已在途或保留期内返回 false（包可见便于单测） */
+    static boolean tryAcquireRunId(String runId) {
+        sweepStaleRunIds();
+        return ACTIVE_RUNS.putIfAbsent(runId, System.currentTimeMillis()) == null;
     }
 
     /** runId 幂等：重复 runId 直接落 RUN_ERROR（包可见便于单测断言） */
@@ -176,6 +187,7 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         parseReq.setDataSetId(req.getDataSetId());
         parseReq.setQueryFilters(req.getQueryFilters());
         parseReq.setUser(user);
+        parseReq.setDisableLLM(req.isDisableLLM());
 
         ChatParseResp parseResp = chatQueryService.parse(parseReq);
         if (parseResp.getState() == ParseResp.ParseState.FAILED
