@@ -231,40 +231,19 @@ export const genneratorFormItemList = (itemList: ConfigParametersItem[]) => {
           }
           return { label: item?.label ?? item, value: item?.value ?? item };
         });
-        // 思考强度（可选思考强度）除勾选候选外，还支持以 tag 形式填写自定义值
-        // （小写字母数字与 -/_，后端同样校验；off = 不发送 reasoning_effort）
-        const supportCustom = name === 'thinkingLevels';
-        const rules = supportCustom
-          ? [
-              {
-                validator: (_: any, value: string[]) => {
-                  const invalid = (value || []).filter(
-                    (item) => !/^[a-z0-9_-]+$/.test(item),
-                  );
-                  if (invalid.length) {
-                    return Promise.reject(
-                      `自定义思考强度只允许小写字母数字与 -/_：${invalid.join('、')}`,
-                    );
-                  }
-                  return Promise.resolve();
-                },
-              },
-            ]
-          : undefined;
+        // 思考强度（候选的思考强度）为固定有序下拉多选：不可输入自定义值（后端只接受固定候选）
         defaultItem = (
           <Select
-            mode={supportCustom ? 'tags' : 'multiple'}
-            tokenSeparators={supportCustom ? [',', '，'] : undefined}
+            mode="multiple"
             style={{ width: '100%' }}
             options={options}
-            placeholder={supportCustom ? '勾选候选或输入自定义强度后回车' : placeholder}
+            placeholder={placeholder}
           />
         );
         itemList.push(
           <FormItem
             name={name}
             key={name}
-            rules={rules}
             label={<FormItemTitle title={comment} subTitle={description} />}
           >
             {defaultItem}
@@ -291,6 +270,30 @@ export const genneratorFormItemList = (itemList: ConfigParametersItem[]) => {
   }, []);
   return [...list];
 };
+
+/**
+ * 候选思考强度的固定顺序（与后端 ChatModelConfig.THINKING_LEVEL_CANDIDATES 一致）：
+ * off=关闭思考（不发送 reasoning_effort，等价 none）；minimal→low→medium→high 思考力度递增；
+ * xhigh 与 max 为不同厂商对「最大思考强度」的命名，按所用模型勾选其一。不支持自定义值。
+ */
+export const THINKING_LEVEL_ORDER = [
+  'off',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+];
+
+/** 按固定顺序排序候选思考强度列表（未知值排在末尾，保持稳定） */
+export const sortThinkingLevels = (levels: string[]): string[] =>
+  (levels || []).slice().sort((a, b) => {
+    const ia = THINKING_LEVEL_ORDER.indexOf(a);
+    const ib = THINKING_LEVEL_ORDER.indexOf(b);
+    return (ia === -1 ? THINKING_LEVEL_ORDER.length : ia)
+      - (ib === -1 ? THINKING_LEVEL_ORDER.length : ib);
+  });
 
 export const wrapperTransTypeAndId = (exTransType: TransType, id: number) => {
   return `${exTransType}-${id}`;

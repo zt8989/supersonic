@@ -33,12 +33,13 @@ public class ChatModelParameters {
             new Parameter("timeOut", "60", "超时时间(秒)", "", "number", MODULE_NAME);
 
     /**
-     * 可选思考强度多选：候选 off/minimal/low/medium/high/xhigh，此外前端支持自定义值 （小写字母数字与 -/_，原样透传
-     * reasoning_effort）；为空表示该模型不启用思考强度选项， 助理编辑页不展示思考强度下拉。以数组形式落在 ChatModelConfig.thinkingLevels。
+     * 候选的思考强度多选（固定有序，不支持自定义）：候选与顺序 off → minimal → low → medium → high → xhigh → max，其中 xhigh 与 max
+     * 分别对应不同厂商的最大强度命名；为空表示该模型不启用思考强度选项， 助理编辑页隐藏思考强度下拉。以数组形式落在 ChatModelConfig.thinkingLevels。
      */
     public static final Parameter CHAT_MODEL_THINKING_LEVELS =
-            new Parameter("thinkingLevels", "", "可选思考强度", "为空表示不启用思考强度选项", "multiList", MODULE_NAME,
-                    ChatModelConfig.THINKING_LEVEL_CANDIDATES);
+            new Parameter("thinkingLevels", "", "候选的思考强度",
+                    "为空表示不启用思考强度选项（候选与顺序 off → minimal → low → medium → high → xhigh → max，不支持自定义）",
+                    "multiList", MODULE_NAME, ChatModelConfig.THINKING_LEVEL_CANDIDATES);
 
     public static List<Parameter> getParameters() {
         return Lists.newArrayList(CHAT_MODEL_PROVIDER, CHAT_MODEL_BASE_URL, CHAT_MODEL_API_KEY,

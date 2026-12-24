@@ -94,8 +94,9 @@ public class ChatModelServiceImpl extends ServiceImpl<ChatModelMapper, ChatModel
     }
 
     /**
-     * 校验可选思考强度：内置候选（off/minimal/low/medium/high/xhigh）之外允许自定义值 （小写字母数字与 -/_），空值/非法字符/重复值报
-     * 400，校验后原样保存到 ChatModelConfig.thinkingLevels。
+     * 校验候选思考强度：只接受固定候选（off/minimal/low/medium/high/xhigh/max，见
+     * ChatModelConfig.THINKING_LEVEL_CANDIDATES），不支持自定义值，其他取值报 400； 校验后按候选顺序去重、排序保存到
+     * ChatModelConfig.thinkingLevels。
      */
     private void checkThinkingLevels(ChatModel chatModel) {
         ChatModelConfig config = chatModel.getConfig();

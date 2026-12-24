@@ -136,6 +136,16 @@ class OpenAiModelFactoryReasoningEffortTest {
     }
 
     @Test
+    void maxPassedThroughNonStreaming() throws Exception {
+        assertEffort("max", false, true);
+    }
+
+    @Test
+    void maxPassedThroughStreaming() throws Exception {
+        assertEffort("max", true, true);
+    }
+
+    @Test
     void customValuePassedThroughNonStreaming() throws Exception {
         assertEffort("gpt-5.1_none", false, true);
     }

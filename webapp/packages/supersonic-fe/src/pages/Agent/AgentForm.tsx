@@ -6,6 +6,7 @@ import styles from './style.less';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { uuid, jsonParse } from '@/utils/utils';
 import ToolsSection from './ToolsSection';
+import { sortThinkingLevels } from '../SemanticModel/utils';
 import globalStyles from '@/global.less';
 import { QuestionCircleOutlined } from '@ant-design/icons';
 import SelectTMEPerson from '@/components/SelectTMEPerson';
@@ -338,21 +339,23 @@ const AgentForm: React.FC<Props> = ({ editAgent, onSaveAgent, onCreateToolBtnCli
                           item.value,
                           'chatModelId',
                         ]);
-                        const levels: string[] =
+                        const levels: string[] = sortThinkingLevels(
                           llmList.find((modelItem) => modelItem.id === modelId)?.config
-                            ?.thinkingLevels || [];
+                            ?.thinkingLevels || [],
+                        );
+                        // 该模型未配置候选思考强度时隐藏下拉（owner 口径：候选为空则不展示）
+                        if (!levels.length) {
+                          return null;
+                        }
                         return (
                           <FormItem
                             name={['chatAppConfig', item.value, 'thinkingLevel']}
                             label="思考强度"
-                            tooltip="取值范围由大模型管理中该模型勾选的可选思考强度及自定义项决定；模型未配置时不可用"
+                            tooltip="从大模型管理中该模型配置的候选思考强度中指定一个档位；切换模型后重置为空"
                           >
                             <Select
                               allowClear
-                              disabled={!levels.length}
-                              placeholder={
-                                levels.length ? '请选择思考强度' : '当前模型未配置可选思考强度'
-                              }
+                              placeholder="请选择思考强度"
                               options={levels.map((level) => ({
                                 label: level,
                                 value: level,
