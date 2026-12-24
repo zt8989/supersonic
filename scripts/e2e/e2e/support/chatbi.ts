@@ -145,9 +145,9 @@ export async function login(page: Page): Promise<void> {
   await expect(page).not.toHaveURL(/login/);
 }
 
-/** 进入指定助理的聊天页，等待输入框就绪，返回输入框定位器。 */
-export async function openChatPage(page: Page): Promise<Locator> {
-  await page.goto(`${CHAT_PATH}?agentId=${env.agentId}`);
+/** 进入指定助理的聊天页（默认 env.agentId），等待输入框就绪，返回输入框定位器。 */
+export async function openChatPage(page: Page, agentId?: number | string): Promise<Locator> {
+  await page.goto(`${CHAT_PATH}?agentId=${agentId ?? env.agentId}`);
   const input = chatInput(page);
   await expect(input).toBeVisible({ timeout: 90_000 });
   return input;

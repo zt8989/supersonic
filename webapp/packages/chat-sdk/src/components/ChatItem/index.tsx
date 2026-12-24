@@ -18,6 +18,9 @@ import {
   switchEntity,
   getExecuteSummary,
 } from '../../service';
+import { chatQueryViaAgUiStream } from '../../service/agUiChat';
+import type { A2uiComponent } from '../../service/agUiStateMachine';
+import A2uiRenderer from '../A2uiRenderer';
 import { PARSE_ERROR_TIP, PREFIX_CLS, SEARCH_EXCEPTION_TIP } from '../../common/constants';
 import { parseRequestErrorTip } from '../../utils/utils';
 import { message, Spin } from 'antd';
@@ -110,6 +113,8 @@ const ChatItem: React.FC<Props> = ({
     {}
   );
   const [isParserError, setIsParseError] = useState<boolean>(false);
+  // AG-UI 全链路流：服务端推送的 A2UI 组件目录（chart/table/markdown/metric_card/candidate_selector）
+  const [a2uiComponents, setA2uiComponents] = useState<A2uiComponent[]>([]);
   // 大模型流式阶段（issue #69）：thinking=模型思考中 / message=模型生成中，解析结束后复位
   const [parseStage, setParseStage] = useState<'thinking' | 'message'>();
   // 最新会话 id：会话切换瞬间挂起中的发送以最新会话为准，不再落进旧会话 (issue #27)
@@ -134,6 +139,7 @@ const ChatItem: React.FC<Props> = ({
     setEntityInfo({} as EntityInfoType);
     setDataCache({});
     setIsParseError(false);
+    setA2uiComponents([]);
   };
 
   const prefixCls = `${PREFIX_CLS}-item`;
@@ -251,23 +257,84 @@ const ChatItem: React.FC<Props> = ({
     const targetChatId = conversationIdRef.current;
     setParseLoading(true);
     setParseStage(undefined);
-    let parseData: any;
+    // 优先走 AG-UI 全链路流（解析 + 服务端自动执行 top-1，SQL 不经过前端）
     try {
-      parseData = await chatParse(
+      const result = await chatQueryViaAgUiStream(
         {
           queryText: msg,
           chatId: targetChatId,
-          modelId,
           agentId,
-          filters: filter,
+          dataSetId: modelId,
+          queryFilters: filter ? { filters: filter } : undefined,
         },
-        // 流式事件推进（issue #69）：thinking_start/message_start 更新等待文案（同时重置空闲计时）
         stage => {
-          if (conversationIdRef.current === targetChatId) {
-            setParseStage(stage);
+          if (conversationIdRef.current !== targetChatId) {
+            return;
           }
+          // 复用现有等待文案：解析阶段→模型思考中，执行阶段→模型生成中
+          setParseStage(stage === 'sql_execute' ? 'message' : 'thinking');
         }
       );
+      if (conversationIdRef.current !== targetChatId) {
+        return;
+      }
+      if (!result.data) {
+        throw Object.assign(new Error('ag-ui stream returned no data'), {
+          isAgUiRunError: true,
+        });
+      }
+      setParseLoading(false);
+      setParseStage(undefined);
+      const parseInfos = result.parseInfos.slice(0, 5);
+      if (parseInfos.length > 1) {
+        setPreParseInfoOptions(parseInfos);
+        setShowExpandParseTip(true);
+        setPreParseMode(true);
+      }
+      setParseInfoOptions(parseInfos);
+      setParseInfo(parseInfos[0] || ({ queryId: result.data.queryId } as any));
+      setA2uiComponents(result.components);
+      setData(result.data);
+      setExecuteMode(true);
+      onMsgDataLoaded?.(
+        {
+          ...result.data,
+          parseInfos,
+          queryId: result.data.queryId,
+        },
+        true
+      );
+      return;
+    } catch (e: any) {
+      if (e?.isAgUiIdleTimeout) {
+        // 空闲超时是真实失败，回退会重复发起解析
+        if (conversationIdRef.current !== targetChatId) {
+          return;
+        }
+        setParseTip(parseRequestErrorTip(e));
+        setParseLoading(false);
+        setParseStage(undefined);
+        return;
+      }
+      // 流不可用（isAgUiUnavailable）或 RUN_ERROR（isAgUiRunError）：回退 REST
+    }
+    await sendMsgRest();
+  };
+
+  const sendMsgRest = async () => {
+    // 以最新会话 id 为准，避免会话切换瞬间消息发进旧会话 (issue #27)
+    const targetChatId = conversationIdRef.current;
+    setParseLoading(true);
+    setParseStage(undefined);
+    let parseData: any;
+    try {
+      parseData = await chatParse({
+        queryText: msg,
+        chatId: targetChatId,
+        modelId,
+        agentId,
+        filters: filter,
+      });
     } catch (e) {
       // 请求层失败（流式空闲超时 / REST 超时 / HTTP 5xx / 网络错误）必须结束转圈并展示失败提示，
       // 否则 parseLoading 永不复位，页面永久停在「意图解析中」 (issue #53/#69)
@@ -462,27 +529,66 @@ const ChatItem: React.FC<Props> = ({
     const { id: parseId, queryId } = parseInfoValue;
     // 与 sendMsg 一致：重发解析时以最新会话 id 为准 (issue #27)
     const targetChatId = conversationIdRef.current;
+    // 「切换候选」优先走 AG-UI 流：入参只带 parseId，服务端取回已落库解析并执行
+    try {
+      const result = await chatQueryViaAgUiStream(
+        { queryId, parseId, chatId: targetChatId, agentId },
+        stage => {
+          if (conversationIdRef.current === targetChatId) {
+            setParseStage(stage === 'sql_execute' ? 'message' : 'thinking');
+          }
+        }
+      );
+      if (conversationIdRef.current !== targetChatId) {
+        return;
+      }
+      if (!result.data) {
+        throw Object.assign(new Error('ag-ui stream returned no data'), {
+          isAgUiRunError: true,
+        });
+      }
+      setParseLoading(false);
+      setParseStage(undefined);
+      setParseInfoOptions(result.parseInfos);
+      setA2uiComponents(result.components);
+      setData(result.data);
+      setExecuteMode(true);
+      onMsgDataLoaded?.(
+        {
+          ...result.data,
+          parseInfos: result.parseInfos,
+          queryId: result.data.queryId,
+        },
+        true,
+        true
+      );
+      return;
+    } catch (e: any) {
+      if (e?.isAgUiIdleTimeout) {
+        if (conversationIdRef.current !== targetChatId) {
+          return;
+        }
+        setParseTip(parseRequestErrorTip(e));
+        setParseLoading(false);
+        setParseStage(undefined);
+        return;
+      }
+      // 流不可用或 RUN_ERROR：回退 REST
+    }
     setParseLoading(true);
     setParseStage(undefined);
     let parseResp: any;
     try {
-      parseResp = await chatParse(
-        {
-          queryText: msg,
-          chatId: targetChatId,
-          modelId,
-          agentId,
-          filters: filter,
-          parseId,
-          queryId,
-          parseInfo: parseInfoValue,
-        },
-        stage => {
-          if (conversationIdRef.current === targetChatId) {
-            setParseStage(stage);
-          }
-        }
-      );
+      parseResp = await chatParse({
+        queryText: msg,
+        chatId: targetChatId,
+        modelId,
+        agentId,
+        filters: filter,
+        parseId,
+        queryId,
+        parseInfo: parseInfoValue,
+      });
     } catch (e) {
       // 同 sendMsg：请求层失败也要结束转圈并展示失败提示 (issue #53/#69)
       if (conversationIdRef.current !== targetChatId) {
@@ -647,6 +753,21 @@ const ChatItem: React.FC<Props> = ({
                     isDeveloper={isDeveloper}
                     renderCustomExecuteNode={renderCustomExecuteNode}
                   />
+                  {a2uiComponents.length > 0 && (
+                    <A2uiRenderer
+                      components={a2uiComponents}
+                      question={actualQueryText}
+                      activeParseId={parseInfo?.id}
+                      onSwitchCandidate={candidateParseId => {
+                        if (parseInfo?.queryId) {
+                          onExpandSelectParseInfo({
+                            ...parseInfo,
+                            id: candidateParseId,
+                          } as ChatContextType);
+                        }
+                      }}
+                    />
+                  )}
                 </div>
               </Spin>
             )}

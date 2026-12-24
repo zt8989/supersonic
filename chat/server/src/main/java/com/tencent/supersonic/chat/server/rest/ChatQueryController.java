@@ -6,8 +6,9 @@ import com.tencent.supersonic.chat.api.pojo.request.ChatParseReq;
 import com.tencent.supersonic.chat.api.pojo.request.ChatQueryDataReq;
 import com.tencent.supersonic.chat.api.pojo.response.ChatParseResp;
 import com.tencent.supersonic.chat.api.pojo.response.QueryResult;
-import com.tencent.supersonic.chat.server.service.ChatParseStreamService;
 import com.tencent.supersonic.chat.server.service.ChatQueryService;
+import com.tencent.supersonic.chat.server.service.ChatStreamService;
+import com.tencent.supersonic.chat.server.stream.ChatStreamReq;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
 import com.tencent.supersonic.headless.api.pojo.SemanticParseInfo;
@@ -32,7 +33,20 @@ public class ChatQueryController {
     private ChatQueryService chatQueryService;
 
     @Autowired
-    private ChatParseStreamService chatParseStreamService;
+    private ChatStreamService chatStreamService;
+
+    /**
+     * Chat 全链路流式编排（AG-UI 事件协议，SSE）：前端只发问句与上下文，服务端驱动解析与执行，
+     * SQL 永远不经过前端；runId 幂等。事件契约见 README「AG-UI 事件协议与 A2UI 组件目录」章节。
+     */
+    @PostMapping(value = "stream",
+            produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
+    public org.springframework.web.servlet.mvc.method.annotation.SseEmitter stream(
+            @RequestBody ChatStreamReq chatStreamReq, HttpServletRequest request,
+            HttpServletResponse response) {
+        return chatStreamService.stream(chatStreamReq,
+                UserHolder.findUser(request, response));
+    }
 
     @PostMapping("search")
     public Object search(@RequestBody ChatParseReq chatParseReq, HttpServletRequest request,
@@ -46,20 +60,6 @@ public class ChatQueryController {
             HttpServletResponse response) throws Exception {
         chatParseReq.setUser(UserHolder.findUser(request, response));
         return chatQueryService.parse(chatParseReq);
-    }
-
-    /**
-     * 解析 SSE 流式通道（issue #69）：以标准事件（thinking_start/thinking_delta/thinking_end/
-     * message_start/message_delta/message_end/error）转发大模型流式阶段，解析结束时回传 parse_result。 事件标准见
-     * README「大模型流式事件标准」；旧 /parse 同步接口保留不变。
-     */
-    @PostMapping(value = "parse/stream",
-            produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
-    public org.springframework.web.servlet.mvc.method.annotation.SseEmitter parseStream(
-            @RequestBody ChatParseReq chatParseReq, HttpServletRequest request,
-            HttpServletResponse response) {
-        chatParseReq.setUser(UserHolder.findUser(request, response));
-        return chatParseStreamService.streamParse(chatParseReq);
     }
 
     @PostMapping("execute")

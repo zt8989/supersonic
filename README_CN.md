@@ -103,37 +103,42 @@ ChatBI 的意图解析由大模型生成 S2SQL。大模型调用失败（超时�
 | HTTP 重试次数 | `ChatModelConfig.maxRetries`（无 UI 字段，随 config 存于 `s2_chat_model.config`） | 3 | langchain4j 客户端在单次请求失败（含超时/5xx）后的重试次数 |
 | 解析召回轮数 | `s2.recall.max.retries`（见 `launchers/standalone/src/main/resources/s2-config.yaml`） | 3 | 大模型返回的 SQL 不可用时换温度重试的轮数；大模型调用本身失败时不消耗轮数 |
 
-耗时上界：大模型调用失败时，解析的最坏耗时 = `timeOut × maxRetries`（流式开启时为空闲超时语义，见下节「大模型流式事件标准」；同步回退时按本公式）；调用成功但 SQL 不可用时 ≈ `timeOut × maxRetries × s2.recall.max.retries`。前端请求超时为 120s（chat-sdk `REQUEST_TIMEOUT_MS`），部署时请保证 `timeOut × maxRetries` 小于它（例如 timeOut=30、maxRetries=3 → 90s），否则前端会先于后端超时并显示「解析请求超时」提示（同样不会永久转圈）。
+耗时上界：大模型调用失败时，解析的最坏耗时 = `timeOut × maxRetries`（流式开启时为空闲超时语义，见下节「AG-UI 事件协议与 A2UI 组件目录」；同步回退时按本公式）；调用成功但 SQL 不可用时 ≈ `timeOut × maxRetries × s2.recall.max.retries`。前端请求超时为 120s（chat-sdk `REQUEST_TIMEOUT_MS`），部署时请保证 `timeOut × maxRetries` 小于它（例如 timeOut=30、maxRetries=3 → 90s），否则前端会先于后端超时并显示「解析请求超时」提示（同样不会永久转圈）。
 
-## 大模型流式事件标准（issue #69）
+## AG-UI 事件协议与 A2UI 组件目录
 
-解析链路的大模型调用默认走**流式请求**（langchain4j `StreamingChatLanguageModel`，OpenAI/Ollama/LocalAI 支持；Dify 无流式实现自动回退同步），超时语义从「整个请求一刀切」改为「**空闲超时**」：
+Chat 问答全链路提供**单一编排流接口**：`POST /api/chat/query/stream`（`text/event-stream`，带 `runId` 幂等）。前端只发问句与上下文（`queryText`、`chatId`、`agentId`、`dataSetId`、`queryFilters`），**SQL 永远不经过前端**——服务端驱动解析各阶段，解析完成后自动执行 top-1 候选（或前端通过 STATE 里的候选发起「切换候选」新 run，入参只带 `parseId`），执行结果与图表数据转成 A2UI 渲染消息。事件信封按 AG-UI 规范（SSE `event:` + JSON `data:`），所有事件带 `runId`、`timestamp`、`schemaVersion`。旧的自定义 `/api/chat/query/parse/stream` 事件方案（thinking_*/message_*）已退役，不做兼容；REST `parse/execute/queryData` 保留作回退与其他调用方。
 
-- 请求发出后 30s 内没收到第一个数据块 → 超时（行为同整体超时）；
-- 收到数据后按「最后一次收到数据」重新计时：相邻数据块间隔 ≤30s 就一直等，间隔 >30s（断流）才算超时；
-- 超时后取消等待、丢弃后续数据块，解析落 FAILED 并带真实原因（沿用 issue #53 的超时反馈机制）。
-
-后端把流式阶段以 SSE 标准事件转发给前端（端点 `POST /api/chat/query/parse/stream`，旧 `/parse` 同步接口保留；流式开关 `s2.parser.llm.streaming.enable`，默认 true，置 false 回退同步），事件名与负载固定如下：
+事件清单（`chat/server` `AgUiEventType`，示例见 `webapp` e2e 用例）：
 
 ```
-event: thinking_start   data: {"ts": ...}                            // 推理模型开始思考（收到第一段 reasoning 信号）
-event: thinking_delta   data: {"content": "..."}                     // 思考内容增量（可选）
-event: thinking_end     data: {"ts": ...}                            // 思考结束（正文首段到达前补发）
-event: message_start    data: {"ts": ...}                            // 正文开始；非推理模型的第一个事件
-event: message_delta    data: {"content": "..."}                     // 正文增量
-event: message_end      data: {"ts": ..., "finishReason": "..."}     // 正常结束
-event: error            data: {"code": "...", "message": "..."}      // 超时/断流/模型错误，带真实原因，之后不再有事件
-event: parse_result     data: {ResultData<ChatParseResp>}            // 解析结束回传结果（与 REST /parse 响应同构）
+event: RUN_STARTED        data: {"threadId": <chatId>}                                  // run 开始
+event: TOOL_CALL_START    data: {"toolCallId":"...","toolCallName":"schema_mapping"}    // 阶段开始
+event: TOOL_CALL_ARGS     data: {"toolCallId":"...","delta":"{...}","metadata":{...}}   // 阶段增量与元数据
+event: TOOL_CALL_END      data: {"toolCallId":"..."}                                    // 阶段结束
+event: STATE_SNAPSHOT     data: {"snapshot":{"queryId":100,"candidates":[{"parseId":1,"s2sql":"...","dataSet":"...","confidence":0.9}]}}  // 解析完成：候选列表
+event: STATE_DELTA        data: {"deltaOps":[{"op":"add","path":"/finalSql","value":"..."},{"op":"add","path":"/queryId","value":100},{"op":"add","path":"/executeState","value":"SUCCESS"}]}  // 最终 SQL、执行状态
+event: TOOL_CALL_RESULT   data: {"content":{"queryId":100,"rowCount":10,"columns":[{"name":"部门","type":"varchar","bizName":"department"}]}}  // 执行结果
+event: CUSTOM             data: {"name":"a2ui","value":{...A2UI 消息...}}               // 渲染
+event: RUN_FINISHED       data: {}                                                      // 正常结束（RUN_ERROR 之后不再发）
+event: RUN_ERROR          data: {"code":"llm_call_failed","message":"真实原因"}          // 失败终态
 ```
 
-规则：
+阶段名固定为 `schema_mapping` / `intent_parse` / `sql_generate` / `sql_correct` / `sql_translate` / `sql_execute`；ARGS 的 `metadata` 放候选 S2SQL 片段、纠正/翻译结果等。大模型文本输出走 AG-UI 的 `TEXT_MESSAGE_*`（预留，当前链路不产生），不再造 thinking_*/message_* 自定义事件。
 
-1. **任何事件到达都算「有活动」**，前端与后端都按空闲超时判定：发请求后 30s 没收到任何事件/字节 → 超时；每收到一个事件（含 SSE keep-alive 注释行）就重置 30s；相邻间隔 >30s（断流）→ 超时。同步回退（如 Dify）期间没有 LLM 事件，后端每 15s 发一条 keep-alive 注释行防误判。
-2. 事件顺序保证：`thinking_start → thinking_end → message_start → message_delta* → message_end`；`error` 可出现在任意阶段。
-3. 非推理模型不发 `thinking_*`，首块即 `message_start`；langchain4j 0.36.2 不透出 `reasoning_content`，当前版本后端只产生 `message_*`/`error`，`thinking_*` 接口保留、拿到 provider 推理信号时启用。
-4. 空闲超时秒数可配置：`s2.parser.llm.streaming.idle.timeout`（默认 30），前端 chat-sdk 常量 `STREAM_IDLE_TIMEOUT_MS` 与之保持一致；前端超时提示「模型响应中断：连续30秒未收到模型数据」。
+正常事件顺序：`RUN_STARTED → TOOL_CALL_*（schema_mapping → intent_parse → sql_generate → sql_correct → sql_translate）→ STATE_SNAPSHOT → TOOL_CALL_*(sql_execute) → TOOL_CALL_RESULT → STATE_DELTA → CUSTOM(a2ui)* → RUN_FINISHED`；任何失败落 `RUN_ERROR`（带真实 code/message）并作为终态。
 
-前端处理（`webapp/packages/chat-sdk`）：`chatParse` 优先走 SSE 流式通道（fetch 流式读取），收到 `thinking_start`/`message_start` 更新等待文案（「模型思考中」/「模型生成中」）并重置空闲倒计时；通道不可用（老后端/HTTP 错误）自动回退 REST 同步接口；空闲超时与 `error` 事件不回退（避免重复发起解析），直接展示失败原因。
+**keep-alive 与空闲超时**：后端每 15s 发一条 SSE 注释行（`: keep-alive`）；前端对任意字节重置空闲倒计时（默认 30s，chat-sdk `AG_UI_STREAM_IDLE_TIMEOUT_MS` 可配），超时不回退（避免重复解析）；流不可用（HTTP 错误）或 `RUN_ERROR` 时前端自动回退 REST。
+
+**A2UI 组件目录**（CUSTOM 事件 `name: "a2ui"`，`value.action = surface.create | component.create`，组件目录受限、不引入任意 HTML，渲染集中在 chat-sdk `A2uiRenderer`）：
+
+| 组件 | 字段 | 说明 |
+|---|---|---|
+| `chart` | `queryId`、`chartType`（bar/pie/line/table 推荐）、`columns`、`data` | 图表（含推荐图表类型） |
+| `table` | `queryId`、`columns`、`data` | 数据表格 |
+| `text` / `markdown` | `content` | 文本 / Markdown 总结 |
+| `metric_card` | `title`、`value`、`queryId` | 单指标卡片 |
+| `candidate_selector` | `candidates`（parseId/S2SQL/数据集） | 候选切换，点击发起「切换候选」新 run（只带 parseId） |
 
 ## 如何构建和部署
 
