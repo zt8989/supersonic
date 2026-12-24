@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * HTTP 级主链路 E2E（owner 要求：登录 → 大模型管理 → 助理管理 → 问答出数；LLM 用自建 mock）。
+ * HTTP 级主链路 E2E（owner 要求：登录（E2E 专用账号）→ 大模型管理 → 助理管理 → 问答出数；LLM 用自建 mock）。
  *
  * 运行（实例与 mock 已启动时）：
  *   node scripts/e2e/http-main-chain.mjs
@@ -22,14 +22,15 @@
  */
 import { readFileSync } from "node:fs";
 
-const BASE = process.env.E2E_BASE_URL || "http://localhost:9080";
+const BASE = (process.env.E2E_BASE_URL || "http://localhost:9080").replace(/\/+$/, "");
+const E2E_USER = process.env.E2E_USER || "e2e_bot";
+const E2E_PASSWORD = process.env.E2E_PASSWORD || "123456";
 const MOCK_LOG = process.env.E2E_S2SQL_MOCK_LOG || "/tmp/s2sql_mock_requests.log";
 const MOCK_BASE_URL = process.env.E2E_S2SQL_MOCK_BASE_URL || "http://172.18.0.1:18001/v1";
 const QUESTION = "最近一天各用户消息条数是多少";
 
-/** 前端 Login 页发送的密码密文（CryptoJS AES-ECB，key=Utf8('supersonic@2024')，内容为 '123456'）。
- *  CryptoJS 对 15 字节 key 使用非标准 9 轮 AES，无法用常规库复现，故用与浏览器完全一致的常量密文。 */
-const LOGIN_PASSWORD = "e6+jQ26AESREiBBuKM1u1A==";
+// E2E 专用账号（admin 留给人工测试）：密码密文为前端 CryptoJS 常量，见 e2e/support/account.ts
+const { E2E_PASSWORD_CIPHER } = await import("./e2e/support/account.ts");
 
 let passed = 0;
 function ok(cond, label, extra = "") {
@@ -56,12 +57,22 @@ async function call(token, method, path, body) {
 async function main() {
   const suffix = Date.now();
 
-  // 1. 登录
+  // 1. 登录（E2E 专用账号，账号不存在则幂等注册）
+  const register = await fetch(`${BASE}/api/auth/user/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: E2E_USER,
+      password: E2E_PASSWORD_CIPHER,
+      newPassword: E2E_PASSWORD_CIPHER,
+      displayName: "E2E 机器人",
+    }),
+  }).then((r) => r.json());
   const login = await call("", "POST", "/api/auth/user/login", {
-    name: "admin",
-    password: LOGIN_PASSWORD,
+    name: E2E_USER,
+    password: E2E_PASSWORD_CIPHER,
   });
-  ok(login.code === 200 && !!login.data, "登录成功（token 已获取）", JSON.stringify(login).slice(0, 120));
+  ok(login.code === 200 && !!login.data, `E2E 专用账号 ${E2E_USER} 登录成功`, JSON.stringify(login).slice(0, 120));
   const token = login.data;
 
   // 2. 大模型管理：新建（候选乱序提交 max/xhigh/off）

@@ -58,6 +58,9 @@ export const env = {
   baseUrl: requireEnv("E2E_BASE_URL").replace(/\/+$/, ""),
   adminUser: requireEnv("E2E_ADMIN_USER"),
   adminPassword: requireEnv("E2E_ADMIN_PASSWORD"),
+  /** E2E 专用账号（owner 要求：admin 留给人工测试，e2e 一律用 e2e_bot）；缺省回落到 admin 字段。 */
+  e2eUser: optionalEnv("E2E_USER") ?? requireEnv("E2E_ADMIN_USER"),
+  e2ePassword: optionalEnv("E2E_PASSWORD") ?? requireEnv("E2E_ADMIN_PASSWORD"),
   agentId: requireEnv("E2E_AGENT_ID"),
   chromePath: optionalEnv("E2E_CHROME_PATH"),
   /** Q1 期望命中的用户 id。 */

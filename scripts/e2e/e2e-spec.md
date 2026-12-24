@@ -127,3 +127,14 @@ E2E_BASE_URL=http://localhost:9081 node scripts/e2e/http-main-chain.mjs
 关键截图在 `scripts/e2e/test-results/thinking-levels/`；mock 请求日志在
 `/tmp/openai_mock_requests.log`、`/tmp/s2sql_mock_requests.log`（断言依据）。
 测试数据（前缀 `e2e-think-` 的模型/助理）由 afterAll 兜底清理。
+
+### E2E 专用账号与数据清理
+
+- 所有 e2e（playwright 登录、http-main-chain.mjs、mock 模型/助理夹具）一律使用专用账号
+  `E2E_USER`/`E2E_PASSWORD`（默认 e2e_bot/123456，见 `.env.e2e.example`）；账号不存在时
+  各入口会通过 `/api/auth/user/register` 幂等自动创建（见 `e2e/support/account.ts`）。
+  admin 留给人工测试，e2e 不改动 admin 的密码与 demo 助理/模型配置。
+- e2e 造的数据统一用 `E2E`/`e2e-` 前缀命名（模型 e2e-think-*、助理 E2E 主链路助理 等）。
+  thinking-levels.spec 的 afterAll 会兜底删除本次创建的前缀对象；chatbi/agui 用的
+  「E2E 主链路助理」为共享夹具，保留供重复运行，如需彻底清理可手工删除该助理与
+  `e2e-s2sql-mock` 模型（均不影响 demo 数据）。
