@@ -26,6 +26,8 @@ import { env } from "./support/env";
 
 const Q1 = "哪位用户的消息最多？";
 const Q2 = "最近7天每天有多少会话？";
+// join 图守卫回归：数据集 = 2 个有 join 关系的模型 + 1 个孤立模型（不在任何 join 关系里）
+const Q3 = "各公司名称的探测金额";
 const DATE_PATTERN = /20\d\d-\d\d-\d\d/;
 // X 轴类目：buildTrendChartData 把 yyyy-MM-dd 格式化成 MM-DD，其它形态原样保留
 const X_AXIS_DATE_PATTERN = /^(\d{4}-\d{2}(-\d{2})?|\d{2}-\d{2})$/;
@@ -125,4 +127,21 @@ test("Q2 最近7天每天有多少会话？：按天聚合多行、每行含日�
   expect(legendShown, `不应有图例（图例=日期即旧的透视 bug）：${JSON.stringify(shape.legend)}`).toBe(false);
 
   await screenshot(testInfo, page, "04-q2-answer.png");
+});
+
+test("Q3 各公司名称的探测金额：孤立模型不触发 Graph must contain the source vertex（join 图守卫回归）", async () => {
+  const testInfo = test.info();
+  const { parse, execute } = await askQuestion(page, chatInput(page), Q3);
+  // 修复前：数据集含孤立模型时 SqlBuilder.probeRelatedModels 抛
+  // IllegalArgumentException("Graph must contain the source vertex!")，意图解析失败
+  expect(
+    parse.errorMsg ?? "",
+    "解析错误信息不得包含 Graph must contain the source vertex",
+  ).not.toContain("Graph must contain the source vertex");
+  expect(parse.state).toBe("COMPLETED");
+  expect(execute.queryState, execute.errorMsg ?? execute.msg).toBe("SUCCESS");
+  const rows = execute.queryResults ?? [];
+  expect(rows.length, "join 探测结果行数").toBeGreaterThan(0);
+  await attachRows(testInfo, "q3-rows.json", rows);
+  await screenshot(testInfo, page, "05-q3-join-guard.png");
 });
