@@ -48,6 +48,17 @@ public class DateModeUtils {
      * @param dateInfo
      * @return
      */
+    /**
+     * The day after the given date, formatted with the same pattern. Date ranges use a left-closed
+     * right-open upper bound (col >= start and col < exclusiveEnd) so that rows on the end day are
+     * not lost when the column carries a time-of-day component.
+     */
+    public String exclusiveEndDate(String endDate, String formatStr) {
+        DateTimeFormatter formatter = DateTimeFormatter.ofPattern(formatStr);
+        LocalDate end = LocalDate.parse(endDate, formatter);
+        return end.plusDays(1).format(formatter);
+    }
+
     public String hasDataModeStr(ItemDateResp dateDate, DateConf dateInfo) {
         if (Objects.isNull(dateDate) || StringUtils.isEmpty(dateDate.getStartDate())
                 || StringUtils.isEmpty(dateDate.getStartDate())) {
@@ -70,8 +81,9 @@ public class DateModeUtils {
                         dateFormatStr, ChronoUnit.DAYS);
                 LocalDate dateMax = endData;
                 LocalDate dateMin = dateMax.minusDays(unit - 1);
-                return String.format("(%s >= '%s' and %s <= '%s')", dateInfo.getDateField(),
-                        dateMin, dateInfo.getDateField(), dateMax);
+                return String.format("(%s >= '%s' and %s < '%s')", dateInfo.getDateField(), dateMin,
+                        dateInfo.getDateField(),
+                        exclusiveEndDate(dateMax.format(formatter), dateFormatStr));
             }
 
             if (DatePeriodEnum.MONTH.equals(dateInfo.getPeriod())) {
@@ -108,8 +120,14 @@ public class DateModeUtils {
 
     public String recentDayStr(ItemDateResp dateDate, DateConf dateInfo) {
         ImmutablePair<String, String> dayRange = recentDay(dateDate, dateInfo);
-        return String.format("(%s >= '%s' and %s <= '%s')", dateInfo.getDateField(), dayRange.left,
-                dateInfo.getDateField(), dayRange.right);
+        return String.format("(%s >= '%s' and %s < '%s')", dateInfo.getDateField(), dayRange.left,
+                dateInfo.getDateField(),
+                exclusiveEndDate(dayRange.right, dayRangeDateFormat(dateDate)));
+    }
+
+    private String dayRangeDateFormat(ItemDateResp dateDate) {
+        return StringUtils.isEmpty(dateDate.getDateFormat()) ? DAY_FORMAT
+                : dateDate.getDateFormat();
     }
 
     public ImmutablePair<String, String> recentDay(ItemDateResp dateDate, DateConf dateInfo) {
@@ -177,14 +195,15 @@ public class DateModeUtils {
     public String recentWeekStr(LocalDate endData, Long unit, DateConf dataInfo) {
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern(DAY_FORMAT);
         String start = endData.minusDays(unit * 7).format(formatter);
-        return String.format("(%s >= '%s' and %s <= '%s')", dataInfo.getDateField(), start,
-                dataInfo.getDateField(), endData.format(formatter));
+        return String.format("(%s >= '%s' and %s < '%s')", dataInfo.getDateField(), start,
+                dataInfo.getDateField(), exclusiveEndDate(endData.format(formatter), DAY_FORMAT));
     }
 
     public String recentWeekStr(ItemDateResp dateDate, DateConf dateInfo) {
         ImmutablePair<String, String> dayRange = recentWeek(dateDate, dateInfo);
-        return String.format("(%s >= '%s' and %s <= '%s')", dateInfo.getDateField(), dayRange.left,
-                dateInfo.getDateField(), dayRange.right);
+        return String.format("(%s >= '%s' and %s < '%s')", dateInfo.getDateField(), dayRange.left,
+                dateInfo.getDateField(),
+                exclusiveEndDate(dayRange.right, dayRangeDateFormat(dateDate)));
     }
 
     public ImmutablePair<String, String> recentWeek(ItemDateResp dateDate, DateConf dateInfo) {
@@ -249,11 +268,12 @@ public class DateModeUtils {
                     startData.format(formatter), dateField, endData.format(formatter));
         }
         if (DatePeriodEnum.WEEK.equals(dateInfo.getPeriod())) {
-            return String.format("%s >= '%s' and %s <= '%s'", dateField, dateInfo.getStartDate(),
-                    dateField, dateInfo.getEndDate());
+            return String.format("%s >= '%s' and %s < '%s'", dateField, dateInfo.getStartDate(),
+                    dateField, exclusiveEndDate(dateInfo.getEndDate(), DAY_FORMAT));
         }
-        return String.format("%s >= '%s' and %s <= '%s'", dateField, dateInfo.getStartDate(),
-                dateField, dateInfo.getEndDate());
+        // left-closed right-open: rows with a time-of-day on the end date belong to the range
+        return String.format("%s >= '%s' and %s < '%s'", dateField, dateInfo.getStartDate(),
+                dateField, exclusiveEndDate(dateInfo.getEndDate(), DAY_FORMAT));
     }
 
     /**
@@ -291,8 +311,9 @@ public class DateModeUtils {
         if (DatePeriodEnum.DAY.equals(dateInfo.getPeriod())) {
             LocalDate dateMax = LocalDate.now().minusDays(1);
             LocalDate dateMin = dateMax.minusDays(unit - 1);
-            return String.format("(%s >= '%s' and %s <= '%s')", dateInfo.getDateField(), dateMin,
-                    dateInfo.getDateField(), dateMax);
+            return String.format("(%s >= '%s' and %s < '%s')", dateInfo.getDateField(), dateMin,
+                    dateInfo.getDateField(), exclusiveEndDate(
+                            dateMax.format(DateTimeFormatter.ofPattern(DAY_FORMAT)), DAY_FORMAT));
         }
 
         if (DatePeriodEnum.WEEK.equals(dateInfo.getPeriod())) {
