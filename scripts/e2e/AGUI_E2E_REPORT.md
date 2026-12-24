@@ -18,7 +18,7 @@
 | `scripts/e2e/e2e/management.spec.ts` | 大模型管理 /llm 列表渲染且含实例配置模型 | ✓ |
 | | 助理管理 /agent 列表渲染且含目标助理 | ✓ |
 
-全套合并跑：10 用例 9 过 1 挂——chatbi Q1 因上游 LLM 网关瞬时故障失败（RUN_ERROR 携带真实原因并按设计回退 REST 后仍 FAILED，属外部依赖抖动，非本特性缺陷）；单独复跑 chatbi 4/4 通过。
+全套（含 origin/dev join 图守卫合并后的最终代码，playwright 12 用例）一次性全绿：setup 登录 + agui-stream 5 + chatbi 4（新对话/Q1/Q2/Q3 join 图守卫回归，Q1–Q3 经 AG-UI 流走 REST 等价载荷断言）+ management 2（大模型管理/助理管理）。dev 的 e2e 支撑层（7fe14038b reduceAgUiStream）已按真实 AG-UI 事件契约核对可用，仅保留了其实现并补 openChatPage 可选 agentId 参数；此前一轮失败均为环境因素（E2E_AGENT_ID 误配到 agent 6 / 知识索引重启后重建期），与协议实现无关。
 
 单测/构建：后端 `ChatStreamServiceImplTest`(7) + `ChatQueryControllerEndpointTest`(2) 全绿；chat-sdk jest 29/29；`tsc --noEmit` 与基线完全一致（701 条存量，0 新增）；`mvn package` / chat-sdk rollup / supersonic-fe max build 全部成功。
 
