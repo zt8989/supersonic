@@ -13,8 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * 把流式大模型（{@link StreamingChatModel}）适配成同步 {@link ChatModel}，
- * 并把超时语义从「整个请求一刀切」改为「空闲超时」：
+ * 把流式大模型（{@link StreamingChatModel}）适配成同步 {@link ChatModel}， 并把超时语义从「整个请求一刀切」改为「空闲超时」：
  *
  * <ul>
  * <li>请求发出后 {@code firstChunkTimeoutMs} 内没有收到第一个数据块 → 超时（行为等同旧的整体超时）；</li>
@@ -25,8 +24,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * </ul>
  *
  * <p>
- * 聚合所有数据块还原完整回复，行为与同步版等价。langchain4j 1.0.1 的流式模型没有暴露底层 HTTP 连接的取消句柄，
- * 因此取消是尽力而为：停止等待、忽略后续回调， 底层连接在服务端流结束后由 HTTP 客户端自行回收。
+ * 聚合所有数据块还原完整回复，行为与同步版等价。langchain4j 1.0.1 的流式模型没有暴露底层 HTTP 连接的取消句柄， 因此取消是尽力而为：停止等待、忽略后续回调，
+ * 底层连接在服务端流结束后由 HTTP 客户端自行回收。
  * </p>
  *
  * <p>
@@ -61,8 +60,8 @@ public class StreamingChatModelAdapter implements ChatModel {
         default void onError(Throwable t) {}
     }
 
-    public StreamingChatModelAdapter(StreamingChatModel streamingModel,
-            long firstChunkTimeoutMs, long idleTimeoutMs, StreamingCallback callback) {
+    public StreamingChatModelAdapter(StreamingChatModel streamingModel, long firstChunkTimeoutMs,
+            long idleTimeoutMs, StreamingCallback callback) {
         this.streamingModel = streamingModel;
         this.firstChunkTimeoutMs = firstChunkTimeoutMs;
         this.idleTimeoutMs = idleTimeoutMs;
@@ -138,8 +137,8 @@ public class StreamingChatModelAdapter implements ChatModel {
         }
         ChatResponse response = state.result.get();
         if (response == null || response.aiMessage() == null) {
-            return ChatResponse.builder()
-                    .aiMessage(AiMessage.from(state.aggregate.toString())).build();
+            return ChatResponse.builder().aiMessage(AiMessage.from(state.aggregate.toString()))
+                    .build();
         }
         return response;
     }

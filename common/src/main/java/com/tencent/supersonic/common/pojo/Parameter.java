@@ -34,9 +34,9 @@ import java.util.Map;
  * Component:
  *
  * <p>
- * 6.dataType: list candidateValues: ["OPEN_AI"] or [{label: 'Model Name 1', value:
- * 'OPEN_AI'}, {label: 'Model Name 2', value: 'OLLAMA'}] require: true/false or any value/empty
- * placeholder: 'Please enter the relevant configuration information' value: initial value
+ * 6.dataType: list candidateValues: ["OPEN_AI"] or [{label: 'Model Name 1', value: 'OPEN_AI'},
+ * {label: 'Model Name 2', value: 'OLLAMA'}] require: true/false or any value/empty placeholder:
+ * 'Please enter the relevant configuration information' value: initial value
  */
 public class Parameter {
     private String name;

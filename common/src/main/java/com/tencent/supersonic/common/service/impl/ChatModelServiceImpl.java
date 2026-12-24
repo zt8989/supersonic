@@ -105,13 +105,12 @@ public class ChatModelServiceImpl extends ServiceImpl<ChatModelMapper, ChatModel
                 .filter(level -> !ChatModelConfig.THINKING_LEVEL_CANDIDATES.contains(level))
                 .collect(Collectors.toList());
         if (!invalid.isEmpty()) {
-            throw new InvalidArgumentException(String.format(
-                    "可选思考强度取值不合法：%s，候选值%s", invalid,
+            throw new InvalidArgumentException(String.format("可选思考强度取值不合法：%s，候选值%s", invalid,
                     ChatModelConfig.THINKING_LEVEL_CANDIDATES));
         }
         // 去重
-        config.setThinkingLevels(config.getThinkingLevels().stream().distinct()
-                .collect(Collectors.toList()));
+        config.setThinkingLevels(
+                config.getThinkingLevels().stream().distinct().collect(Collectors.toList()));
     }
 
     @Override

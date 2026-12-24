@@ -114,13 +114,11 @@ class StreamingChatModelAdapterTest {
     void firstChunkTimeoutWhenNothingArrives() {
         // ① 首包超时：模型永远不发数据（只在 3s 后发，首包超时 200ms）
         FakeStreamingModel model = new FakeStreamingModel(new Object[] {"late", 3000L});
-        StreamingChatModelAdapter adapter =
-                new StreamingChatModelAdapter(model, 200, 200, null);
+        StreamingChatModelAdapter adapter = new StreamingChatModelAdapter(model, 200, 200, null);
 
         long startAt = System.currentTimeMillis();
-        assertThatThrownBy(() -> adapter.chat(request("hi")))
-                .isInstanceOf(RuntimeException.class).hasMessageContaining("timeout")
-                .hasMessageContaining("超时")
+        assertThatThrownBy(() -> adapter.chat(request("hi"))).isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("timeout").hasMessageContaining("超时")
                 .satisfies(e -> assertThat(ExceptionUtils.isTimeout(e)).isTrue())
                 .satisfies(e -> assertThat(e.getCause())
                         .isInstanceOf(java.util.concurrent.TimeoutException.class));
@@ -133,8 +131,7 @@ class StreamingChatModelAdapterTest {
         // ② 首包后持续 chunk（间隔 50ms < 空闲超时 300ms）：不超时，一直等到流结束
         FakeStreamingModel model = new FakeStreamingModel(new Object[] {"a", 10L},
                 new Object[] {"b", 50L}, new Object[] {"c", 50L}, new Object[] {"d", 50L});
-        StreamingChatModelAdapter adapter =
-                new StreamingChatModelAdapter(model, 300, 300, null);
+        StreamingChatModelAdapter adapter = new StreamingChatModelAdapter(model, 300, 300, null);
 
         ChatResponse response = adapter.chat(request("hi"));
         assertThat(response.aiMessage().text()).isEqualTo("abcd");
@@ -149,8 +146,8 @@ class StreamingChatModelAdapterTest {
         StreamingChatModelAdapter adapter =
                 new StreamingChatModelAdapter(model, 500, 200, recorder);
 
-        assertThatThrownBy(() -> adapter.chat(request("hi")))
-                .isInstanceOf(RuntimeException.class).hasMessageContaining("超时");
+        assertThatThrownBy(() -> adapter.chat(request("hi"))).isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("超时");
         assertThat(ExceptionUtils.isTimeout(new RuntimeException("timeout wrap",
                 new java.util.concurrent.TimeoutException("模拟断流超时落 FAILED 语义"))))
                         .as("空闲超时异常必须被 ExceptionUtils.isTimeout 识别").isTrue();
@@ -168,8 +165,7 @@ class StreamingChatModelAdapterTest {
         FakeStreamingModel model =
                 new FakeStreamingModel(new Object[] {"星", 5L}, new Object[] {"星", 5L},
                         new Object[] {"星", 5L}, new Object[] {"星", 5L}, new Object[] {"星", 5L});
-        StreamingChatModelAdapter adapter =
-                new StreamingChatModelAdapter(model, 500, 500, null);
+        StreamingChatModelAdapter adapter = new StreamingChatModelAdapter(model, 500, 500, null);
         String streamed = adapter.chat(request("hi")).aiMessage().text();
         assertThat(streamed).isEqualTo("星星星星星");
     }
@@ -218,8 +214,7 @@ class StreamingChatModelAdapterTest {
         // 并发安全：self-consistency 多路并发调用同一适配器实例，各自聚合互不串扰
         FakeStreamingModel model =
                 new FakeStreamingModel(new Object[] {"one", 10L}, new Object[] {"-two", 30L});
-        StreamingChatModelAdapter adapter =
-                new StreamingChatModelAdapter(model, 1000, 1000, null);
+        StreamingChatModelAdapter adapter = new StreamingChatModelAdapter(model, 1000, 1000, null);
         List<String> results = new CopyOnWriteArrayList<>();
         CountDownLatch done = new CountDownLatch(4);
         for (int i = 0; i < 4; i++) {
@@ -236,8 +231,7 @@ class StreamingChatModelAdapterTest {
     void adapterIsStartedBeforeWaiting() throws Exception {
         // 防御：流必须已经启动再进入等待（假模型用 latch 标记启动）
         FakeStreamingModel model = new FakeStreamingModel(new Object[] {"x", 0L});
-        StreamingChatModelAdapter adapter =
-                new StreamingChatModelAdapter(model, 1000, 1000, null);
+        StreamingChatModelAdapter adapter = new StreamingChatModelAdapter(model, 1000, 1000, null);
         AtomicBoolean ok = new AtomicBoolean(false);
         Thread t = new Thread(() -> {
             adapter.chat(request("hi"));

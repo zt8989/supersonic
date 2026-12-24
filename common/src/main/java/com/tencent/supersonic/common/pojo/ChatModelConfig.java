@@ -1,5 +1,6 @@
 package com.tencent.supersonic.common.pojo;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.tencent.supersonic.common.util.AESEncryptionUtil;
@@ -7,8 +8,6 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-
-import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.io.Serializable;
 import java.util.Arrays;
@@ -49,13 +48,13 @@ public class ChatModelConfig implements Serializable {
     private Boolean jsonFormat = false;
     private String jsonFormatType = "json_schema";
     /**
-     * 可选思考强度多选（模型管理页配置）。候选值见 {@link #THINKING_LEVEL_CANDIDATES}；
-     * 为空/未配置 = 该模型不启用思考强度选项，助理侧不展示思考强度下拉。随 config 持久化于 s2_chat_model.config JSON。
+     * 可选思考强度多选（模型管理页配置）。候选值见 {@link #THINKING_LEVEL_CANDIDATES}； 为空/未配置 =
+     * 该模型不启用思考强度选项，助理侧不展示思考强度下拉。随 config 持久化于 s2_chat_model.config JSON。
      */
     private List<String> thinkingLevels;
     /**
-     * 本次调用生效的思考强度（运行期由助理的 ChatApp.thinkingLevel 注入），仅传递给底层模型，不持久化。
-     * 取值约定：OpenAI 兼容接口映射为 reasoning_effort（langchain4j 1.0.1 原生支持）。
+     * 本次调用生效的思考强度（运行期由助理的 ChatApp.thinkingLevel 注入），仅传递给底层模型，不持久化。 取值约定：OpenAI 兼容接口映射为
+     * reasoning_effort（langchain4j 1.0.1 原生支持）。
      */
     @JsonIgnore
     private String reasoningEffort;

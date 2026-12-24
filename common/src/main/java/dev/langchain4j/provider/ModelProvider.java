@@ -45,8 +45,8 @@ public class ModelProvider {
     }
 
     /**
-     * 按助理场景（ChatApp）创建模型：克隆模型配置并把助理选择的思考强度注入 reasoningEffort。
-     * 强度不在该模型的 thinkingLevels 允许集合内时忽略（不报错，按 provider 约定不支持即忽略）。
+     * 按助理场景（ChatApp）创建模型：克隆模型配置并把助理选择的思考强度注入 reasoningEffort。 强度不在该模型的 thinkingLevels
+     * 允许集合内时忽略（不报错，按 provider 约定不支持即忽略）。
      */
     public static ChatModel getChatModel(ChatApp chatApp) {
         return getChatModel(
@@ -54,8 +54,8 @@ public class ModelProvider {
     }
 
     /**
-     * 克隆 ChatModelConfig 并注入思考强度，避免污染 AgentServiceImpl.convert 预注入的共享配置对象。
-     * thinkingLevel 非法（模型未配置可选集合或不在集合内）时返回原配置（不启用思考强度）。
+     * 克隆 ChatModelConfig 并注入思考强度，避免污染 AgentServiceImpl.convert 预注入的共享配置对象。 thinkingLevel
+     * 非法（模型未配置可选集合或不在集合内）时返回原配置（不启用思考强度）。
      */
     public static ChatModelConfig applyThinkingLevel(ChatModelConfig modelConfig,
             String thinkingLevel) {
@@ -75,8 +75,7 @@ public class ModelProvider {
     /**
      * 取流式模型；该 provider 不支持流式时返回 null（由调用方决定回退同步），不抛异常。
      */
-    public static StreamingChatModel getChatStreamingModelIfSupported(
-            ChatModelConfig modelConfig) {
+    public static StreamingChatModel getChatStreamingModelIfSupported(ChatModelConfig modelConfig) {
         if (modelConfig == null || StringUtils.isBlank(modelConfig.getProvider())
                 || StringUtils.isBlank(modelConfig.getBaseUrl())) {
             modelConfig = DEMO_CHAT_MODEL;

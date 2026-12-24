@@ -26,9 +26,8 @@ public class OpenAiModelFactory implements ModelFactory, InitializingBean {
     public ChatModel createChatModel(ChatModelConfig modelConfig) {
         OpenAiChatModel.OpenAiChatModelBuilder openAiChatModelBuilder = OpenAiChatModel.builder()
                 .baseUrl(modelConfig.getBaseUrl()).modelName(modelConfig.getModelName())
-                .apiKey(modelConfig.keyDecrypt())
-                .temperature(modelConfig.getTemperature()).topP(modelConfig.getTopP())
-                .maxRetries(modelConfig.getMaxRetries())
+                .apiKey(modelConfig.keyDecrypt()).temperature(modelConfig.getTemperature())
+                .topP(modelConfig.getTopP()).maxRetries(modelConfig.getMaxRetries())
                 .timeout(Duration.ofSeconds(modelConfig.getTimeOut()))
                 .logRequests(modelConfig.getLogRequests())
                 .logResponses(modelConfig.getLogResponses());
@@ -40,8 +39,8 @@ public class OpenAiModelFactory implements ModelFactory, InitializingBean {
         // off 与未配置一样不传（OpenAI 官方接口无显式关闭档位，见 ChatModelConfig 注释）
         String effort = modelConfig.getReasoningEffort();
         if (effort != null && !effort.isEmpty() && !"off".equalsIgnoreCase(effort)) {
-            openAiChatModelBuilder.defaultRequestParameters(OpenAiChatRequestParameters.builder()
-                    .reasoningEffort(effort).build());
+            openAiChatModelBuilder.defaultRequestParameters(
+                    OpenAiChatRequestParameters.builder().reasoningEffort(effort).build());
         }
         return openAiChatModelBuilder.build();
     }
