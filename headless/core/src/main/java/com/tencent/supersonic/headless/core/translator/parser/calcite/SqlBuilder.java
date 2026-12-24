@@ -79,18 +79,44 @@ public class SqlBuilder {
         return SemanticNode.getSql(parserNode, engineType);
     }
 
-    private Set<ModelResp> probeRelatedModels(Set<ModelResp> dataModels, Ontology ontology) {
+    /**
+     * Probe the join graph to find the shortest path covering all query models. The probe is best
+     * effort: any failure (query model absent from the join graph, unreachable models, malformed
+     * join relations, etc.) falls back to the original data models so that parsing never breaks.
+     */
+    Set<ModelResp> probeRelatedModels(Set<ModelResp> dataModels, Ontology ontology) {
+        try {
+            return doProbeRelatedModels(dataModels, ontology);
+        } catch (Exception e) {
+            log.warn("probeRelatedModels failed, fallback to original data models: {}",
+                    e.getMessage());
+            return dataModels;
+        }
+    }
+
+    private Set<ModelResp> doProbeRelatedModels(Set<ModelResp> dataModels, Ontology ontology) {
         List<JoinRelation> joinRelations = ontology.getJoinRelations();
+        if (CollectionUtils.isEmpty(joinRelations)) {
+            return dataModels;
+        }
         Graph<String, DefaultEdge> graph = buildGraph(joinRelations);
-        DijkstraShortestPath<String, DefaultEdge> dijkstraAlg = new DijkstraShortestPath<>(graph);
+        // if some query model is not a vertex of the join graph, the probe is meaningless
         Set<String> queryModels =
                 dataModels.stream().map(ModelResp::getName).collect(Collectors.toSet());
+        for (String queryModel : queryModels) {
+            if (!graph.containsVertex(queryModel)) {
+                log.info("query model {} is not in the join graph, fallback to original models",
+                        queryModel);
+                return dataModels;
+            }
+        }
+        DijkstraShortestPath<String, DefaultEdge> dijkstraAlg = new DijkstraShortestPath<>(graph);
         GraphPath<String, DefaultEdge> selectedGraphPath = null;
         for (String fromModel : queryModels) {
             for (String toModel : queryModels) {
                 if (!fromModel.equals(toModel)) {
                     GraphPath<String, DefaultEdge> path = dijkstraAlg.getPath(fromModel, toModel);
-                    if (isGraphPathContainsAll(path, queryModels)) {
+                    if (path != null && isGraphPathContainsAll(path, queryModels)) {
                         selectedGraphPath = path;
                         break;
                     }
@@ -111,6 +137,9 @@ public class SqlBuilder {
 
     private boolean isGraphPathContainsAll(GraphPath<String, DefaultEdge> graphPath,
             Set<String> vertex) {
+        if (graphPath == null) {
+            return false;
+        }
         Set<String> allVertex = Sets.newHashSet();
         for (DefaultEdge edge : graphPath.getEdgeList()) {
             allVertex.add(graphPath.getGraph().getEdgeSource(edge));
