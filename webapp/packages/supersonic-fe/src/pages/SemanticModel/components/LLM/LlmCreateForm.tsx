@@ -46,8 +46,21 @@ const LlmCreateForm: ForwardRefRenderFunction<any, Props> = ({ llmItem, onSubmit
     testLlmConnection,
   }));
 
+  /** 多选类字段（如 thinkingLevels）只接受数组形态；空字符串/字符串归一为 undefined，避免后端 JSON parse error */
+  const normalizeListFields = (values: Record<string, any>) => {
+    const normalized = { ...values };
+    Object.keys(configMap.current || {}).forEach((name) => {
+      if ((configMap.current?.[name]?.dataType as string) === 'multiList'
+        && normalized[name] !== undefined
+        && !Array.isArray(normalized[name])) {
+        normalized[name] = undefined;
+      }
+    });
+    return normalized;
+  };
+
   const save = async () => {
-    const values = await form.validateFields();
+    const values = normalizeListFields(await form.validateFields());
     const { code, msg } = await saveLlmConfig({
       ...(llmItem || {}),
       ...values,
@@ -98,7 +111,7 @@ const LlmCreateForm: ForwardRefRenderFunction<any, Props> = ({ llmItem, onSubmit
   };
 
   const testLlmConnection = async () => {
-    const values = await form.validateFields();
+    const values = normalizeListFields(await form.validateFields());
     setTestLoading(true);
     // 编辑场景下 apiKey 不再回显（服务端脱敏）：携带 id 让服务端按库内原值补齐后拨测
     const { code, data } = await testLLMConn({
@@ -141,6 +154,11 @@ const LlmCreateForm: ForwardRefRenderFunction<any, Props> = ({ llmItem, onSubmit
   const setInitData = (systemConfigParameters: ConfigParametersItem[]) => {
     const fieldsValue = systemConfigParameters.reduce((fields, item) => {
       const { name, value } = item;
+      // 空字符串不写入表单：多选字段（如 thinkingLevels）被回填成 "" 后，
+      // 「测试/保存」会以字符串形态提交，后端反序列化 JSON parse error
+      if (value === '' || value === undefined || value === null) {
+        return fields;
+      }
       return {
         ...fields,
         [name]: value,

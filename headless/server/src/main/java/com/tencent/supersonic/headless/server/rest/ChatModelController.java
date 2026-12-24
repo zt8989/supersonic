@@ -75,6 +75,9 @@ public class ChatModelController {
 
     @PostMapping("/testConnection")
     public boolean testConnection(@RequestBody ChatModelConfig modelConfig) {
+        // 候选思考强度同样校验：非候选值一律 400（与保存路径同一规则）；兼容形态在反序列化层已归一
+        modelConfig.setThinkingLevels(
+                ChatModelConfig.validateThinkingLevels(modelConfig.getThinkingLevels()));
         fillApiKeyIfBlank(modelConfig);
         return ModelConfigHelper.testConnection(modelConfig);
     }
