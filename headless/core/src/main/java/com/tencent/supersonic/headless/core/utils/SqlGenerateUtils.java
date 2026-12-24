@@ -101,8 +101,12 @@ public class SqlGenerateUtils {
     }
 
     public String getSelectField(final Aggregator agg) {
-        if (AggOperatorEnum.COUNT_DISTINCT.equals(agg.getFunc())) {
+        if (AggOperatorEnum.COUNT_DISTINCT.equals(agg.getFunc())
+                || AggOperatorEnum.DISTINCT.equals(agg.getFunc())) {
             return "count(distinct " + agg.getColumn() + " ) ";
+        }
+        if (AggOperatorEnum.NONE.equals(agg.getFunc())) {
+            return "count(1) ";
         }
         if (CollectionUtils.isEmpty(agg.getArgs())) {
             return agg.getFunc() + "( " + agg.getColumn() + " ) ";
