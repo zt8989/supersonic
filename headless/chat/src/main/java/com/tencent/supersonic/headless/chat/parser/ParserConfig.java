@@ -61,6 +61,21 @@ public class ParserConfig extends ParameterConfig {
             new Parameter("s2.parser.format.json-type", "", "请求llm返回json格式,默认不设置json格式",
                     "选项：json_schema或者json_object", "string", "语义解析配置");
 
+    /**
+     * 大模型调用是否走流式请求（issue #69）：开启后解析链路用流式模型 + 空闲超时； 置为 false 回退同步调用 + 原整体超时逻辑。不支持流式的 provider（如
+     * Dify）自动回退，无需改此项。
+     */
+    public static final Parameter PARSER_LLM_STREAMING_ENABLE =
+            new Parameter("s2.parser.llm.streaming.enable", "true", "大模型调用是否走流式请求（空闲超时）",
+                    "true: 流式调用，收不到数据超过空闲超时时间才算超时; false: 同步调用，整体超时", "bool", "语义解析配置");
+
+    /**
+     * 流式调用的空闲超时（秒，issue #69）：请求发出后该时间内没收到第一个数据块算超时； 收到数据后按「最后一次收到数据」重新计时，相邻数据块间隔超过该值（断流）才超时。
+     */
+    public static final Parameter PARSER_LLM_STREAMING_IDLE_TIMEOUT =
+            new Parameter("s2.parser.llm.streaming.idle.timeout", "30", "大模型流式调用空闲超时时间（秒）",
+                    "请求发出后超过该秒数未收到第一个数据块算超时；收到数据后相邻数据块间隔超过该秒数（断流）算超时", "number", "语义解析配置");
+
     @Override
     public List<Parameter> getSysParameters() {
         return Lists.newArrayList(PARSER_LINKING_VALUE_ENABLE, PARSER_RULE_CORRECTOR_ENABLE,

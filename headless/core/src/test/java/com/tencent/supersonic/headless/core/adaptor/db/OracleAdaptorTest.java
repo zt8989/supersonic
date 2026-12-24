@@ -194,4 +194,20 @@ class OracleAdaptorTest {
         String sql = "SELECT field_a FROM t_1";
         assertEquals(sql, adaptor.wrapLimit(sql, 0));
     }
+
+    /**
+     * Issue: date range on a datetime column. The inclusive day upper bound must become a
+     * left-closed right-open range so rows on the end day keep their time-of-day.
+     */
+    @Test
+    void rewriteSqlShouldMakeDayRangeRightOpen() {
+        String rewritten = adaptor.rewriteSql(
+                "SELECT CREATE_TIME, COUNT(1) FROM t_1 WHERE CREATE_TIME >= '2026-12-01' "
+                        + "AND CREATE_TIME <= '2026-12-07' GROUP BY CREATE_TIME");
+        String upper = rewritten.toUpperCase();
+        assertTrue(upper.contains("CREATE_TIME >= TO_DATE('2026-12-01', 'YYYY-MM-DD')"), rewritten);
+        assertTrue(upper.contains("CREATE_TIME < TO_DATE('2026-12-07', 'YYYY-MM-DD') + 1"),
+                rewritten);
+        assertFalse(upper.contains("<="), rewritten);
+    }
 }

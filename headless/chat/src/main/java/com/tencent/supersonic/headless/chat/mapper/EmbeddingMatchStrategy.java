@@ -9,9 +9,10 @@ import com.tencent.supersonic.headless.chat.ChatQueryContext;
 import com.tencent.supersonic.headless.chat.knowledge.EmbeddingResult;
 import com.tencent.supersonic.headless.chat.knowledge.MetaEmbeddingService;
 import com.tencent.supersonic.headless.chat.knowledge.helper.HanlpHelper;
-import dev.langchain4j.model.chat.ChatLanguageModel;
+import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.input.Prompt;
 import dev.langchain4j.model.input.PromptTemplate;
+import com.tencent.supersonic.common.pojo.ChatApp;
 import dev.langchain4j.provider.ModelProvider;
 import dev.langchain4j.store.embedding.Retrieval;
 import dev.langchain4j.store.embedding.RetrieveQuery;
@@ -168,11 +169,13 @@ public class EmbeddingMatchStrategy extends BatchMatchStrategy<EmbeddingResult> 
             ChatModelConfig chatModelConfig = null;
             if (chatQueryContext.getRequest().getChatAppConfig() != null && chatQueryContext
                     .getRequest().getChatAppConfig().containsKey("REWRITE_MULTI_TURN")) {
-                chatModelConfig = chatQueryContext.getRequest().getChatAppConfig()
-                        .get("REWRITE_MULTI_TURN").getChatModelConfig();
+                ChatApp chatApp = chatQueryContext.getRequest().getChatAppConfig()
+                        .get("REWRITE_MULTI_TURN");
+                chatModelConfig = ModelProvider.applyThinkingLevel(
+                        chatApp.getChatModelConfig(), chatApp.getThinkingLevel());
             }
-            ChatLanguageModel chatLanguageModel = ModelProvider.getChatModel(chatModelConfig);
-            String response = chatLanguageModel.generate(prompt.toUserMessage().singleText());
+            ChatModel chatLanguageModel = ModelProvider.getChatModel(chatModelConfig);
+            String response = chatLanguageModel.chat(prompt.toUserMessage().singleText());
 
             if (StringUtils.isBlank(response)) {
                 results.clear();

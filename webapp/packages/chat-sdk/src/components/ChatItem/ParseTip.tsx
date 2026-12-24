@@ -20,6 +20,8 @@ const { RangePicker } = DatePicker;
 
 type Props = {
   parseLoading: boolean;
+  /** 大模型流式阶段（issue #69）：thinking=模型思考中 / message=模型生成中 */
+  parseStage?: 'thinking' | 'message';
   parseInfoOptions: ChatContextType[];
   parseTip: string;
   currentParseInfo?: ChatContextType;
@@ -45,6 +47,7 @@ type RangeKeys = '近7日' | '近14日' | '近30日' | '本周' | '本月' | '�
 const ParseTip: React.FC<Props> = ({
   isSimpleMode = false,
   parseLoading,
+  parseStage,
   parseInfoOptions,
   parseTip,
   currentParseInfo,
@@ -106,7 +109,14 @@ const ParseTip: React.FC<Props> = ({
   };
 
   if (parseLoading) {
-    return getNode('意图解析中');
+    // 流式事件推进等待文案（issue #69）：思考中 → 生成中，未收到事件保持原文案
+    const loadingTip =
+      parseStage === 'thinking'
+        ? '模型思考中'
+        : parseStage === 'message'
+        ? '模型生成中'
+        : '意图解析中';
+    return getNode(loadingTip);
   }
 
   if (parseTip) {

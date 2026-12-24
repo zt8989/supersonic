@@ -110,6 +110,8 @@ const ChatItem: React.FC<Props> = ({
     {}
   );
   const [isParserError, setIsParseError] = useState<boolean>(false);
+  // 大模型流式阶段（issue #69）：thinking=模型思考中 / message=模型生成中，解析结束后复位
+  const [parseStage, setParseStage] = useState<'thinking' | 'message'>();
   // 最新会话 id：会话切换瞬间挂起中的发送以最新会话为准，不再落进旧会话 (issue #27)
   const conversationIdRef = useRef<number | undefined>(conversationId);
   useEffect(() => {
@@ -248,18 +250,27 @@ const ChatItem: React.FC<Props> = ({
     // 以最新会话 id 为准，避免会话切换瞬间消息发进旧会话 (issue #27)
     const targetChatId = conversationIdRef.current;
     setParseLoading(true);
+    setParseStage(undefined);
     let parseData: any;
     try {
-      parseData = await chatParse({
-        queryText: msg,
-        chatId: targetChatId,
-        modelId,
-        agentId,
-        filters: filter,
-      });
+      parseData = await chatParse(
+        {
+          queryText: msg,
+          chatId: targetChatId,
+          modelId,
+          agentId,
+          filters: filter,
+        },
+        // 流式事件推进（issue #69）：thinking_start/message_start 更新等待文案（同时重置空闲计时）
+        stage => {
+          if (conversationIdRef.current === targetChatId) {
+            setParseStage(stage);
+          }
+        }
+      );
     } catch (e) {
-      // 请求层失败（axios 超时 / HTTP 5xx / 网络错误）必须结束转圈并展示失败提示，
-      // 否则 parseLoading 永不复位，页面永久停在「意图解析中」 (issue #53)
+      // 请求层失败（流式空闲超时 / REST 超时 / HTTP 5xx / 网络错误）必须结束转圈并展示失败提示，
+      // 否则 parseLoading 永不复位，页面永久停在「意图解析中」 (issue #53/#69)
       if (conversationIdRef.current !== targetChatId) {
         return;
       }
@@ -267,6 +278,7 @@ const ChatItem: React.FC<Props> = ({
       return;
     } finally {
       setParseLoading(false);
+      setParseStage(undefined);
     }
     // 解析期间会话已切换：中止本次发送，避免结果落错会话
     if (conversationIdRef.current !== targetChatId) {
@@ -451,20 +463,28 @@ const ChatItem: React.FC<Props> = ({
     // 与 sendMsg 一致：重发解析时以最新会话 id 为准 (issue #27)
     const targetChatId = conversationIdRef.current;
     setParseLoading(true);
+    setParseStage(undefined);
     let parseResp: any;
     try {
-      parseResp = await chatParse({
-        queryText: msg,
-        chatId: targetChatId,
-        modelId,
-        agentId,
-        filters: filter,
-        parseId,
-        queryId,
-        parseInfo: parseInfoValue,
-      });
+      parseResp = await chatParse(
+        {
+          queryText: msg,
+          chatId: targetChatId,
+          modelId,
+          agentId,
+          filters: filter,
+          parseId,
+          queryId,
+          parseInfo: parseInfoValue,
+        },
+        stage => {
+          if (conversationIdRef.current === targetChatId) {
+            setParseStage(stage);
+          }
+        }
+      );
     } catch (e) {
-      // 同 sendMsg：请求层失败也要结束转圈并展示失败提示 (issue #53)
+      // 同 sendMsg：请求层失败也要结束转圈并展示失败提示 (issue #53/#69)
       if (conversationIdRef.current !== targetChatId) {
         return;
       }
@@ -472,6 +492,7 @@ const ChatItem: React.FC<Props> = ({
       return;
     } finally {
       setParseLoading(false);
+      setParseStage(undefined);
     }
     // 会话已切换：中止，不再渲染结果
     if (conversationIdRef.current !== targetChatId) {
@@ -567,6 +588,7 @@ const ChatItem: React.FC<Props> = ({
                 <ParseTip
                   isSimpleMode={isSimpleMode}
                   parseLoading={parseLoading}
+                  parseStage={parseStage}
                   parseInfoOptions={parseInfoOptions}
                   parseTip={parseTip}
                   currentParseInfo={parseInfo}

@@ -16,6 +16,7 @@ public class ModelSchema {
     private String description;
 
     @SerializedName(value = "semanticColumns", alternate = {"filedSchemas"})
+    @com.fasterxml.jackson.annotation.JsonAlias("filedSchemas")
     private List<SemanticColumn> semanticColumns;
 
     @JsonIgnore

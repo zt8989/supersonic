@@ -331,7 +331,10 @@ public class ChatParseLlmTimeoutTest extends BaseApplication {
 
         assertEquals("FAILED", parseResp.get("state"), "多轮改写的大模型挂起应返回 FAILED: " + parseResp);
         assertNotNull(parseResp.get("errorMsg"), "FAILED 必须带真实原因");
-        assertTrue(String.valueOf(parseResp.get("errorMsg")).contains("timeout"),
+        // 1.0.1 的 JdkHttpClient 超时消息是 "request timed out"（HttpTimeoutException 包装为
+        // langchain4j TimeoutException），0.36.2 时期是 "timeout"；两者都须落真实原因
+        String errorMsg = String.valueOf(parseResp.get("errorMsg"));
+        assertTrue(errorMsg.contains("timeout") || errorMsg.toLowerCase().contains("timed out"),
                 "应包含真实异常: " + parseResp.get("errorMsg"));
         assertTrue(elapsed < 15_000, "解析应在有限时间返回（实际 " + elapsed + "ms）: " + parseResp);
 

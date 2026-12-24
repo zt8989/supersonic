@@ -143,8 +143,39 @@ class OracleSqlRewriteUtilTest {
         String rewritten = OracleSqlRewriteUtil.rewriteDateLiterals(
                 "SELECT * FROM t_1 WHERE d = '2026-12-01' AND d BETWEEN '2026-01-01' "
                         + "AND '2026-12-31'");
-        assertTrue(rewritten.contains("BETWEEN TO_DATE"), rewritten);
+        assertTrue(upper(rewritten).contains("D = TO_DATE('2026-12-01', 'YYYY-MM-DD')"), rewritten);
+        // left-closed right-open: the whole end day stays in the range
+        assertTrue(upper(rewritten).contains("D >= TO_DATE('2026-01-01', 'YYYY-MM-DD')"),
+                rewritten);
+        assertTrue(upper(rewritten).contains("D < TO_DATE('2026-12-31', 'YYYY-MM-DD') + 1"),
+                rewritten);
         assertEquals(3, countOccurrences(upper(rewritten), "TO_DATE("), rewritten);
+    }
+
+    @Test
+    void inclusiveDayUpperBoundShouldBecomeRightOpen() {
+        String rewritten = OracleSqlRewriteUtil
+                .rewriteDateLiterals("SELECT COUNT(1) FROM t_1 WHERE CREATE_TIME <= '2026-12-24'");
+        assertTrue(
+                upper(rewritten).contains("CREATE_TIME < TO_DATE('2026-12-24', 'YYYY-MM-DD') + 1"),
+                rewritten);
+    }
+
+    @Test
+    void datetimeUpperBoundShouldStayInclusive() {
+        String rewritten = OracleSqlRewriteUtil.rewriteDateLiterals(
+                "SELECT COUNT(1) FROM t_1 WHERE CREATE_TIME <= '2026-12-24 10:30:00'");
+        assertTrue(upper(rewritten)
+                .contains("CREATE_TIME <= TO_TIMESTAMP('2026-12-24 10:30:00.000000'"), rewritten);
+    }
+
+    @Test
+    void exclusiveUpperBoundShouldNotBeShifted() {
+        String rewritten = OracleSqlRewriteUtil
+                .rewriteDateLiterals("SELECT COUNT(1) FROM t_1 WHERE CREATE_TIME < '2026-12-24'");
+        assertTrue(upper(rewritten).contains("CREATE_TIME < TO_DATE('2026-12-24', 'YYYY-MM-DD')"),
+                rewritten);
+        assertFalse(upper(rewritten).contains("+ 1"), rewritten);
     }
 
     @Test

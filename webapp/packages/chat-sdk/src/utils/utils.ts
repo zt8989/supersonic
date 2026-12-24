@@ -1,4 +1,9 @@
-import { NumericUnit, PARSE_REQUEST_FAILED_TIP, PARSE_TIMEOUT_TIP } from '../common/constants';
+import {
+  NumericUnit,
+  PARSE_REQUEST_FAILED_TIP,
+  PARSE_TIMEOUT_TIP,
+  STREAM_IDLE_TIMEOUT_TIP,
+} from '../common/constants';
 import { isString } from 'lodash';
 import { ColumnType } from '../common/type';
 
@@ -309,6 +314,10 @@ export function exportCsvFile(data: any[]) {
  */
 export function parseRequestErrorTip(error: any): string {
   const message = String(error?.message ?? '');
+  if (error?.isStreamIdleTimeout) {
+    // 流式空闲超时（断流，issue #69）：带真实原因，区别于 REST 总时长超时
+    return STREAM_IDLE_TIMEOUT_TIP;
+  }
   if (error?.code === 'ECONNABORTED' || /timeout of \d+ms|timed? ?out/i.test(message)) {
     return PARSE_TIMEOUT_TIP;
   }

@@ -35,6 +35,7 @@ const AgentForm: React.FC<Props> = ({ editAgent, onSaveAgent, onCreateToolBtnCli
     (OptionsItem & { enable: boolean; prompt: string; description: string })[]
   >([]);
   const [llmConfigListOptions, setLlmConfigListOptions] = useState<OptionsItem[]>([]);
+  const [llmList, setLlmList] = useState<any[]>([]);
   const [currentChatModel, setCurrentChatModel] = useState<string>('');
   const [defaultChatAppConfig, setDefaultChatAppConfig] = useState<ChatAppConfig>({});
   const [formData, setFormData] = useState<any>({
@@ -75,7 +76,8 @@ const AgentForm: React.FC<Props> = ({ editAgent, onSaveAgent, onCreateToolBtnCli
   const queryLlmList = async () => {
     const { code, data } = await getLlmList();
     if (code === 200 && data) {
-      const options = data.map((item) => {
+      setLlmList(data);
+      const options = data.map((item: any) => {
         return {
           label: item.name,
           value: item.id,
@@ -283,7 +285,7 @@ const AgentForm: React.FC<Props> = ({ editAgent, onSaveAgent, onCreateToolBtnCli
                       currentChatModel === item.value ? styles.agentChatModelCellActive : ''
                     }`}
                     onClick={() => {
-                      setCurrentChatModel(item.value);
+                      setCurrentChatModel(item.value as string);
                     }}
                   >
                     <FormItem
@@ -313,7 +315,52 @@ const AgentForm: React.FC<Props> = ({ editAgent, onSaveAgent, onCreateToolBtnCli
                       label="应用模型"
                       tooltip={item.description}
                     >
-                      <Select placeholder="" options={llmConfigListOptions} />
+                      <Select
+                        placeholder=""
+                        options={llmConfigListOptions}
+                        onChange={() => {
+                          // 模型切换时重置思考强度（新模型的可选集合不同）
+                          form.setFieldValue(
+                            ['chatAppConfig', item.value, 'thinkingLevel'],
+                            undefined,
+                          );
+                        }}
+                      />
+                    </FormItem>
+                    <FormItem noStyle shouldUpdate={(prev: any, cur: any) => {
+                      const prevId = prev?.chatAppConfig?.[item.value]?.chatModelId;
+                      const curId = cur?.chatAppConfig?.[item.value]?.chatModelId;
+                      return prevId !== curId;
+                    }}>
+                      {({ getFieldValue }) => {
+                        const modelId = getFieldValue([
+                          'chatAppConfig',
+                          item.value,
+                          'chatModelId',
+                        ]);
+                        const levels: string[] =
+                          llmList.find((modelItem) => modelItem.id === modelId)?.config
+                            ?.thinkingLevels || [];
+                        return (
+                          <FormItem
+                            name={['chatAppConfig', item.value, 'thinkingLevel']}
+                            label="思考强度"
+                            tooltip="取值范围由大模型管理中该模型勾选的可选思考强度及自定义项决定；模型未配置时不可用"
+                          >
+                            <Select
+                              allowClear
+                              disabled={!levels.length}
+                              placeholder={
+                                levels.length ? '请选择思考强度' : '当前模型未配置可选思考强度'
+                              }
+                              options={levels.map((level) => ({
+                                label: level,
+                                value: level,
+                              }))}
+                            />
+                          </FormItem>
+                        );
+                      }}
                     </FormItem>
                     <FormItem
                       name={['chatAppConfig', item.value, 'prompt']}

@@ -47,6 +47,8 @@ public class LLMRequestService {
         }
 
         LLMReq llmReq = new LLMReq();
+        // 关联 questionId：流式首包 thinking_start 事件按它派发给 SSE 订阅者（issue #69）
+        llmReq.setQueryId(queryCtx.getRequest().getQueryId());
         llmReq.setQueryText(queryText);
         llmReq.setSchema(llmSchema);
         Pair<String, String> databaseInfo = getDatabaseType(queryCtx, dataSetId);

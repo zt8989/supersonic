@@ -7,6 +7,7 @@ import com.tencent.supersonic.common.persistence.dataobject.ChatModelDO;
 import com.tencent.supersonic.common.persistence.mapper.ChatModelMapper;
 import com.tencent.supersonic.common.pojo.ChatModelConfig;
 import com.tencent.supersonic.common.pojo.User;
+import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
 import com.tencent.supersonic.common.service.ChatModelService;
 import com.tencent.supersonic.common.util.JsonUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -45,6 +46,7 @@ public class ChatModelServiceImpl extends ServiceImpl<ChatModelMapper, ChatModel
 
     @Override
     public ChatModel createChatModel(ChatModel chatModel, User user) {
+        checkThinkingLevels(chatModel);
         ChatModelDO chatModelDO = convert(chatModel);
         chatModelDO.setCreatedBy(user.getName());
         chatModelDO.setCreatedAt(new Date());
@@ -64,6 +66,7 @@ public class ChatModelServiceImpl extends ServiceImpl<ChatModelMapper, ChatModel
 
     @Override
     public ChatModel updateChatModel(ChatModel chatModel, User user) {
+        checkThinkingLevels(chatModel);
         // REST/MCP 不回显 apiKey，前端无法携带原值：空/缺位 apiKey = 沿用库内原值，仅非空才覆盖
         if (chatModel.getConfig() != null
                 && StringUtils.isBlank(chatModel.getConfig().getApiKey())) {
@@ -88,6 +91,19 @@ public class ChatModelServiceImpl extends ServiceImpl<ChatModelMapper, ChatModel
         }
         updateById(chatModelDO);
         return chatModel;
+    }
+
+    /**
+     * 校验可选思考强度：内置候选（off/minimal/low/medium/high/xhigh）之外允许自定义值 （小写字母数字与 -/_），空值/非法字符/重复值报
+     * 400，校验后原样保存到 ChatModelConfig.thinkingLevels。
+     */
+    private void checkThinkingLevels(ChatModel chatModel) {
+        ChatModelConfig config = chatModel.getConfig();
+        if (config == null) {
+            return;
+        }
+        config.setThinkingLevels(
+                ChatModelConfig.validateThinkingLevels(config.getThinkingLevels()));
     }
 
     @Override

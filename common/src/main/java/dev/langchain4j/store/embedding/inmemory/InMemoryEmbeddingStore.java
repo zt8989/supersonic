@@ -248,6 +248,6 @@ public class InMemoryEmbeddingStore<Embedded> implements EmbeddingStore<Embedded
                 InMemoryEmbeddingStoreJsonCodecFactory.class)) {
             return factory.create();
         }
-        return new GsonInMemoryEmbeddingStoreJsonCodec();
+        return new JacksonInMemoryEmbeddingStoreJsonCodec();
     }
 }

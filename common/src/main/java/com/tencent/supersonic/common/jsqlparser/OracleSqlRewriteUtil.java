@@ -8,9 +8,15 @@ import net.sf.jsqlparser.expression.LongValue;
 import net.sf.jsqlparser.expression.NotExpression;
 import net.sf.jsqlparser.expression.Parenthesis;
 import net.sf.jsqlparser.expression.StringValue;
+import net.sf.jsqlparser.expression.operators.arithmetic.Addition;
+import net.sf.jsqlparser.expression.operators.conditional.AndExpression;
 import net.sf.jsqlparser.expression.operators.relational.Between;
 import net.sf.jsqlparser.expression.operators.relational.ComparisonOperator;
 import net.sf.jsqlparser.expression.operators.relational.ExpressionList;
+import net.sf.jsqlparser.expression.operators.relational.GreaterThan;
+import net.sf.jsqlparser.expression.operators.relational.GreaterThanEquals;
+import net.sf.jsqlparser.expression.operators.relational.MinorThan;
+import net.sf.jsqlparser.expression.operators.relational.MinorThanEquals;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.statement.Statement;
@@ -249,9 +255,25 @@ public class OracleSqlRewriteUtil {
                 Expression start = unwrapParenthesis(between.getBetweenExpressionStart());
                 Expression end = unwrapParenthesis(between.getBetweenExpressionEnd());
                 if (start instanceof StringValue && end instanceof StringValue) {
-                    Function startFunc = toDateFunction(((StringValue) start).getValue());
-                    Function endFunc = toDateFunction(((StringValue) end).getValue());
+                    String startValue = ((StringValue) start).getValue();
+                    String endValue = ((StringValue) end).getValue();
+                    Function startFunc = toDateFunction(startValue);
+                    Function endFunc = toDateFunction(endValue);
                     if (startFunc != null && endFunc != null) {
+                        Expression column = between.getLeftExpression();
+                        if (DATE_PATTERN.matcher(endValue).matches()) {
+                            // col BETWEEN start AND day -> col >= start AND col < day + 1
+                            GreaterThanEquals lower = new GreaterThanEquals();
+                            lower.setLeftExpression(column);
+                            lower.setRightExpression(startFunc);
+                            Addition dayAfter = new Addition();
+                            dayAfter.setLeftExpression(endFunc);
+                            dayAfter.setRightExpression(new LongValue(1));
+                            MinorThan upper = new MinorThan();
+                            upper.setLeftExpression(column);
+                            upper.setRightExpression(dayAfter);
+                            return new AndExpression(lower, upper);
+                        }
                         between.setBetweenExpressionStart(startFunc);
                         between.setBetweenExpressionEnd(endFunc);
                     }
@@ -264,23 +286,62 @@ public class OracleSqlRewriteUtil {
             binary.setLeftExpression(rewriteExpression(binary.getLeftExpression()));
             binary.setRightExpression(rewriteExpression(binary.getRightExpression()));
             if (isComparisonOperator(binary)) {
-                Expression left = unwrapParenthesis(binary.getLeftExpression());
-                Expression right = unwrapParenthesis(binary.getRightExpression());
-                if (isColumnExpression(left) && right instanceof StringValue) {
-                    Function function = toDateFunction(((StringValue) right).getValue());
-                    if (function != null) {
-                        binary.setRightExpression(function);
-                    }
-                } else if (isColumnExpression(right) && left instanceof StringValue) {
-                    Function function = toDateFunction(((StringValue) left).getValue());
-                    if (function != null) {
-                        binary.setLeftExpression(function);
-                    }
-                }
+                return rewriteComparison(binary);
             }
             return binary;
         }
         return expression;
+    }
+
+    /**
+     * Rewrites a column-vs-date-shaped-string comparison to an explicit TO_DATE / TO_TIMESTAMP. An
+     * inclusive upper bound against a date-only literal (col &lt;= 'yyyy-MM-dd') becomes a
+     * left-closed right-open range (col &lt; TO_DATE(day) + 1) so rows on the end day that carry a
+     * time-of-day are not dropped.
+     */
+    private static Expression rewriteComparison(BinaryExpression binary) {
+        Expression left = unwrapParenthesis(binary.getLeftExpression());
+        Expression right = unwrapParenthesis(binary.getRightExpression());
+        String dateValue = null;
+        Expression column = null;
+        boolean literalLeft = false;
+        if (isColumnExpression(left) && right instanceof StringValue
+                && toDateFunction(((StringValue) right).getValue()) != null) {
+            column = left;
+            dateValue = ((StringValue) right).getValue();
+        } else if (isColumnExpression(right) && left instanceof StringValue
+                && toDateFunction(((StringValue) left).getValue()) != null) {
+            column = right;
+            dateValue = ((StringValue) left).getValue();
+            literalLeft = true;
+        }
+        if (dateValue == null) {
+            return binary;
+        }
+        Function function = toDateFunction(dateValue);
+        boolean inclusiveUpperDay =
+                binary instanceof MinorThanEquals && DATE_PATTERN.matcher(dateValue).matches();
+        if (!inclusiveUpperDay) {
+            if (literalLeft) {
+                binary.setLeftExpression(function);
+            } else {
+                binary.setRightExpression(function);
+            }
+            return binary;
+        }
+        Addition dayAfter = new Addition();
+        dayAfter.setLeftExpression(function);
+        dayAfter.setRightExpression(new LongValue(1));
+        MinorThan upperBound = new MinorThan();
+        upperBound.setLeftExpression(column);
+        upperBound.setRightExpression(dayAfter);
+        if (!literalLeft) {
+            return upperBound;
+        }
+        GreaterThan flipped = new GreaterThan();
+        flipped.setLeftExpression(dayAfter);
+        flipped.setRightExpression(column);
+        return flipped;
     }
 
     /** Comparison operators whose string side may be a date: =, !=, <, <=, >, >=. */
