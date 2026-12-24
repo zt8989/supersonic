@@ -106,35 +106,40 @@ Related knobs:
 
 Worst-case duration: when the LLM call fails, parsing lasts at most `timeOut × maxRetries` (streaming mode uses the idle-timeout semantics below; the formula applies to the sync fallback); when the LLM answers but the SQL is unusable, ≈ `timeOut × maxRetries × s2.recall.max.retries`. The frontend request timeout is 120s (chat-sdk `REQUEST_TIMEOUT_MS`); keep `timeOut × maxRetries` below it (e.g. timeOut=30, maxRetries=3 → 90s), otherwise the frontend times out first and shows a "parse request timeout" tip (still never spins forever).
 
-## LLM streaming event standard (issue #69)
+## AG-UI event protocol and A2UI component catalog
 
-The parsing pipeline calls the LLM with **streaming requests** by default (langchain4j `StreamingChatLanguageModel`; supported by OpenAI/Ollama/LocalAI; Dify has no streaming implementation and falls back to sync automatically). The timeout semantics change from "whole-request cutoff" to an **idle timeout**:
+Chat Q&A provides a **single orchestration stream endpoint**: `POST /api/chat/query/stream` (`text/event-stream`, idempotent via `runId`). The frontend sends only the question and context (`queryText`, `chatId`, `agentId`, `dataSetId`, `queryFilters`); **SQL never passes through the frontend** — the server drives all parsing stages, automatically executes the top-1 candidate after parsing (or the frontend starts a "switch candidate" run carrying only `parseId`), and converts execution results into A2UI render messages. Events follow the AG-UI envelope (SSE `event:` + JSON `data:`) and all carry `runId`, `timestamp`, `schemaVersion`. The previous custom `/api/chat/query/parse/stream` scheme (thinking_*/message_*) is retired without compatibility; REST `parse/execute/queryData` remain as fallback and for other callers.
 
-- If no first chunk arrives within 30s of sending the request → timeout (same behavior as the old whole-request timeout);
-- After the first chunk, the timer restarts on every received chunk: gaps ≤ 30s keep the request alive, a gap > 30s (broken stream) is a timeout;
-- On timeout the wait is cancelled, later chunks are dropped, and parsing falls to FAILED with the real reason (issue #53 feedback mechanism).
-
-The backend forwards the streaming phase to the frontend as SSE standard events (`POST /api/chat/query/parse/stream`; the old sync `/parse` endpoint is kept; switch `s2.parser.llm.streaming.enable`, default true, set false to fall back to sync). Event names and payloads are fixed:
+Event catalog (server `AgUiEventType`):
 
 ```
-event: thinking_start   data: {"ts": ...}                            // reasoning model starts thinking
-event: thinking_delta   data: {"content": "..."}                     // thinking delta (optional)
-event: thinking_end     data: {"ts": ...}                            // thinking ends (sent before the first content chunk)
-event: message_start    data: {"ts": ...}                            // content starts; the first event for non-reasoning models
-event: message_delta    data: {"content": "..."}                     // content delta
-event: message_end      data: {"ts": ..., "finishReason": "..."}     // normal completion
-event: error            data: {"code": "...", "message": "..."}      // timeout/broken stream/model error with the real reason; no events afterwards
-event: parse_result     data: {ResultData<ChatParseResp>}            // final parse result (same shape as REST /parse)
+event: RUN_STARTED        data: {"threadId": <chatId>}
+event: TOOL_CALL_START    data: {"toolCallId":"...","toolCallName":"schema_mapping"}
+event: TOOL_CALL_ARGS     data: {"toolCallId":"...","delta":"{...}","metadata":{...}}
+event: TOOL_CALL_END      data: {"toolCallId":"..."}
+event: STATE_SNAPSHOT     data: {"snapshot":{"queryId":100,"candidates":[{"parseId":1,"s2sql":"...","dataSet":"...","confidence":0.9}]}}
+event: STATE_DELTA        data: {"deltaOps":[{"op":"add","path":"/finalSql","value":"..."},{"op":"add","path":"/queryId","value":100},{"op":"add","path":"/executeState","value":"SUCCESS"}]}
+event: TOOL_CALL_RESULT   data: {"content":{"queryId":100,"rowCount":10,"columns":[{"name":"Department","type":"varchar","bizName":"department"}]}}
+event: CUSTOM             data: {"name":"a2ui","value":{...A2UI message...}}
+event: RUN_FINISHED       data: {}
+event: RUN_ERROR          data: {"code":"llm_call_failed","message":"real reason"}
 ```
 
-Rules:
+Stage names are fixed: `schema_mapping` / `intent_parse` / `sql_generate` / `sql_correct` / `sql_translate` / `sql_execute`; ARGS `metadata` carries candidate S2SQL fragments, correction/translation results. LLM text output uses AG-UI `TEXT_MESSAGE_*` (reserved, not produced today).
 
-1. **Any event counts as activity.** Frontend and backend both use idle-timeout semantics: no event/byte within 30s of sending → timeout; every event (including SSE keep-alive comment lines) resets the 30s window; a gap > 30s (broken stream) → timeout. During sync fallback (e.g. Dify) there are no LLM events, so the backend sends a keep-alive comment line every 15s to avoid false timeouts.
-2. Event ordering is guaranteed: `thinking_start → thinking_end → message_start → message_delta* → message_end`; `error` may appear at any stage.
-3. Non-reasoning models never emit `thinking_*`; the first chunk is `message_start`. langchain4j 0.36.2 does not expose `reasoning_content`, so the current backend only produces `message_*`/`error`; the `thinking_*` interface is kept for when provider reasoning signals become available.
-4. The idle timeout is configurable: `s2.parser.llm.streaming.idle.timeout` (default 30); the chat-sdk constant `STREAM_IDLE_TIMEOUT_MS` stays aligned, and the frontend shows "model response interrupted: no model data for 30s" on idle timeout.
+Happy-path order: `RUN_STARTED → TOOL_CALL_* (schema_mapping → intent_parse → sql_generate → sql_correct → sql_translate) → STATE_SNAPSHOT → TOOL_CALL_*(sql_execute) → TOOL_CALL_RESULT → STATE_DELTA → CUSTOM(a2ui)* → RUN_FINISHED`; any failure lands `RUN_ERROR` (real code/message) as the terminal event.
 
-Frontend handling (`webapp/packages/chat-sdk`): `chatParse` prefers the SSE streaming channel (fetch streaming reader); `thinking_start`/`message_start` update the waiting label ("model thinking" / "model generating") and reset the idle countdown; if the channel is unavailable (old backend / HTTP errors) it falls back to the REST sync endpoint; idle timeout and `error` events do NOT fall back (to avoid duplicate parsing) and show the failure reason directly.
+**Keep-alive and idle timeout**: the server emits an SSE comment line every 15s; the frontend resets its idle countdown (default 30s, chat-sdk `AG_UI_STREAM_IDLE_TIMEOUT_MS`) on any byte and does NOT fall back on idle timeout (avoiding duplicate parsing); on stream unavailability (HTTP errors) or `RUN_ERROR` the frontend falls back to REST.
+
+**A2UI component catalog** (CUSTOM events with `name: "a2ui"`, `value.action = surface.create | component.create`; the catalog is restricted and no arbitrary HTML is rendered; mapping is centralized in chat-sdk `A2uiRenderer`):
+
+| Component | Fields | Purpose |
+|---|---|---|
+| `chart` | `queryId`, `chartType` (recommended bar/pie/line/table), `columns`, `data` | chart |
+| `table` | `queryId`, `columns`, `data` | data table |
+| `text` / `markdown` | `content` | text / Markdown summary |
+| `metric_card` | `title`, `value`, `queryId` | single metric card |
+| `candidate_selector` | `candidates` (parseId/S2SQL/dataset) | candidate switch; click starts a "switch candidate" run (parseId only) |
 
 ## How to build and deploy
 
