@@ -1,6 +1,8 @@
 package com.tencent.supersonic.headless.chat.corrector;
 
+import com.tencent.supersonic.common.pojo.DateConf;
 import com.tencent.supersonic.common.pojo.DimensionConstants;
+import com.tencent.supersonic.common.pojo.enums.DatePeriodEnum;
 import com.tencent.supersonic.headless.api.pojo.DataSetSchema;
 import com.tencent.supersonic.headless.api.pojo.QueryConfig;
 import com.tencent.supersonic.headless.api.pojo.SchemaElement;
@@ -94,6 +96,11 @@ class TimeGranularityCorrectorTest {
     }
 
     private SqlInfo doCorrect(String engineType, String sql, String dateFormat) {
+        return doCorrect(engineType, sql, dateFormat, null);
+    }
+
+    private SqlInfo doCorrect(String engineType, String sql, String dateFormat,
+            DatePeriodEnum period) {
         Long dataSetId = 1L;
         ChatQueryContext chatQueryContext = new ChatQueryContext();
 
@@ -124,6 +131,11 @@ class TimeGranularityCorrectorTest {
         chatQueryContext.setSemanticSchema(semanticSchema);
 
         SemanticParseInfo semanticParseInfo = new SemanticParseInfo();
+        if (period != null) {
+            DateConf dateConf = new DateConf();
+            dateConf.setPeriod(period);
+            semanticParseInfo.setDateInfo(dateConf);
+        }
         SqlInfo sqlInfo = new SqlInfo();
         sqlInfo.setParsedS2SQL(sql);
         sqlInfo.setCorrectedS2SQL(sql);
@@ -133,6 +145,68 @@ class TimeGranularityCorrectorTest {
         TimeGranularityCorrector corrector = new TimeGranularityCorrector();
         corrector.correct(chatQueryContext, semanticParseInfo);
         return sqlInfo;
+    }
+
+    @Test
+    void testWrapDayGranularityOnOracle() {
+        String sql = "SELECT 发生时间, COUNT(1) FROM t_1 " + "WHERE 发生时间 >= '2026-12-01' GROUP BY 发生时间";
+        SqlInfo sqlInfo = doCorrect("ORACLE", sql);
+        String corrected = sqlInfo.getCorrectedS2SQL();
+        Assert.assertTrue(corrected,
+                corrected.contains("TO_CHAR(TRUNC(发生时间, 'DD'), 'YYYY-MM-DD')"));
+        Assert.assertFalse(corrected, corrected.contains("GROUP BY 发生时间"));
+    }
+
+    @Test
+    void testWrapMonthGranularityOnOracle() {
+        String sql = "SELECT 发生时间, COUNT(1) FROM t_1 GROUP BY 发生时间";
+        SqlInfo sqlInfo = doCorrect("ORACLE", sql, "yyyy-MM");
+        Assert.assertTrue(
+                sqlInfo.getCorrectedS2SQL().contains("TO_CHAR(TRUNC(发生时间, 'MM'), 'YYYY-MM')"));
+    }
+
+    @Test
+    void testWrapWeekGranularityOnOracle() {
+        String sql = "SELECT 发生时间, COUNT(1) FROM t_1 GROUP BY 发生时间";
+        SqlInfo sqlInfo = doCorrect("ORACLE", sql, "yyyy-MM-dd", DatePeriodEnum.WEEK);
+        Assert.assertTrue(
+                sqlInfo.getCorrectedS2SQL().contains("TO_CHAR(TRUNC(发生时间, 'IW'), 'YYYY-MM-DD')"));
+    }
+
+    @Test
+    void testWrapWeekGranularityOnPostgresql() {
+        String sql = "SELECT 发生时间, COUNT(1) FROM t_1 GROUP BY 发生时间";
+        SqlInfo sqlInfo = doCorrect("POSTGRESQL", sql, "yyyy-MM-dd", DatePeriodEnum.WEEK);
+        Assert.assertTrue(sqlInfo.getCorrectedS2SQL()
+                .contains("to_char(date_trunc('week', 发生时间), 'yyyy-mm-dd')"));
+    }
+
+    @Test
+    void testWrapWeekGranularityOnMysql() {
+        String sql = "SELECT 发生时间, COUNT(1) FROM t_1 GROUP BY 发生时间";
+        SqlInfo sqlInfo = doCorrect("MYSQL", sql, "yyyy-MM-dd", DatePeriodEnum.WEEK);
+        Assert.assertTrue(sqlInfo.getCorrectedS2SQL().contains(
+                "DATE_FORMAT(DATE_SUB(发生时间, INTERVAL WEEKDAY(发生时间) DAY)," + " '%Y-%m-%d')"));
+    }
+
+    @Test
+    void testWrapWeekGranularityOnDuckdb() {
+        String sql = "SELECT 发生时间, COUNT(1) FROM t_1 GROUP BY 发生时间";
+        SqlInfo sqlInfo = doCorrect("DUCKDB", sql, "yyyy-MM-dd", DatePeriodEnum.WEEK);
+        Assert.assertTrue(sqlInfo.getCorrectedS2SQL()
+                .contains("strftime(date_trunc('week', 发生时间), '%Y-%m-%d')"));
+    }
+
+    @Test
+    void testInclusiveDayUpperBoundShouldBecomeRightOpen() {
+        String sql = "SELECT 发生时间, COUNT(1) FROM t_1 WHERE 发生时间 >= '2026-12-01' "
+                + "AND 发生时间 <= '2026-12-07' GROUP BY 发生时间";
+        SqlInfo sqlInfo = doCorrect("ORACLE", sql);
+        String corrected = sqlInfo.getCorrectedS2SQL();
+        // lower bound and truncation stay; the inclusive upper bound becomes the exclusive next day
+        Assert.assertTrue(corrected, corrected.contains("发生时间 >= '2026-12-01'"));
+        Assert.assertTrue(corrected, corrected.contains("发生时间 < '2026-12-08'"));
+        Assert.assertFalse(corrected, corrected.contains("<= '2026-12-07'"));
     }
 
     private int countOccurrences(String text, String sub) {
