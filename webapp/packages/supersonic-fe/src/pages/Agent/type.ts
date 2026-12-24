@@ -78,6 +78,7 @@ export type ChatAppConfigItem = {
   prompt: string;
   enable: boolean;
   chatModelId: number;
+  thinkingLevel?: string;
 };
 
 export type ChatAppConfig = Record<string, ChatAppConfigItem>;
