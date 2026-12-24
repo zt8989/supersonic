@@ -47,12 +47,20 @@ public class OpenAiModelFactory implements ModelFactory, InitializingBean {
 
     @Override
     public StreamingChatModel createChatStreamingModel(ChatModelConfig modelConfig) {
-        return OpenAiStreamingChatModel.builder().baseUrl(modelConfig.getBaseUrl())
-                .modelName(modelConfig.getModelName()).apiKey(modelConfig.keyDecrypt())
-                .temperature(modelConfig.getTemperature()).topP(modelConfig.getTopP())
+        OpenAiStreamingChatModel.OpenAiStreamingChatModelBuilder builder = OpenAiStreamingChatModel
+                .builder().baseUrl(modelConfig.getBaseUrl()).modelName(modelConfig.getModelName())
+                .apiKey(modelConfig.keyDecrypt()).temperature(modelConfig.getTemperature())
+                .topP(modelConfig.getTopP())
                 .timeout(Duration.ofSeconds(modelConfig.getTimeOut()))
                 .logRequests(modelConfig.getLogRequests())
-                .logResponses(modelConfig.getLogResponses()).build();
+                .logResponses(modelConfig.getLogResponses());
+        // 思考强度：与非流式一致，走 1.x 原生 reasoning_effort 请求参数
+        String effort = modelConfig.getReasoningEffort();
+        if (effort != null && !effort.isEmpty() && !"off".equalsIgnoreCase(effort)) {
+            builder.defaultRequestParameters(OpenAiChatRequestParameters.builder()
+                    .reasoningEffort(effort).build());
+        }
+        return builder.build();
     }
 
     @Override

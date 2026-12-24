@@ -69,7 +69,9 @@ public class LLMSqlCorrector extends BaseSemanticCorrector {
                 .get(Text2SQLExemplar.PROPERTY_KEY);
 
         ChatModel chatLanguageModel =
-                ModelProvider.getChatModel(chatApp.getChatModelConfig());
+                ModelProvider.getChatModel(
+                        ModelProvider.applyThinkingLevel(chatApp.getChatModelConfig(),
+                                chatApp.getThinkingLevel()));
         SemanticSqlExtractor extractor =
                 AiServices.create(SemanticSqlExtractor.class, chatLanguageModel);
         Prompt prompt = generatePrompt(chatQueryContext.getRequest().getQueryText(),

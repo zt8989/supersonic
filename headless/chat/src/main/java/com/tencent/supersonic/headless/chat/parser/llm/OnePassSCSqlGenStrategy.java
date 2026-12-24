@@ -10,6 +10,7 @@ import com.tencent.supersonic.common.util.ChatAppManager;
 import com.tencent.supersonic.headless.chat.parser.ParserConfig;
 import com.tencent.supersonic.headless.chat.query.llm.s2sql.LLMReq;
 import com.tencent.supersonic.headless.chat.query.llm.s2sql.LLMResp;
+import dev.langchain4j.provider.ModelProvider;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.input.Prompt;
 import dev.langchain4j.model.input.PromptTemplate;
@@ -102,7 +103,9 @@ public class OnePassSCSqlGenStrategy extends SqlGenStrategy {
 
         // 2.generate sql generation prompt for each self-consistency inference
         ChatApp chatApp = getRequiredChatApp(llmReq);
-        ChatModelConfig chatModelConfig = chatApp.getChatModelConfig();
+        // 助理选择的思考强度注入（克隆配置，不污染缓存对象；非法值在 applyThinkingLevel 内忽略）
+        ChatModelConfig chatModelConfig = ModelProvider.applyThinkingLevel(
+                chatApp.getChatModelConfig(), chatApp.getThinkingLevel());
         if (!StringUtils.isBlank(parserConfig.getParameterValue(PARSER_FORMAT_JSON_TYPE))) {
             chatModelConfig.setJsonFormat(true);
             chatModelConfig
