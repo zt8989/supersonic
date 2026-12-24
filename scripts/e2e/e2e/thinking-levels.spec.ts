@@ -247,8 +247,9 @@ test.describe.serial("思考强度 E2E", () => {
     await expectToast(page, "保存成功");
     await screenshot("08-agent-saved.png");
 
-    // 重新打开：回显 xhigh
-    await page.locator(`[class*="backIcon"]`).click();
+    // 重新打开：回显 xhigh（点菜单里的「助理管理」做 SPA 内导航，硬刷新会被路由守卫重定向）
+    await visible(page.getByRole("link", { name: "助理管理" })).click();
+    await expect(visible(page.getByText(agentName, { exact: true })).first()).toBeVisible({ timeout: 30_000 });
     await visible(page.getByText(agentName, { exact: true })).first().click();
     await visible(page.getByText("大模型配置", { exact: true })).click();
     const reopened = controlByLabel(page, "思考强度");
