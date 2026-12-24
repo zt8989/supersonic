@@ -108,7 +108,8 @@ public class OnePassSCSqlGenStrategy extends SqlGenStrategy {
             chatModelConfig
                     .setJsonFormatType(parserConfig.getParameterValue(PARSER_FORMAT_JSON_TYPE));
         }
-        ChatLanguageModel chatLanguageModel = getChatLanguageModel(chatModelConfig);
+        ChatLanguageModel chatLanguageModel =
+                getChatLanguageModel(chatModelConfig, llmReq.getQueryId());
         SemanticSqlExtractor extractor =
                 AiServices.create(SemanticSqlExtractor.class, chatLanguageModel);
 

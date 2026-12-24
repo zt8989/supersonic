@@ -104,7 +104,39 @@ Related knobs:
 | HTTP retries | `ChatModelConfig.maxRetries` (no UI field, stored in `s2_chat_model.config`) | 3 | langchain4j client retries per failed request (timeout / 5xx, etc.) |
 | Parse recall rounds | `s2.recall.max.retries` (see `launchers/standalone/src/main/resources/s2-config.yaml`) | 3 | Extra rounds with higher temperature when the LLM answers with unusable SQL; a failed LLM call does not consume rounds |
 
-Worst-case duration: when the LLM call fails, parsing lasts at most `timeOut × maxRetries`; when the LLM answers but the SQL is unusable, ≈ `timeOut × maxRetries × s2.recall.max.retries`. The frontend request timeout is 120s (chat-sdk `REQUEST_TIMEOUT_MS`); keep `timeOut × maxRetries` below it (e.g. timeOut=30, maxRetries=3 → 90s), otherwise the frontend times out first and shows a "parse request timeout" tip (still never spins forever).
+Worst-case duration: when the LLM call fails, parsing lasts at most `timeOut × maxRetries` (streaming mode uses the idle-timeout semantics below; the formula applies to the sync fallback); when the LLM answers but the SQL is unusable, ≈ `timeOut × maxRetries × s2.recall.max.retries`. The frontend request timeout is 120s (chat-sdk `REQUEST_TIMEOUT_MS`); keep `timeOut × maxRetries` below it (e.g. timeOut=30, maxRetries=3 → 90s), otherwise the frontend times out first and shows a "parse request timeout" tip (still never spins forever).
+
+## LLM streaming event standard (issue #69)
+
+The parsing pipeline calls the LLM with **streaming requests** by default (langchain4j `StreamingChatLanguageModel`; supported by OpenAI/Ollama/LocalAI; Dify has no streaming implementation and falls back to sync automatically). The timeout semantics change from "whole-request cutoff" to an **idle timeout**:
+
+- If no first chunk arrives within 30s of sending the request → timeout (same behavior as the old whole-request timeout);
+- After the first chunk, the timer restarts on every received chunk: gaps ≤ 30s keep the request alive, a gap > 30s (broken stream) is a timeout;
+- On timeout the wait is cancelled, later chunks are dropped, and parsing falls to FAILED with the real reason (issue #53 feedback mechanism).
+
+The backend forwards the streaming phase to the frontend as SSE standard events (`POST /api/chat/query/parse/stream`; the old sync `/parse` endpoint is kept; switch `s2.parser.llm.streaming.enable`, default true, set false to fall back to sync). Event names and payloads are fixed:
+
+```
+event: thinking_start   data: {"ts": ...}                            // reasoning model starts thinking
+event: thinking_delta   data: {"content": "..."}                     // thinking delta (optional)
+event: thinking_end     data: {"ts": ...}                            // thinking ends (sent before the first content chunk)
+event: message_start    data: {"ts": ...}                            // content starts; the first event for non-reasoning models
+event: message_delta    data: {"content": "..."}                     // content delta
+event: message_end      data: {"ts": ..., "finishReason": "..."}     // normal completion
+event: error            data: {"code": "...", "message": "..."}      // timeout/broken stream/model error with the real reason; no events afterwards
+event: parse_result     data: {ResultData<ChatParseResp>}            // final parse result (same shape as REST /parse)
+```
+
+Rules:
+
+1. **Any event counts as activity.** Frontend and backend both use idle-timeout semantics: no event/byte within 30s of sending → timeout; every event (including SSE keep-alive comment lines) resets the 30s window; a gap > 30s (broken stream) → timeout. During sync fallback (e.g. Dify) there are no LLM events, so the backend sends a keep-alive comment line every 15s to avoid false timeouts.
+2. Event ordering is guaranteed: `thinking_start → thinking_end → message_start → message_delta* → message_end`; `error` may appear at any stage.
+3. Non-reasoning models never emit `thinking_*`; the first chunk is `message_start`. langchain4j 0.36.2 does not expose `reasoning_content`, so the current backend only produces `message_*`/`error`; the `thinking_*` interface is kept for when provider reasoning signals become available.
+4. The idle timeout is configurable: `s2.parser.llm.streaming.idle.timeout` (default 30); the chat-sdk constant `STREAM_IDLE_TIMEOUT_MS` stays aligned, and the frontend shows "model response interrupted: no model data for 30s" on idle timeout.
+
+Frontend handling (`webapp/packages/chat-sdk`): `chatParse` prefers the SSE streaming channel (fetch streaming reader); `thinking_start`/`message_start` update the waiting label ("model thinking" / "model generating") and reset the idle countdown; if the channel is unavailable (old backend / HTTP errors) it falls back to the REST sync endpoint; idle timeout and `error` events do NOT fall back (to avoid duplicate parsing) and show the failure reason directly.
+
+## How to build and deploy
 
 ## Build and Development
 

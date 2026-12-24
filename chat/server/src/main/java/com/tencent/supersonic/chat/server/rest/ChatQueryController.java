@@ -6,6 +6,7 @@ import com.tencent.supersonic.chat.api.pojo.request.ChatParseReq;
 import com.tencent.supersonic.chat.api.pojo.request.ChatQueryDataReq;
 import com.tencent.supersonic.chat.api.pojo.response.ChatParseResp;
 import com.tencent.supersonic.chat.api.pojo.response.QueryResult;
+import com.tencent.supersonic.chat.server.service.ChatParseStreamService;
 import com.tencent.supersonic.chat.server.service.ChatQueryService;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.exception.InvalidArgumentException;
@@ -30,6 +31,9 @@ public class ChatQueryController {
     @Autowired
     private ChatQueryService chatQueryService;
 
+    @Autowired
+    private ChatParseStreamService chatParseStreamService;
+
     @PostMapping("search")
     public Object search(@RequestBody ChatParseReq chatParseReq, HttpServletRequest request,
             HttpServletResponse response) {
@@ -42,6 +46,20 @@ public class ChatQueryController {
             HttpServletResponse response) throws Exception {
         chatParseReq.setUser(UserHolder.findUser(request, response));
         return chatQueryService.parse(chatParseReq);
+    }
+
+    /**
+     * 解析 SSE 流式通道（issue #69）：以标准事件（thinking_start/thinking_delta/thinking_end/
+     * message_start/message_delta/message_end/error）转发大模型流式阶段，解析结束时回传 parse_result。 事件标准见
+     * README「大模型流式事件标准」；旧 /parse 同步接口保留不变。
+     */
+    @PostMapping(value = "parse/stream",
+            produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
+    public org.springframework.web.servlet.mvc.method.annotation.SseEmitter parseStream(
+            @RequestBody ChatParseReq chatParseReq, HttpServletRequest request,
+            HttpServletResponse response) {
+        chatParseReq.setUser(UserHolder.findUser(request, response));
+        return chatParseStreamService.streamParse(chatParseReq);
     }
 
     @PostMapping("execute")

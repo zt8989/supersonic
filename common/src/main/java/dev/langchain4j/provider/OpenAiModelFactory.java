@@ -3,6 +3,7 @@ package dev.langchain4j.provider;
 import com.tencent.supersonic.common.pojo.ChatModelConfig;
 import com.tencent.supersonic.common.pojo.EmbeddingModelConfig;
 import dev.langchain4j.model.chat.ChatLanguageModel;
+import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
@@ -39,7 +40,7 @@ public class OpenAiModelFactory implements ModelFactory, InitializingBean {
     }
 
     @Override
-    public OpenAiStreamingChatModel createChatStreamingModel(ChatModelConfig modelConfig) {
+    public StreamingChatLanguageModel createChatStreamingModel(ChatModelConfig modelConfig) {
         return OpenAiStreamingChatModel.builder().baseUrl(modelConfig.getBaseUrl())
                 .modelName(modelConfig.getModelName()).apiKey(modelConfig.keyDecrypt())
                 .temperature(modelConfig.getTemperature()).topP(modelConfig.getTopP())

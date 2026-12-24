@@ -103,7 +103,37 @@ ChatBI 的意图解析由大模型生成 S2SQL。大模型调用失败（超时�
 | HTTP 重试次数 | `ChatModelConfig.maxRetries`（无 UI 字段，随 config 存于 `s2_chat_model.config`） | 3 | langchain4j 客户端在单次请求失败（含超时/5xx）后的重试次数 |
 | 解析召回轮数 | `s2.recall.max.retries`（见 `launchers/standalone/src/main/resources/s2-config.yaml`） | 3 | 大模型返回的 SQL 不可用时换温度重试的轮数；大模型调用本身失败时不消耗轮数 |
 
-耗时上界：大模型调用失败时，解析的最坏耗时 = `timeOut × maxRetries`；调用成功但 SQL 不可用时 ≈ `timeOut × maxRetries × s2.recall.max.retries`。前端请求超时为 120s（chat-sdk `REQUEST_TIMEOUT_MS`），部署时请保证 `timeOut × maxRetries` 小于它（例如 timeOut=30、maxRetries=3 → 90s），否则前端会先于后端超时并显示「解析请求超时」提示（同样不会永久转圈）。
+耗时上界：大模型调用失败时，解析的最坏耗时 = `timeOut × maxRetries`（流式开启时为空闲超时语义，见下节「大模型流式事件标准」；同步回退时按本公式）；调用成功但 SQL 不可用时 ≈ `timeOut × maxRetries × s2.recall.max.retries`。前端请求超时为 120s（chat-sdk `REQUEST_TIMEOUT_MS`），部署时请保证 `timeOut × maxRetries` 小于它（例如 timeOut=30、maxRetries=3 → 90s），否则前端会先于后端超时并显示「解析请求超时」提示（同样不会永久转圈）。
+
+## 大模型流式事件标准（issue #69）
+
+解析链路的大模型调用默认走**流式请求**（langchain4j `StreamingChatLanguageModel`，OpenAI/Ollama/LocalAI 支持；Dify 无流式实现自动回退同步），超时语义从「整个请求一刀切」改为「**空闲超时**」：
+
+- 请求发出后 30s 内没收到第一个数据块 → 超时（行为同整体超时）；
+- 收到数据后按「最后一次收到数据」重新计时：相邻数据块间隔 ≤30s 就一直等，间隔 >30s（断流）才算超时；
+- 超时后取消等待、丢弃后续数据块，解析落 FAILED 并带真实原因（沿用 issue #53 的超时反馈机制）。
+
+后端把流式阶段以 SSE 标准事件转发给前端（端点 `POST /api/chat/query/parse/stream`，旧 `/parse` 同步接口保留；流式开关 `s2.parser.llm.streaming.enable`，默认 true，置 false 回退同步），事件名与负载固定如下：
+
+```
+event: thinking_start   data: {"ts": ...}                            // 推理模型开始思考（收到第一段 reasoning 信号）
+event: thinking_delta   data: {"content": "..."}                     // 思考内容增量（可选）
+event: thinking_end     data: {"ts": ...}                            // 思考结束（正文首段到达前补发）
+event: message_start    data: {"ts": ...}                            // 正文开始；非推理模型的第一个事件
+event: message_delta    data: {"content": "..."}                     // 正文增量
+event: message_end      data: {"ts": ..., "finishReason": "..."}     // 正常结束
+event: error            data: {"code": "...", "message": "..."}      // 超时/断流/模型错误，带真实原因，之后不再有事件
+event: parse_result     data: {ResultData<ChatParseResp>}            // 解析结束回传结果（与 REST /parse 响应同构）
+```
+
+规则：
+
+1. **任何事件到达都算「有活动」**，前端与后端都按空闲超时判定：发请求后 30s 没收到任何事件/字节 → 超时；每收到一个事件（含 SSE keep-alive 注释行）就重置 30s；相邻间隔 >30s（断流）→ 超时。同步回退（如 Dify）期间没有 LLM 事件，后端每 15s 发一条 keep-alive 注释行防误判。
+2. 事件顺序保证：`thinking_start → thinking_end → message_start → message_delta* → message_end`；`error` 可出现在任意阶段。
+3. 非推理模型不发 `thinking_*`，首块即 `message_start`；langchain4j 0.36.2 不透出 `reasoning_content`，当前版本后端只产生 `message_*`/`error`，`thinking_*` 接口保留、拿到 provider 推理信号时启用。
+4. 空闲超时秒数可配置：`s2.parser.llm.streaming.idle.timeout`（默认 30），前端 chat-sdk 常量 `STREAM_IDLE_TIMEOUT_MS` 与之保持一致；前端超时提示「模型响应中断：连续30秒未收到模型数据」。
+
+前端处理（`webapp/packages/chat-sdk`）：`chatParse` 优先走 SSE 流式通道（fetch 流式读取），收到 `thinking_start`/`message_start` 更新等待文案（「模型思考中」/「模型生成中」）并重置空闲倒计时；通道不可用（老后端/HTTP 错误）自动回退 REST 同步接口；空闲超时与 `error` 事件不回退（避免重复发起解析），直接展示失败原因。
 
 ## 如何构建和部署
 

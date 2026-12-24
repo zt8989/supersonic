@@ -67,6 +67,16 @@ export const SEARCH_EXCEPTION_TIP =
  */
 export const REQUEST_TIMEOUT_MS = 120000;
 
+/**
+ * 大模型流式空闲超时（毫秒，issue #69）：与后端 s2.parser.llm.streaming.idle.timeout（默认 30s）保持一致。
+ * 语义是空闲超时而不是总时长：发请求后该时间内没收到任何流式事件算超时；之后每收到一个事件
+ * （含 keep-alive 字节）就重置计时；相邻事件间隔超过该值（断流）才算超时。
+ */
+export const STREAM_IDLE_TIMEOUT_MS = 30000;
+
+/** 流式空闲超时给用户看的提示（issue #69）：真实原因 + 建议，替代笼统的「超时」 */
+export const STREAM_IDLE_TIMEOUT_TIP = '模型响应中断：连续30秒未收到模型数据，请稍后重试或联系管理员检查模型服务';
+
 export const PARSE_TIMEOUT_TIP =
   '解析请求超时，大模型可能繁忙或不可用，请稍后重试或联系管理员检查模型服务';
 

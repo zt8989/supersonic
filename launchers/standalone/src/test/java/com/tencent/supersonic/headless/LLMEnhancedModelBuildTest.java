@@ -13,8 +13,8 @@ import com.tencent.supersonic.common.service.ChatModelService;
 import com.tencent.supersonic.util.DataUtils;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.ChatLanguageModel;
+import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import dev.langchain4j.model.embedding.EmbeddingModel;
-import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.provider.ModelFactory;
 import dev.langchain4j.provider.ModelProvider;
@@ -77,7 +77,8 @@ public class LLMEnhancedModelBuildTest extends BaseApplication {
             }
 
             @Override
-            public OpenAiStreamingChatModel createChatStreamingModel(ChatModelConfig modelConfig) {
+            public StreamingChatLanguageModel createChatStreamingModel(
+                    ChatModelConfig modelConfig) {
                 throw new UnsupportedOperationException("Not supported yet.");
             }
 
