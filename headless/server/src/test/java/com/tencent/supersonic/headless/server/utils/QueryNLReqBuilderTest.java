@@ -11,6 +11,7 @@ import com.tencent.supersonic.common.util.DateModeUtils;
 import com.tencent.supersonic.common.util.SqlFilterUtils;
 import com.tencent.supersonic.headless.api.pojo.request.QuerySqlReq;
 import com.tencent.supersonic.headless.api.pojo.request.QueryStructReq;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -22,6 +23,15 @@ import java.util.List;
 
 /** QueryNLReqBuilderTest */
 class QueryNLReqBuilderTest {
+
+    private MockedStatic<ContextUtils> mockContextUtils;
+
+    @AfterEach
+    void close() {
+        if (mockContextUtils != null) {
+            mockContextUtils.close();
+        }
+    }
 
     @Test
     void buildS2SQLReq() {
@@ -65,7 +75,7 @@ class QueryNLReqBuilderTest {
     }
 
     private void init() {
-        MockedStatic<ContextUtils> mockContextUtils = Mockito.mockStatic(ContextUtils.class);
+        mockContextUtils = Mockito.mockStatic(ContextUtils.class);
         SqlFilterUtils sqlFilterUtils = new SqlFilterUtils();
         mockContextUtils.when(() -> ContextUtils.getBean(SqlFilterUtils.class))
                 .thenReturn(sqlFilterUtils);

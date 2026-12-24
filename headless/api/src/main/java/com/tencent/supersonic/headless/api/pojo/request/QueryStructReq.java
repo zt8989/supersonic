@@ -213,8 +213,17 @@ public class QueryStructReq extends SemanticQueryReq {
         if (AggOperatorEnum.UNKNOWN.equals(func)) {
             func = AggOperatorEnum.SUM;
         }
+        if (func == null || AggOperatorEnum.NONE.equals(func)) {
+            // Metrics with no aggregation function (e.g. count-of-records measures) are
+            // aggregated as COUNT(1); emitting a bare column or an empty function name would
+            // produce unparsable SQL.
+            function.setName("COUNT");
+            function.setParameters(new ExpressionList(new LongValue(1)));
+            return new SelectItem(function);
+        }
         function.setName(func.getOperator());
-        if (AggOperatorEnum.COUNT_DISTINCT.equals(func)) {
+        if (AggOperatorEnum.COUNT_DISTINCT.equals(func)
+                || AggOperatorEnum.DISTINCT.equals(func)) {
             function.setName("count");
             function.setDistinct(true);
         }
