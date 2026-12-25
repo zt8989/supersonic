@@ -26,6 +26,7 @@ import {
   message,
 } from 'antd';
 import {
+  CloseCircleOutlined,
   CopyOutlined,
   DatabaseOutlined,
   DownloadOutlined,
@@ -632,6 +633,290 @@ const MultiRowResultNode: React.FC<{
   );
 };
 
+// ---------- 思考过程节点（可折叠；默认折叠只显示 思考中…/已完成（N 字）；播放时逐字流式） ----------
+export const THINKING_TEXT = `用户提问「各公司名称的探测金额是多少」。先做意图识别：这是一个聚合类指标查询，指标为探测金额，维度是公司名称。
+接着检查召回结果：命中指标 probe_amount，命中维度 company、date，无需追加实体过滤。
+然后考虑 SQL 结构：按 company 分组并对 probe_amount 求和，日期范围用筛选条件中的 2025-01-01 ~ 2025-01-31。
+最后检查排序：为了便于阅读按探测金额降序排列。无歧义字段，无需二次澄清。`;
+
+const ThinkingNode: React.FC<{
+  card: string;
+  log: (node: string, detail: string) => void;
+  text?: string;
+  visibleLen?: number; // 动画用：当前已流式出的字数，undefined=已完成
+  costMs?: number;
+}> = ({ card, log, text = THINKING_TEXT, visibleLen, costMs = 830 }) => {
+  const [open, setOpen] = useState(false);
+  const streaming = visibleLen !== undefined && visibleLen < text.length;
+  const shown = streaming ? text.slice(0, visibleLen) : text;
+  const node = '思考过程';
+  return (
+    <Card
+      size="small"
+      style={{ marginBottom: 12, border: '1px dashed #fa8c16' }}
+      title={
+        <Space>
+          <span style={{ color: '#fa8c16' }}>💭</span>
+          <Text>思考过程</Text>
+          {streaming ? (
+            <Tag color="orange">思考中…（{visibleLen} 字）</Tag>
+          ) : (
+            <Tag color="green">已完成（{text.length} 字，耗时 {costMs}ms）</Tag>
+          )}
+        </Space>
+      }
+      extra={
+        <Button
+          size="small"
+          onClick={() => {
+            setOpen(!open);
+            log(node, open ? '折叠思考过程' : '展开思考过程');
+          }}
+        >
+          {open ? '收起' : '展开'}
+        </Button>
+      }
+      styles={{ body: open ? {} : { display: 'none' } }}
+    >
+      <pre
+        style={{
+          background: '#fffbe6',
+          padding: 12,
+          borderRadius: 6,
+          fontSize: 12,
+          whiteSpace: 'pre-wrap',
+          maxHeight: 300,
+          overflow: 'auto',
+        }}
+      >
+        {shown}
+        {streaming && <span style={{ animation: 'blink 1s steps(1) infinite' }}>▋</span>}
+      </pre>
+    </Card>
+  );
+};
+
+// ---------- 错误态数据查询节点（场景 D：执行失败） ----------
+const SIMILAR_QUESTIONS = ['各公司名称的探测金额总额是多少（mock）', '探测金额最高的前 5 家公司（mock）', '最近 30 天探测金额按公司分布（mock）'];
+
+const ErrorExecNode: React.FC<{
+  card: string;
+  log: (node: string, detail: string) => void;
+  errorAppear?: boolean; // 动画用：错误是否已出现
+}> = ({ card, log, errorAppear = true }) => {
+  const node = '数据查询';
+  return (
+    <Card
+      size="small"
+      title={
+        <Space>
+          <CloseCircleOutlined style={{ color: '#ff4d4f' }} />
+          {'数据查询（耗时: 82ms）'}
+        </Space>
+      }
+      style={{ marginBottom: 12 }}
+    >
+      {errorAppear ? (
+        <div>
+          <div
+            style={{
+              background: '#fff2f0',
+              border: '1px solid #ffccc7',
+              borderRadius: 8,
+              padding: 16,
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 12,
+            }}
+          >
+            <CloseCircleOutlined style={{ color: '#ff4d4f', fontSize: 22, marginTop: 2 }} />
+            <div>
+              <div style={{ fontWeight: 600, marginBottom: 4 }}>执行失败（RUN_ERROR）</div>
+              <div style={{ color: '#555' }}>
+                ORA-32034: 不支持的 WITH 子句用法（mock 错误原因，最终执行 SQL 未通过数据库校验）
+              </div>
+              <Button
+                size="small"
+                style={{ marginTop: 8 }}
+                icon={<SearchOutlined />}
+                onClick={() => log(node, '点击「再试一次」（mock，重新发起执行）')}
+              >
+                再试一次
+              </Button>
+            </div>
+          </div>
+          <Space style={{ marginTop: 8 }}>
+            <Button size="small" icon={<DownloadOutlined />} disabled>
+              导出数据
+            </Button>
+            <Button size="small" icon={<DownloadOutlined />} disabled>
+              导出图片
+            </Button>
+          </Space>
+        </div>
+      ) : (
+        <Text type="secondary">正在执行 SQL…</Text>
+      )}
+      <div style={{ marginTop: 12 }}>
+        <Text type="secondary">推荐相似问题：</Text>
+        {SIMILAR_QUESTIONS.map(q => (
+          <a
+            key={q}
+            style={{ display: 'block', marginTop: 4 }}
+            onClick={() => log(node, `点击推荐相似问题「${q}」（mock）`)}
+          >
+            {q}
+          </a>
+        ))}
+      </div>
+    </Card>
+  );
+};
+
+// ---------- 场景 D：执行失败（含播放：演到 sql_execute 后进入错误态） ----------
+const ERROR_EXEC_STEPS: { phase: string; delay: number; sqlTab?: string; thinkLen?: number; event: string; detail: string }[] = [
+  { phase: 'thinking', delay: 400, thinkLen: 80, event: 'TEXT_MESSAGE_CONTENT', detail: '思考过程流式输出前 80 字' },
+  { phase: 'thinking', delay: 600, thinkLen: 180, event: 'TEXT_MESSAGE_CONTENT', detail: '思考过程流式输出至 180 字' },
+  { phase: 'thinking', delay: 600, thinkLen: THINKING_TEXT.length, event: 'STATE', detail: '思考过程完成' },
+  { phase: 'sqlTab', delay: 600, sqlTab: 'llmS2sql', event: 'STATE', detail: 'SQL 生成高亮 Tab「LLM解析S2SQL」' },
+  { phase: 'sqlTab', delay: 600, sqlTab: 'correctedS2sql', event: 'TOOL_CALL_ARGS', detail: 'tool=correctSql，增量生成修正 S2SQL' },
+  { phase: 'sqlTab', delay: 600, sqlTab: 'finalSql', event: 'TOOL_CALL', detail: 'tool=executeSql，开始执行最终 SQL' },
+  { phase: 'error', delay: 800, event: 'RUN_ERROR', detail: 'SQL 执行失败：ORA-32034（mock），数据查询进入错误态' },
+];
+
+const ScenarioErrorExecCard: React.FC<{ log: (card: string, node: string, detail: string) => void }> = ({ log }) => {
+  const [phase, setPhase] = useState('idle');
+  const [thinkLen, setThinkLen] = useState<number | undefined>(undefined);
+  const [sqlTab, setSqlTab] = useState<string>('finalSql');
+  const timers = useRef<any[]>([]);
+  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+  const name = '场景 D';
+
+  const play = () => {
+    timers.current.forEach(clearTimeout);
+    setPhase('idle');
+    setThinkLen(0);
+    setSqlTab('llmS2sql');
+    log(name, '播放', '▶ 开始播放：演到 sql_execute 后进入错误态');
+    let acc = 300;
+    ERROR_EXEC_STEPS.forEach(step => {
+      acc += step.delay;
+      timers.current.push(
+        setTimeout(() => {
+          setPhase(step.phase);
+          if (step.thinkLen !== undefined) setThinkLen(step.thinkLen);
+          if (step.sqlTab) setSqlTab(step.sqlTab);
+          const node = step.phase === 'thinking' ? '思考过程' : step.phase === 'error' ? '数据查询' : 'SQL 生成';
+          log(name, node, `[${step.event}] ${step.detail}`);
+        }, acc)
+      );
+    });
+  };
+
+  const sqlOpen = phase === 'idle' ? true : true;
+  return (
+    <Card
+      title={
+        <Space>
+          <Title level={4} style={{ margin: 0 }}>
+            场景 D：
+          </Title>
+          <Text type="secondary" style={{ fontSize: 14 }}>「各公司名称的探测金额是多少（SQL 执行失败）」</Text>
+          <Button type="primary" icon={<PlayCircleOutlined />} onClick={play} style={{ marginLeft: 16 }}>
+            播放
+          </Button>
+        </Space>
+      }
+      style={{ marginBottom: 32 }}
+    >
+      <IntentNode
+        card={name}
+        log={(n, d) => log(name, n, d)}
+        info={{ dataSet: '企业数据集', queryMode: '聚合模式', metrics: ['探测金额'], drillDimensions: ['公司名称'] }}
+      />
+      <ThinkingNode card={name} log={(n, d) => log(name, n, d)} visibleLen={phase === 'idle' ? undefined : thinkLen ?? 0} />
+      <SqlNode card={name} log={(n, d) => log(name, n, d)} forceOpen={sqlOpen} activeTab={sqlTab} costMs={95} />
+      <ErrorExecNode card={name} log={(n, d) => log(name, n, d)} errorAppear={phase === 'idle' || phase === 'error'} />
+      <Text type="secondary" style={{ fontSize: 12 }}>
+        说明：场景 D 数据查询为执行失败态（RUN_ERROR）：红色错误标识 + 真实原因 + 再试一次；导出数据/图片置灰，推荐相似问题仍可用。
+      </Text>
+    </Card>
+  );
+};
+
+// ---------- 场景 E：解析失败（LLM 返回无法解析/候选为空，后续节点不出现） ----------
+const ScenarioErrorParseCard: React.FC<{ log: (card: string, node: string, detail: string) => void }> = ({ log }) => {
+  const name = '场景 E';
+  return (
+    <Card
+      title={
+        <Title level={4} style={{ margin: 0 }}>
+          场景 E：<Text type="secondary" style={{ fontSize: 14 }}>「把那个弄一下（无法解析/候选为空）」</Text>
+        </Title>
+      }
+      style={{ marginBottom: 32 }}
+    >
+      <Card
+        size="small"
+        title={
+          <Space>
+            <CloseCircleOutlined style={{ color: '#ff4d4f' }} />
+            {'意图解析（耗时: 6500ms）'}
+          </Space>
+        }
+        style={{ marginBottom: 12 }}
+      >
+        <Space wrap size={12} style={{ marginBottom: 12 }}>
+          <DatabaseOutlined />
+          <InfoChip label="数据集" value="企业数据集" />
+        </Space>
+        <div
+          style={{
+            background: '#fff2f0',
+            border: '1px solid #ffccc7',
+            borderRadius: 8,
+            padding: 16,
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 12,
+          }}
+        >
+          <CloseCircleOutlined style={{ color: '#ff4d4f', fontSize: 22, marginTop: 2 }} />
+          <div>
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>解析失败（RUN_ERROR）</div>
+            <div style={{ color: '#555' }}>
+              LLM 返回内容无法解析为候选（候选为空，mock）：输入缺少可识别的指标/维度关键词，无法生成 S2SQL。
+            </div>
+            <Button
+              size="small"
+              style={{ marginTop: 8 }}
+              icon={<SearchOutlined />}
+              onClick={() => log(name, '意图解析', '点击「再试一次」（mock，重新发起解析）')}
+            >
+              再试一次
+            </Button>
+          </div>
+        </div>
+      </Card>
+      <div style={{ marginBottom: 12 }}>
+        <Text type="secondary">推荐相似问题：</Text>
+        {SIMILAR_QUESTIONS.map(q => (
+          <a
+            key={q}
+            style={{ display: 'block', marginTop: 4 }}
+            onClick={() => log(name, '意图解析', `点击推荐相似问题「${q}」（mock）`)}
+          >
+            {q}
+          </a>
+        ))}
+      </div>
+      <Text type="secondary" style={{ fontSize: 12 }}>
+        说明：场景 E 意图解析失败后，SQL 生成 / 数据查询节点不出现，只保留失败原因与推荐相似问题。
+      </Text>
+    </Card>
+  );
+};
+
 // ---------- 场景配置 ----------
 const SCENARIOS: { name: string; question: string; info: IntentInfo; note: string; result: React.ReactNode }[] = [
   {
@@ -674,6 +959,7 @@ const ScenarioCard: React.FC<{
     style={{ marginBottom: 32 }}
   >
     <IntentNode card={name} log={(n, d) => log(name, n, d)} info={info} />
+    <ThinkingNode card={name} log={(n, d) => log(name, n, d)} />
     <SqlNode card={name} log={(n, d) => log(name, n, d)} />
     {children}
     <Text type="secondary" style={{ fontSize: 12 }}>{note}</Text>
@@ -681,17 +967,20 @@ const ScenarioCard: React.FC<{
 );
 
 // ---------- 演示卡（▶ 播放逐节点逐行动画） ----------
-type AnimPhase = 'idle' | 'intentLine1' | 'intentLine2' | 'recall' | 'sqlAppear' | 'sqlTab' | 'resultAppear' | 'tableSwitch' | 'done';
+type AnimPhase = 'idle' | 'intentLine1' | 'intentLine2' | 'recall' | 'thinking' | 'sqlAppear' | 'sqlTab' | 'resultAppear' | 'tableSwitch' | 'done';
 
-const DEMO_STEPS: { phase: AnimPhase; delay: number; sqlTab?: string; tableRows?: number; event: string; detail: string }[] = [
+const DEMO_STEPS: { phase: AnimPhase; delay: number; sqlTab?: string; tableRows?: number; thinkLen?: number; event: string; detail: string }[] = [
   { phase: 'intentLine1', delay: 400, event: 'STATE', detail: '意图解析节点出现，首行渲染：数据集 / 查询模式 / 指标 / 下钻维度' },
   { phase: 'intentLine1', delay: 600, event: 'STATE', detail: 'chip 逐个点亮：数据集「探测记录」→ 查询模式「聚合模式」→ 指标「探测金额」→ 下钻维度「公司名称」' },
   { phase: 'intentLine2', delay: 700, event: 'STATE', detail: '意图解析第二行渲染：筛选条件（日期范围）+ 重新查询按钮' },
   { phase: 'recall', delay: 700, event: 'TOOL_CALL', detail: 'tool=schemaRecall，召回信息 Tab：命中指标/维度列表' },
+  { phase: 'thinking', delay: 600, thinkLen: 80, event: 'TEXT_MESSAGE_CONTENT', detail: '思考过程流式输出前 80 字' },
+  { phase: 'thinking', delay: 600, thinkLen: 180, event: 'TEXT_MESSAGE_CONTENT', detail: '思考过程流式输出至 180 字' },
+  { phase: 'thinking', delay: 600, thinkLen: THINKING_TEXT.length, event: 'STATE', detail: '思考过程完成（逐字流式结束）' },
   { phase: 'sqlAppear', delay: 800, event: 'TOOL_CALL', detail: 'tool=generateSql，SQL 生成节点出现（耗时: 71ms），自动展开' },
   { phase: 'sqlTab', delay: 500, sqlTab: 'schema', event: 'STATE', detail: 'SQL 生成高亮 Tab「Schema映射」' },
   { phase: 'sqlTab', delay: 600, sqlTab: 'fewshot', event: 'STATE', detail: 'SQL 生成高亮 Tab「Few-shot示例」' },
-  { phase: 'sqlTab', delay: 600, sqlTab: 'llmS2sql', event: 'STATE', detail: 'SQL 生成高亮 Tab「LLM解析S2SQL」' },
+  { phase: 'sqlTab', delay: 600, sqlTab: 'llmS2sql', event: 'TOOL_CALL_ARGS', detail: 'tool=generateSql，增量生成 LLM S2SQL，高亮 Tab「LLM解析S2SQL」' },
   { phase: 'sqlTab', delay: 600, sqlTab: 'correctedS2sql', event: 'STATE', detail: 'SQL 生成高亮 Tab「修正S2SQL」' },
   { phase: 'sqlTab', delay: 600, sqlTab: 'finalSql', event: 'TOOL_CALL', detail: 'tool=executeSql，SQL 生成高亮 Tab「最终执行SQL」' },
   { phase: 'resultAppear', delay: 800, event: 'STATE', detail: '数据查询节点出现（耗时: 82ms），默认图表视图，图表自下而上绘制' },
@@ -705,6 +994,7 @@ const DemoCard: React.FC<{ log: (card: string, node: string, detail: string) => 
   const [phase, setPhase] = useState<AnimPhase>('idle');
   const [sqlTab, setSqlTab] = useState<string>();
   const [tableRows, setTableRows] = useState<number>();
+  const [thinkLen, setThinkLen] = useState<number>();
   const timers = useRef<any[]>([]);
   const clearTimers = () => {
     timers.current.forEach(clearTimeout);
@@ -717,6 +1007,7 @@ const DemoCard: React.FC<{ log: (card: string, node: string, detail: string) => 
     setPhase('idle');
     setSqlTab(undefined);
     setTableRows(undefined);
+    setThinkLen(undefined);
     log('演示卡', '播放', '▶ 开始播放：按真实流式顺序演示（模拟 AG-UI 事件流）');
     let acc = 300;
     DEMO_STEPS.forEach(step => {
@@ -726,8 +1017,9 @@ const DemoCard: React.FC<{ log: (card: string, node: string, detail: string) => 
           setPhase(step.phase);
           if (step.sqlTab) setSqlTab(step.sqlTab);
           if (step.tableRows !== undefined) setTableRows(step.tableRows);
+          if (step.thinkLen !== undefined) setThinkLen(step.thinkLen);
           if (step.phase === 'done') setTableRows(undefined);
-          log('演示卡', step.phase === 'sqlTab' || step.phase === 'sqlAppear' ? 'SQL 生成' : step.phase.startsWith('intent') || step.phase === 'recall' ? '意图解析' : '数据查询', `[${step.event}] ${step.detail}`);
+          log('演示卡', step.phase === 'sqlTab' || step.phase === 'sqlAppear' ? 'SQL 生成' : step.phase === 'thinking' ? '思考过程' : step.phase.startsWith('intent') || step.phase === 'recall' ? '意图解析' : '数据查询', `[${step.event}] ${step.detail}`);
         }, acc)
       );
     });
@@ -761,7 +1053,18 @@ const DemoCard: React.FC<{ log: (card: string, node: string, detail: string) => 
         visibleLines={intentVisible}
       />
       {phase !== 'idle' && phase !== 'intentLine1' && phase !== 'intentLine2' && phase !== 'recall' && (
-        <SqlNode card="演示卡" log={(n, d) => log('演示卡', n, d)} forceOpen={sqlOpen} activeTab={sqlTab} />
+        <React.Fragment>
+          <ThinkingNode
+            card="演示卡"
+            log={(n, d) => log('演示卡', n, d)}
+            visibleLen={
+              phase === 'thinking'
+                ? thinkLen ?? 0
+                : undefined
+            }
+          />
+          <SqlNode card="演示卡" log={(n, d) => log('演示卡', n, d)} forceOpen={sqlOpen} activeTab={sqlTab} />
+        </React.Fragment>
       )}
       {resultVisible && (
         <MultiRowResultNode
@@ -795,7 +1098,7 @@ const ChatItemWorkflowPrototype: React.FC = () => {
       <StatusPanel logs={logs} />
       <div style={{ marginBottom: 24 }}>
         <Title level={3} style={{ marginBottom: 4 }}>
-          PROTOTYPE v2 · 问答卡片 Workflow 布局原型
+          PROTOTYPE v3 · 问答卡片 Workflow 布局原型
         </Title>
         <Text type="secondary">
           一次性原型（分支 prototype/chat-item-workflow，全部 mock 数据）：意图解析首行含数据集/查询模式/指标/下钻维度；
@@ -831,6 +1134,9 @@ const ChatItemWorkflowPrototype: React.FC = () => {
           )}
         </ScenarioCard>
       ))}
+
+      <ScenarioErrorExecCard log={log} />
+      <ScenarioErrorParseCard log={log} />
     </div>
   );
 };
