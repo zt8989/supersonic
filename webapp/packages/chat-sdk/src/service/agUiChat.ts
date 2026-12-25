@@ -38,10 +38,19 @@ export interface AgUiChatResult {
   a2uiMessages: A2uiMessage[];
 }
 
+/** 流式过程中的增量快照（逐节点渲染用） */
+export interface AgUiProgress {
+  state: AgUiRunState;
+  a2uiMessages: A2uiMessage[];
+  finished: boolean;
+  error?: { code?: string; message?: string };
+}
+
 export async function chatQueryViaAgUiStream(
   args: AgUiChatArgs,
   onStageChange?: (stage: string) => void,
-  idleTimeoutMs: number = AG_UI_STREAM_IDLE_TIMEOUT_MS
+  idleTimeoutMs: number = AG_UI_STREAM_IDLE_TIMEOUT_MS,
+  onProgress?: (progress: AgUiProgress) => void
 ): Promise<AgUiChatResult> {
   let state = initialAgUiState();
   await runAgUiChat(
@@ -49,6 +58,14 @@ export async function chatQueryViaAgUiStream(
     {
       onEvent: event => {
         state = applyAgUiEvent(state, event);
+        // 逐节点逐行出现：事件到达即上抛增量快照（TOOL_CALL → 节点出现；
+        // CUSTOM a2ui → surface 内容；TOOL_CALL_RESULT → 图表数据）
+        onProgress?.({
+          state,
+          a2uiMessages: state.a2uiMessages,
+          finished: state.finished,
+          error: state.error,
+        });
       },
       onStageChange,
     },

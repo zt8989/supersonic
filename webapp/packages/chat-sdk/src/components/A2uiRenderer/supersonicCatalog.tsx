@@ -10,17 +10,41 @@
  *
  * 后端 A2UI 消息通过 createSurface.catalogId = 'supersonic:chat' 声明使用本目录。
  */
-import React, { useContext, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { Catalog, CommonSchemas } from '@a2ui/web_core/v1_0';
 import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
 import { createComponentImplementation } from '@a2ui/react';
-import { Button, Card, Input, List, message, Statistic, Tag, Typography } from 'antd';
+import {
+  Button,
+  Card,
+  DatePicker,
+  Input,
+  List,
+  message,
+  Select,
+  Space,
+  Statistic,
+  Switch,
+  Table as AntTable,
+  Tag,
+  Typography,
+} from 'antd';
 import { CopyToClipboard } from 'react-copy-to-clipboard';
-import { CopyOutlined } from '@ant-design/icons';
+import { CopyOutlined,
+  DatabaseOutlined,
+  DownloadOutlined,
+  FileSearchOutlined,
+  SearchOutlined,
+  ThunderboltOutlined,
+} from '@ant-design/icons';
+import dayjs, { Dayjs } from 'dayjs';
+import * as echarts from 'echarts';
 import Bar from '../ChatMsg/Bar';
 import Pie from '../ChatMsg/Pie';
 import Table from '../ChatMsg/Table';
+import MetricTrendChart from '../ChatMsg/MetricTrend/MetricTrendChart';
+import { exportCsvFile, exportTextFile } from '../../utils/utils';
 
 /** 候选切换回调（应用通过 React Context 注入，触发「切换候选」新 run） */
 export const CandidateSelectorContext = React.createContext<{
@@ -33,6 +57,13 @@ export const SqlReexecuteContext = React.createContext<{
   onReexecute?: (editedSql: string, queryId?: number) => void;
   /** 重新执行中（按钮 loading） */
   executing?: boolean;
+}>({});
+
+/** Workflow 节点动作回调（应用注入）：重新查询（日期范围）与节点按钮（导出日志等） */
+export const WorkflowActionsContext = React.createContext<{
+  onRequery?: (range?: { startDate: string; endDate: string }) => void;
+  onNodeAction?: (action: string, nodeId?: string) => void;
+  requeryLoading?: boolean;
 }>({});
 
 export const A2UI_CATALOG_ID = 'supersonic:chat';
@@ -294,6 +325,472 @@ export const SqlViewComponent = createComponentImplementation(
   )
 );
 
+/** Workflow 节点标题图标（A2UI icon 名 → 组件） */
+const NODE_ICONS: Record<string, React.ReactNode> = {
+  'file-search': <FileSearchOutlined style={{ color: '#1677ff' }} />,
+  thunderbolt: <ThunderboltOutlined style={{ color: '#faad14' }} />,
+  database: <DatabaseOutlined style={{ color: '#52c41a' }} />,
+};
+
+type NodeAction = { label?: string; action?: string };
+
+/** WorkflowNode：workflow 节点卡片（标题图标 + 耗时 + 动作按钮 + 可折叠正文） */
+export const WorkflowNodeComponent = createComponentImplementation(
+  {
+    name: 'WorkflowNode',
+    schema: z.object({
+      title: CommonSchemas.DynamicString.optional(),
+      icon: z.string().optional(),
+      costMs: CommonSchemas.DynamicValue.optional(),
+      collapsible: CommonSchemas.DynamicBoolean.optional(),
+      defaultCollapsed: CommonSchemas.DynamicBoolean.optional(),
+      actions: z.array(z.object({ label: z.string().optional(), action: z.string().optional() })).optional(),
+      child: z.string().optional(),
+    }),
+  },
+  ({ props, buildChild, metadata }) => {
+    const { onNodeAction } = useContext(WorkflowActionsContext);
+    const [collapsed, setCollapsed] = useState(props.defaultCollapsed === true);
+    const collapsible = props.collapsible === true;
+    const isCollapsed = collapsible && collapsed;
+    const actions = (props.actions as NodeAction[] | undefined) || [];
+    const nodeId = (metadata as any)?.id;
+
+    const handleAction = (action?: string) => {
+      if (!action) {
+        return;
+      }
+      if (action.startsWith('tab:')) {
+        // 展开节点定位目标 Tab（如 LLM解析S2SQL）
+        setCollapsed(false);
+        return;
+      }
+      onNodeAction?.(action, nodeId);
+    };
+
+    return (
+      <Card
+        size="small"
+        className="a2ui-workflow-node"
+        title={
+          <Space size={6}>
+            {NODE_ICONS[props.icon || ''] ?? null}
+            <span style={{ fontWeight: 600 }}>{props.title}</span>
+            {props.costMs != null && (
+              <Typography.Text type="secondary" style={{ fontSize: 12, fontWeight: 400 }}>
+                {`（耗时: ${props.costMs} ms）`}
+              </Typography.Text>
+            )}
+          </Space>
+        }
+        extra={
+          <Space size={4}>
+            {actions.map(item => (
+              <Button
+                key={item.action}
+                size="small"
+                type="link"
+                className="a2ui-workflow-node-action"
+                data-action={item.action}
+                onClick={() => handleAction(item.action)}
+              >
+                {item.label}
+              </Button>
+            ))}
+            {collapsible && (
+              <Button
+                size="small"
+                className="a2ui-workflow-node-toggle"
+                onClick={() => setCollapsed(value => !value)}
+              >
+                {isCollapsed ? '展开' : '收起'}
+              </Button>
+            )}
+          </Space>
+        }
+        styles={{ body: isCollapsed ? { display: 'none' } : {} }}
+      >
+        {props.child ? buildChild(props.child) : null}
+      </Card>
+    );
+  }
+);
+
+/** IntentSummary：意图解析首行 chips（数据集 / 查询模式 / 指标 / 下钻维度） */
+export const IntentSummaryComponent = createComponentImplementation(
+  {
+    name: 'IntentSummary',
+    schema: z.object({
+      dataSet: CommonSchemas.DynamicString.optional(),
+      queryMode: CommonSchemas.DynamicString.optional(),
+      metrics: CommonSchemas.DynamicValue.optional(),
+      dimensions: CommonSchemas.DynamicValue.optional(),
+    }),
+  },
+  ({ props }) => {
+    const metrics = (props.metrics as string[] | undefined) || [];
+    const dimensions = (props.dimensions as string[] | undefined) || [];
+    return (
+      <Space wrap size={12} className="a2ui-intent-summary">
+        <InfoChip label="数据集" value={props.dataSet} />
+        <InfoChip label="查询模式" value={props.queryMode} color="cyan" />
+        {metrics.map(metric => (
+          <InfoChip key={`m-${metric}`} label="指标" value={metric} color="green" />
+        ))}
+        {dimensions.map(dimension => (
+          <InfoChip key={`d-${dimension}`} label="下钻维度" value={dimension} color="purple" />
+        ))}
+      </Space>
+    );
+  }
+);
+
+const InfoChip: React.FC<{ label?: string; value?: string; color?: string }> = ({
+  label,
+  value,
+  color,
+}) =>
+  value ? (
+    <Space size={4} className="a2ui-info-chip">
+      <Typography.Text type="secondary">{label}：</Typography.Text>
+      <Tag color={color || 'geekblue'} style={{ marginRight: 0 }}>
+        {value}
+      </Tag>
+    </Space>
+  ) : null;
+
+const DATE_SHORTCUTS = [
+  { label: '近7天', days: 7 },
+  { label: '近30天', days: 30 },
+  { label: '近60天', days: 60 },
+  { label: '近90天', days: 90 },
+];
+
+const toDayjs = (value?: string) => (value ? dayjs(value) : undefined);
+
+/** QueryFilterRow：意图解析第二行筛选条件（日期范围）+ 重新查询 */
+export const QueryFilterRowComponent = createComponentImplementation(
+  {
+    name: 'QueryFilterRow',
+    schema: z.object({
+      queryText: CommonSchemas.DynamicString.optional(),
+      dateInfo: CommonSchemas.DynamicValue.optional(),
+    }),
+  },
+  ({ props }) => {
+    const { onRequery, requeryLoading } = useContext(WorkflowActionsContext);
+    const dateInfo = (props.dateInfo as { startDate?: string; endDate?: string } | undefined) || {};
+    const [range, setRange] = useState<[Dayjs | undefined, Dayjs | undefined]>([
+      toDayjs(dateInfo.startDate),
+      toDayjs(dateInfo.endDate),
+    ]);
+    return (
+      <Space wrap size={8} className="a2ui-query-filter-row">
+        <Typography.Text type="secondary">筛选条件：</Typography.Text>
+        <DatePicker.RangePicker
+          size="small"
+          value={range as any}
+          onChange={value => setRange([value?.[0] ?? undefined, value?.[1] ?? undefined])}
+          allowClear={false}
+        />
+        <Button
+          size="small"
+          className="a2ui-query-filter-requery"
+          icon={<SearchOutlined />}
+          loading={requeryLoading}
+          onClick={() =>
+            onRequery?.(
+              range?.[0] && range?.[1]
+                ? {
+                    startDate: range[0].format('YYYY-MM-DD'),
+                    endDate: range[1].format('YYYY-MM-DD'),
+                  }
+                : undefined
+            )
+          }
+        >
+          重新查询
+        </Button>
+      </Space>
+    );
+  }
+);
+
+/** SchemaMap：SQL 生成节点「Schema映射」Tab（指标/维度/数据集与来源） */
+export const SchemaMapComponent = createComponentImplementation(
+  {
+    name: 'SchemaMap',
+    schema: z.object({
+      rows: CommonSchemas.DynamicValue.optional(),
+    }),
+  },
+  ({ props }) => {
+    const rows = (props.rows as { type?: string; name?: string; bizName?: string; source?: string }[] | undefined) || [];
+    return (
+      <AntTable
+        className="a2ui-schema-map"
+        size="small"
+        pagination={false}
+        dataSource={rows.map((row, index) => ({ ...row, key: index }))}
+        columns={[
+          { title: '类型', dataIndex: 'type', width: 80 },
+          { title: '名称', dataIndex: 'name', width: 140 },
+          { title: 'bizName', dataIndex: 'bizName', width: 160 },
+          { title: '来源', dataIndex: 'source' },
+        ]}
+        locale={{ emptyText: '无映射信息' }}
+      />
+    );
+  }
+);
+
+/** FewShotList：SQL 生成节点「Few-shot示例」Tab（示例问题 + SQL） */
+export const FewShotListComponent = createComponentImplementation(
+  {
+    name: 'FewShotList',
+    schema: z.object({
+      examples: CommonSchemas.DynamicValue.optional(),
+    }),
+  },
+  ({ props }) => {
+    const examples = (props.examples as { question?: string; sql?: string }[] | undefined) || [];
+    if (examples.length === 0) {
+      return <Typography.Text type="secondary">无 Few-shot 示例</Typography.Text>;
+    }
+    return (
+      <div className="a2ui-fewshot-list">
+        {examples.map((example, index) => (
+          <div key={index} style={{ marginBottom: 12 }}>
+            <Typography.Text strong>示例问题：</Typography.Text>
+            {example.question}
+            <pre
+              className="a2ui-fewshot-sql"
+              style={{
+                background: '#f6f6f6',
+                padding: 8,
+                borderRadius: 6,
+                fontSize: 12,
+                whiteSpace: 'pre-wrap',
+                margin: '4px 0 0',
+              }}
+            >
+              {example.sql}
+            </pre>
+          </div>
+        ))}
+      </div>
+    );
+  }
+);
+
+type ResultViewColumn = { name?: string; type?: string; bizName?: string; showType?: string };
+
+const CHART_TYPE_OPTIONS = [
+  { value: 'line', label: '折线图' },
+  { value: 'bar', label: '柱状图' },
+  { value: 'pie', label: '饼图' },
+];
+
+/** ResultView：数据查询节点内容（图表/表格 Switch 二选一，默认图表） */
+export const ResultViewComponent = createComponentImplementation(
+  {
+    name: 'ResultView',
+    schema: z.object({
+      queryId: z.number().optional(),
+      question: CommonSchemas.DynamicString.optional(),
+      chartType: CommonSchemas.DynamicString.optional(),
+      columns: CommonSchemas.DynamicValue.optional(),
+      rows: CommonSchemas.DynamicValue.optional(),
+    }),
+  },
+  ({ props }) => {
+    const { onRequery } = useContext(WorkflowActionsContext);
+    const columns = (props.columns as ResultViewColumn[] | undefined) || [];
+    const rows = (props.rows as Record<string, any>[] | undefined) || [];
+    const chartRef = useRef<HTMLDivElement>(null);
+    const [isTable, setIsTable] = useState(false);
+    const [chartType, setChartType] = useState<string>(
+      typeof props.chartType === 'string' && props.chartType !== 'table' ? props.chartType : 'bar'
+    );
+    // 后端推荐图表类型到达后同步（不做假动画，数据驱动）
+    useEffect(() => {
+      if (typeof props.chartType === 'string' && props.chartType !== 'table') {
+        setChartType(props.chartType);
+      }
+    }, [props.chartType]);
+
+    const data = toMsgData(props.queryId, columns, rows);
+    const typed = typedColumns(columns);
+    const metricField = typed.find(column => column.showType === 'NUMBER');
+    const dateField = columns.find(
+      column =>
+        column.showType === 'DATE' ||
+        (rows.length > 0 &&
+          rows.every(row => /^\d{4}-\d{2}-\d{2}/.test(String(row[column.bizName || ''] ?? ''))))
+    );
+    const categoryField = typed.find(
+      column => column.showType === 'CATEGORY' && column.bizName !== dateField?.bizName
+    );
+
+    const exportData = () => {
+      if (rows.length === 0) {
+        message.error('该条消息暂不支持该操作');
+        return;
+      }
+      exportCsvFile(
+        rows.map(row =>
+          columns.reduce(
+            (result, column) => {
+              result[column.name || column.bizName || ''] = row[column.bizName || ''];
+              return result;
+            },
+            {} as Record<string, any>
+          )
+        )
+      );
+    };
+
+    const exportImage = () => {
+      const dom = chartRef.current?.querySelector('[_echarts_instance_]') as any;
+      const instance = dom ? echarts.getInstanceByDom(dom) : undefined;
+      const url = instance?.getDataURL({ pixelRatio: 2, backgroundColor: '#fff' });
+      if (!url) {
+        message.error('该条消息暂不支持该操作');
+        return;
+      }
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `supersonic-chart-${props.queryId ?? ''}.png`;
+      link.click();
+    };
+
+    const chartBody = (() => {
+      if (rows.length === 0) {
+        return <Typography.Text type="secondary">数据查询中…</Typography.Text>;
+      }
+      if (chartType === 'pie' && metricField) {
+        return (
+          <Pie
+            data={data}
+            question=""
+            loading={false}
+            metricField={metricField}
+            categoryField={categoryField}
+          />
+        );
+      }
+      if (chartType === 'line' && metricField) {
+        return (
+          <div ref={chartRef}>
+            <MetricTrendChart
+              dateColumnName={dateField?.bizName || ''}
+              categoryColumnName=""
+              metricField={metricField}
+              resultList={rows}
+              chartType="line"
+            />
+          </div>
+        );
+      }
+      if (metricField) {
+        return (
+          <div ref={chartRef}>
+            <Bar data={data} question="" loading={false} metricField={metricField} />
+          </div>
+        );
+      }
+      return <Typography.Text type="secondary">暂无图表数据</Typography.Text>;
+    })();
+
+    return (
+      <div className="a2ui-result-view">
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+            gap: 8,
+            marginBottom: 8,
+          }}
+        >
+          <Space size={6}>
+            <Typography.Text style={{ fontSize: 13 }}>图表</Typography.Text>
+            <Switch
+              size="small"
+              className="a2ui-result-view-switch"
+              checked={isTable}
+              onChange={setIsTable}
+            />
+            <Typography.Text style={{ fontSize: 13 }}>表格</Typography.Text>
+          </Space>
+        </div>
+        {isTable ? (
+          <div>
+            <Table data={data} question="" />
+            <Space style={{ marginTop: 8 }}>
+              <Button size="small" icon={<DownloadOutlined />} onClick={exportData}>
+                导出数据
+              </Button>
+              <Button size="small" icon={<DownloadOutlined />} onClick={exportImage}>
+                导出图片
+              </Button>
+            </Space>
+          </div>
+        ) : (
+          <div
+            className="a2ui-result-view-chart"
+            style={{ background: '#f7f8fa', borderRadius: 8, padding: 16 }}
+          >
+            <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 12 }}>{props.question}</div>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 8,
+              }}
+            >
+              <Space split={<span style={{ color: '#ddd' }}>|</span>} size={12}>
+                {DATE_SHORTCUTS.map(item => (
+                  <a
+                    key={item.label}
+                    className="a2ui-date-shortcut"
+                    data-shortcut={item.label}
+                    onClick={() =>
+                      onRequery?.({
+                        startDate: dayjs().subtract(item.days, 'day').format('YYYY-MM-DD'),
+                        endDate: dayjs().format('YYYY-MM-DD'),
+                      })
+                    }
+                  >
+                    {item.label}
+                  </a>
+                ))}
+              </Space>
+              <Select
+                size="small"
+                variant="borderless"
+                className="a2ui-result-view-charttype"
+                value={chartType}
+                onChange={setChartType}
+                style={{ minWidth: 96, fontWeight: 500 }}
+                popupMatchSelectWidth={false}
+                options={CHART_TYPE_OPTIONS}
+              />
+            </div>
+            {chartBody}
+            <Space style={{ marginTop: 8 }}>
+              <Button size="small" icon={<DownloadOutlined />} onClick={exportImage}>
+                导出图片
+              </Button>
+            </Space>
+          </div>
+        )}
+      </div>
+    );
+  }
+);
+
 /**
  * supersonic:chat 扩展目录：全量 basic catalog（Web Component 实现）+ 本文件 React 实现。
  * 注意：不能用 basicCatalog.derive() 混入 React 实现——element 实现与 React 实现混编时
@@ -310,6 +807,12 @@ export const supersonicChatCatalog: Catalog<any> = new Catalog(
     CandidateSelectorComponent,
     RecallInfoComponent,
     SqlViewComponent,
+    WorkflowNodeComponent,
+    IntentSummaryComponent,
+    QueryFilterRowComponent,
+    SchemaMapComponent,
+    FewShotListComponent,
+    ResultViewComponent,
   ],
   Array.from(basicCatalog.functions.values())
 );

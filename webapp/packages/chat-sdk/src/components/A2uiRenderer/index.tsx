@@ -11,7 +11,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { A2uiSurface, MarkdownComponentContext } from '@a2ui/react';
 import { MessageProcessor } from '@a2ui/web_core';
 import type { A2uiMessage } from '../../service/agUiStateMachine';
-import { supersonicChatCatalog, CandidateSelectorContext, SqlReexecuteContext } from './supersonicCatalog';
+import { supersonicChatCatalog, CandidateSelectorContext, SqlReexecuteContext, WorkflowActionsContext } from './supersonicCatalog';
 import MarkDown from '../ChatMsg/MarkDown';
 
 type Props = {
@@ -23,6 +23,11 @@ type Props = {
   /** 修正 S2SQL 重新执行（走 REST execute，保持原行为） */
   onReexecuteEditedSql?: (editedSql: string, queryId?: number) => void;
   sqlReexecuting?: boolean;
+  /** 重新查询（意图解析筛选行/日期快捷范围） */
+  onRequery?: (range?: { startDate: string; endDate: string }) => void;
+  /** Workflow 节点按钮动作（导出日志等） */
+  onNodeAction?: (action: string, nodeId?: string) => void;
+  requeryLoading?: boolean;
 };
 
 /** 项目 Markdown 渲染组件（官方 Text 组件的 Markdown 管线） */
@@ -36,6 +41,9 @@ const A2uiRenderer: React.FC<Props> = ({
   activeParseId,
   onReexecuteEditedSql,
   sqlReexecuting,
+  onRequery,
+  onNodeAction,
+  requeryLoading,
 }) => {
   const processor = useMemo(
     () =>
@@ -85,6 +93,9 @@ const A2uiRenderer: React.FC<Props> = ({
       <SqlReexecuteContext.Provider
         value={{ onReexecute: onReexecuteEditedSql, executing: sqlReexecuting }}
       >
+        <WorkflowActionsContext.Provider
+          value={{ onRequery, onNodeAction, requeryLoading }}
+        >
         <MarkdownComponentContext.Provider value={ChatMarkdown}>
           <div className="a2ui-renderer">
             {surfaces.map(surface => (
@@ -92,6 +103,7 @@ const A2uiRenderer: React.FC<Props> = ({
             ))}
           </div>
         </MarkdownComponentContext.Provider>
+        </WorkflowActionsContext.Provider>
       </SqlReexecuteContext.Provider>
     </CandidateSelectorContext.Provider>
   );
