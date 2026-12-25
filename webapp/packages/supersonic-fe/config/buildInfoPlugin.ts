@@ -15,8 +15,10 @@ import { execSync } from 'child_process';
 import { readFileSync } from 'fs';
 import path from 'path';
 
-const CHAT_SDK_PACKAGE_DIR = path.join('packages', 'chat-sdk');
-const CHAT_SDK_SRC_DIR = path.join(CHAT_SDK_PACKAGE_DIR, 'src');
+// 固定使用 posix 分隔符：模块 resource 会先 toPosix 再做子串匹配，Windows 下 path.join
+// 产出反斜杠会导致 lastIndexOf 永远失配、build-info.json 模块数为 0。
+const CHAT_SDK_PACKAGE_DIR = toPosix(path.join('packages', 'chat-sdk'));
+const CHAT_SDK_SRC_DIR = toPosix(path.join(CHAT_SDK_PACKAGE_DIR, 'src'));
 
 type WebpackModuleLike = {
   resource?: string;
