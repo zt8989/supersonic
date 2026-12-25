@@ -829,12 +829,12 @@ const ScenarioErrorExecCard: React.FC<{ log: (card: string, node: string, detail
       }
       style={{ marginBottom: 32 }}
     >
+      <ThinkingNode card={name} log={(n, d) => log(name, n, d)} visibleLen={phase === 'idle' || phase === 'error' ? undefined : thinkLen ?? 0} />
       <IntentNode
         card={name}
         log={(n, d) => log(name, n, d)}
         info={{ dataSet: '企业数据集', queryMode: '聚合模式', metrics: ['探测金额'], drillDimensions: ['公司名称'] }}
       />
-      <ThinkingNode card={name} log={(n, d) => log(name, n, d)} visibleLen={phase === 'idle' ? undefined : thinkLen ?? 0} />
       <SqlNode card={name} log={(n, d) => log(name, n, d)} forceOpen={sqlOpen} activeTab={sqlTab} costMs={95} />
       <ErrorExecNode card={name} log={(n, d) => log(name, n, d)} errorAppear={phase === 'idle' || phase === 'error'} />
       <Text type="secondary" style={{ fontSize: 12 }}>
@@ -856,6 +856,7 @@ const ScenarioErrorParseCard: React.FC<{ log: (card: string, node: string, detai
       }
       style={{ marginBottom: 32 }}
     >
+      <ThinkingNode card={name} log={(n, d) => log(name, n, d)} />
       <Card
         size="small"
         title={
@@ -911,7 +912,7 @@ const ScenarioErrorParseCard: React.FC<{ log: (card: string, node: string, detai
         ))}
       </div>
       <Text type="secondary" style={{ fontSize: 12 }}>
-        说明：场景 E 意图解析失败后，SQL 生成 / 数据查询节点不出现，只保留失败原因与推荐相似问题。
+        说明：场景 E 意图解析失败后，SQL 生成 / 数据查询节点不出现；顶部思考过程完整保留，便于排查。
       </Text>
     </Card>
   );
@@ -958,30 +959,31 @@ const ScenarioCard: React.FC<{
     }
     style={{ marginBottom: 32 }}
   >
-    <IntentNode card={name} log={(n, d) => log(name, n, d)} info={info} />
     <ThinkingNode card={name} log={(n, d) => log(name, n, d)} />
+    <IntentNode card={name} log={(n, d) => log(name, n, d)} info={info} />
     <SqlNode card={name} log={(n, d) => log(name, n, d)} />
     {children}
     <Text type="secondary" style={{ fontSize: 12 }}>{note}</Text>
   </Card>
 );
 
-// ---------- 演示卡（▶ 播放逐节点逐行动画） ----------
-type AnimPhase = 'idle' | 'intentLine1' | 'intentLine2' | 'recall' | 'thinking' | 'sqlAppear' | 'sqlTab' | 'resultAppear' | 'tableSwitch' | 'done';
+// ---------- 演示卡（▶ 播放逐节点逐行动画；思考过程在最顶部，先于意图解析） ----------
+type AnimPhase = 'idle' | 'thinking' | 'intentLine1' | 'intentLine2' | 'recall' | 'sqlAppear' | 'sqlTab' | 'resultAppear' | 'tableSwitch' | 'done';
 
 const DEMO_STEPS: { phase: AnimPhase; delay: number; sqlTab?: string; tableRows?: number; thinkLen?: number; event: string; detail: string }[] = [
-  { phase: 'intentLine1', delay: 400, event: 'STATE', detail: '意图解析节点出现，首行渲染：数据集 / 查询模式 / 指标 / 下钻维度' },
+  { phase: 'thinking', delay: 400, thinkLen: 80, event: 'TEXT_MESSAGE_CONTENT', detail: '思考过程区块最先出现在卡片顶部，逐字流式输出前 80 字' },
+  { phase: 'thinking', delay: 600, thinkLen: 180, event: 'TEXT_MESSAGE_CONTENT', detail: '思考过程流式输出至 180 字' },
+  { phase: 'thinking', delay: 600, thinkLen: THINKING_TEXT.length, event: 'STATE', detail: '推理结束，折叠为「已完成（N 字，耗时）」，开始渲染意图解析节点' },
+  { phase: 'intentLine1', delay: 500, event: 'STATE', detail: '意图解析节点出现，首行渲染：数据集 / 查询模式 / 指标 / 下钻维度' },
   { phase: 'intentLine1', delay: 600, event: 'STATE', detail: 'chip 逐个点亮：数据集「探测记录」→ 查询模式「聚合模式」→ 指标「探测金额」→ 下钻维度「公司名称」' },
   { phase: 'intentLine2', delay: 700, event: 'STATE', detail: '意图解析第二行渲染：筛选条件（日期范围）+ 重新查询按钮' },
   { phase: 'recall', delay: 700, event: 'TOOL_CALL', detail: 'tool=schemaRecall，召回信息 Tab：命中指标/维度列表' },
-  { phase: 'thinking', delay: 600, thinkLen: 80, event: 'TEXT_MESSAGE_CONTENT', detail: '思考过程流式输出前 80 字' },
-  { phase: 'thinking', delay: 600, thinkLen: 180, event: 'TEXT_MESSAGE_CONTENT', detail: '思考过程流式输出至 180 字' },
-  { phase: 'thinking', delay: 600, thinkLen: THINKING_TEXT.length, event: 'STATE', detail: '思考过程完成（逐字流式结束）' },
-  { phase: 'sqlAppear', delay: 800, event: 'TOOL_CALL', detail: 'tool=generateSql，SQL 生成节点出现（耗时: 71ms），自动展开' },
+  { phase: 'sqlAppear', delay: 800, thinkLen: 280, event: 'TOOL_CALL', detail: 'tool=generateSql，SQL 生成节点出现（耗时: 71ms），新推理追加到顶部思考过程区块（不新开节点）' },
   { phase: 'sqlTab', delay: 500, sqlTab: 'schema', event: 'STATE', detail: 'SQL 生成高亮 Tab「Schema映射」' },
   { phase: 'sqlTab', delay: 600, sqlTab: 'fewshot', event: 'STATE', detail: 'SQL 生成高亮 Tab「Few-shot示例」' },
-  { phase: 'sqlTab', delay: 600, sqlTab: 'llmS2sql', event: 'TOOL_CALL_ARGS', detail: 'tool=generateSql，增量生成 LLM S2SQL，高亮 Tab「LLM解析S2SQL」' },
-  { phase: 'sqlTab', delay: 600, sqlTab: 'correctedS2sql', event: 'STATE', detail: 'SQL 生成高亮 Tab「修正S2SQL」' },
+  { phase: 'sqlTab', delay: 600, sqlTab: 'llmS2sql', thinkLen: 360, event: 'TOOL_CALL_ARGS', detail: 'tool=generateSql，增量生成 LLM S2SQL，推理继续追加至 360 字，高亮 Tab「LLM解析S2SQL」' },
+  { phase: 'sqlTab', delay: 600, thinkLen: THINKING_TEXT.length + 90, event: 'STATE', detail: '追加推理完成，思考过程折叒为「已完成」' },
+  { phase: 'sqlTab', delay: 400, sqlTab: 'correctedS2sql', event: 'STATE', detail: 'SQL 生成高亮 Tab「修正S2SQL」' },
   { phase: 'sqlTab', delay: 600, sqlTab: 'finalSql', event: 'TOOL_CALL', detail: 'tool=executeSql，SQL 生成高亮 Tab「最终执行SQL」' },
   { phase: 'resultAppear', delay: 800, event: 'STATE', detail: '数据查询节点出现（耗时: 82ms），默认图表视图，图表自下而上绘制' },
   { phase: 'tableSwitch', delay: 700, tableRows: 3, event: 'STATE', detail: '右上角 Switch 切到「数据」视图，表格逐行出现：3/7 行' },
@@ -1046,25 +1048,25 @@ const DemoCard: React.FC<{ log: (card: string, node: string, detail: string) => 
       }
       style={{ marginBottom: 32 }}
     >
-      <IntentNode
+      <ThinkingNode
         card="演示卡"
         log={(n, d) => log('演示卡', n, d)}
-        info={{ dataSet: '探测记录', queryMode: '聚合模式', metrics: ['探测金额'], drillDimensions: ['公司名称'] }}
-        visibleLines={intentVisible}
+        visibleLen={
+          phase === 'idle' || phase === 'done'
+            ? undefined
+            : thinkLen ?? 0
+        }
       />
-      {phase !== 'idle' && phase !== 'intentLine1' && phase !== 'intentLine2' && phase !== 'recall' && (
-        <React.Fragment>
-          <ThinkingNode
-            card="演示卡"
-            log={(n, d) => log('演示卡', n, d)}
-            visibleLen={
-              phase === 'thinking'
-                ? thinkLen ?? 0
-                : undefined
-            }
-          />
-          <SqlNode card="演示卡" log={(n, d) => log('演示卡', n, d)} forceOpen={sqlOpen} activeTab={sqlTab} />
-        </React.Fragment>
+      <div style={{ display: phase === 'idle' || phase === 'thinking' ? 'none' : 'block' }}>
+        <IntentNode
+          card="演示卡"
+          log={(n, d) => log('演示卡', n, d)}
+          info={{ dataSet: '探测记录', queryMode: '聚合模式', metrics: ['探测金额'], drillDimensions: ['公司名称'] }}
+          visibleLines={intentVisible}
+        />
+      </div>
+      {['sqlAppear', 'sqlTab', 'resultAppear', 'tableSwitch', 'done'].includes(phase) && (
+        <SqlNode card="演示卡" log={(n, d) => log('演示卡', n, d)} forceOpen={sqlOpen} activeTab={sqlTab} />
       )}
       {resultVisible && (
         <MultiRowResultNode
@@ -1079,7 +1081,7 @@ const DemoCard: React.FC<{ log: (card: string, node: string, detail: string) => 
         />
       )}
       <Text type="secondary" style={{ fontSize: 12 }}>
-        说明：演示卡与场景卡组件相同，仅增加播放时序（状态面板打印模拟的 TOOL_CALL/STATE 事件）。
+        说明：演示卡与场景卡组件相同，播放顺序为 思考过程（流式，含 SQL 阶段追加）→ 意图解析 → SQL 生成 → 数据查询（状态面板打印模拟的 TOOL_CALL/STATE 事件）。
       </Text>
     </Card>
   );
@@ -1103,7 +1105,7 @@ const ChatItemWorkflowPrototype: React.FC = () => {
         <Text type="secondary">
           一次性原型（分支 prototype/chat-item-workflow，全部 mock 数据）：意图解析首行含数据集/查询模式/指标/下钻维度；
           SQL 生成带耗时、默认折叠、Tab 补全（Schema映射/Few-shot示例/LLM解析S2SQL/修正S2SQL/最终执行SQL）；
-          数据查询为图表/数据 Switch 二选一（默认图表），图表类型下拉在图表视图右上角；顶部演示卡支持 ▶ 播放逐节点逐行动画。
+          数据查询为图表/数据 Switch 二选一（默认图表），图表类型下拉在图表视图右上角；思考过程区块位于卡片最顶部（播放时先思考后出节点，SQL 阶段推理追加到同一区块）。
         </Text>
       </div>
 
