@@ -136,6 +136,10 @@ test("Q2 最近7天每天有多少会话？：按天聚合多行、每行含日�
 
 test("Q3 各公司名称的探测金额：孤立模型不触发 Graph must contain the source vertex（join 图守卫回归）", async () => {
   const testInfo = test.info();
+  // join 探测夹具（公司/探测/孤立模型）在 E2E join 探测助理（aguiAgentId，绑 mock S2SQL LLM）里；
+  // agentId=5 的 winbuddy 数据集不含公司/金额字段，混绑多数据集会因 top-1 竞争与跨库方言
+  // 无法稳定解析（详见 e2e-spec.md「夹具与环境」一节）
+  await openChatPage(page, env.aguiAgentId);
   const { parse, execute } = await askQuestion(page, chatInput(page), Q3);
   // 修复前：数据集含孤立模型时 SqlBuilder.probeRelatedModels 抛
   // IllegalArgumentException("Graph must contain the source vertex!")，意图解析失败

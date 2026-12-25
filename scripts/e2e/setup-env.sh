@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# e2e 环境一键恢复（#71 后续）：mock 启动 / join 夹具重建 / mysql 夹具容器。
+# 用法：
+#   scripts/e2e/setup-env.sh mocks     # 启动宿主机两个 mock（幂等，端口占用则跳过）
+#   scripts/e2e/setup-env.sh mysql     # 确保夹具库容器 supersonic-e2e-mysql 存在并有数据（幂等）
+#   scripts/e2e/setup-env.sh fixtures  # 幂等重建实例侧夹具（数据源/模型/数据集/助理6/mock模型）
+#   scripts/e2e/setup-env.sh all       # mocks + mysql + fixtures
+# 详见 e2e-spec.md「夹具与环境恢复」一节。
+set -euo pipefail
+
+DEPLOY_DIR="${SUPERSONIC_DEPLOY_DIR:-$HOME/Documents/workspace/supersonic_deploy}"
+ACTION="${1:-all}"
+
+start_mocks() {
+  if ! lsof -iTCP:18081 -sTCP:LISTEN >/dev/null 2>&1; then
+    nohup python3 "$DEPLOY_DIR/openai_mock.py" 18081 >/tmp/openai_mock_18081.log 2>&1 &
+    echo "openai_mock.py started on 18081"
+  else
+    echo "openai_mock.py already listening on 18081"
+  fi
+  if ! lsof -iTCP:18001 -sTCP:LISTEN >/dev/null 2>&1; then
+    nohup python3 "$DEPLOY_DIR/s2sql_mock.py" 18001 >/tmp/s2sql_mock_18001.log 2>&1 &
+    echo "s2sql_mock.py started on 18001"
+  else
+    echo "s2sql_mock.py already listening on 18001"
+  fi
+}
+
+ensure_mysql() {
+  if ! docker network inspect docker_supersonic_network >/dev/null 2>&1; then
+    echo "WARN: docker network docker_supersonic_network 不存在，请确认实例 compose 网络名后再试" >&2
+    exit 1
+  fi
+  if ! docker ps --format '{{.Names}}' | grep -qx 'supersonic-e2e-mysql'; then
+    docker rm -f supersonic-e2e-mysql >/dev/null 2>&1 || true
+    docker run -d --name supersonic-e2e-mysql --network docker_supersonic_network \
+      --restart unless-stopped \
+      -e MYSQL_ROOT_PASSWORD=e2e_root -e MYSQL_DATABASE=e2e_join \
+      -e MYSQL_USER=e2e -e MYSQL_PASSWORD=e2e_pass mysql:8.0 >/dev/null
+    sleep 25
+  fi
+  docker exec supersonic-e2e-mysql mysql -ue2e -pe2e_pass e2e_join -e "
+CREATE TABLE IF NOT EXISTS e2e_join_company (id int PRIMARY KEY, company_name varchar(64));
+CREATE TABLE IF NOT EXISTS e2e_join_probe (id int AUTO_INCREMENT PRIMARY KEY, company_id int, probe_amount decimal(12,2), created_at date);
+CREATE TABLE IF NOT EXISTS e2e_join_isolated (id int AUTO_INCREMENT PRIMARY KEY, note varchar(64));
+INSERT INTO e2e_join_company SELECT * FROM (SELECT 1,'微软' UNION SELECT 2,'苹果' UNION SELECT 3,'谷歌') s
+  WHERE NOT EXISTS (SELECT 1 FROM e2e_join_company);
+INSERT INTO e2e_join_probe (company_id, probe_amount, created_at)
+  SELECT * FROM (SELECT 1,1000,'2026-12-24' UNION SELECT 1,300,'2026-12-25' UNION SELECT 2,2000,'2026-12-24'
+                 UNION SELECT 2,500,'2026-12-25' UNION SELECT 3,1500,'2026-12-25') s
+  WHERE (SELECT COUNT(*) FROM e2e_join_probe) = 0;
+INSERT INTO e2e_join_isolated (note)
+  SELECT * FROM (SELECT '孤立数据一' UNION SELECT '孤立数据二') s
+  WHERE (SELECT COUNT(*) FROM e2e_join_isolated) = 0;" >/dev/null 2>&1
+  echo "supersonic-e2e-mysql ready (db e2e_join)"
+}
+
+build_fixtures() {
+  (cd "$(dirname "$0")" && python3 fixtures/build_join_fixtures.py)
+}
+
+case "$ACTION" in
+  mocks) start_mocks ;;
+  mysql) ensure_mysql ;;
+  fixtures) build_fixtures ;;
+  all) start_mocks; ensure_mysql; sleep 2; build_fixtures ;;
+  *) echo "usage: $0 {mocks|mysql|fixtures|all}" >&2; exit 2 ;;
+esac
