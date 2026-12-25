@@ -382,4 +382,55 @@ class ChatStreamServiceImplTest {
         assertFalse(java.util.Arrays.stream(ChatStreamReq.class.getDeclaredFields()).anyMatch(
                 f -> f.getName().toLowerCase().contains("sql")));
     }
+
+    @Test
+    void singleMetricWithCategoryDimensionKeepsTableNotMetricCard() {
+        // #71：单指标+下钻维度（部门 varchar + 访问量 bigint，仅 1 行）不能折叠成纯数字指标卡，
+        // 维度列必须走图表/数据 Tabs 表格形态进 DOM
+        QueryResult result = executedQueryResult();
+        result.setQueryResults(new ArrayList<>(List.of(
+                new LinkedHashMap<>(Map.of("department", "A", "pv", 10)))));
+
+        List<Event> events = service.buildA2uiMessages(result,
+                completedParseResp().getSelectedParses(), "run-71a");
+
+        List<Map<String, Object>> components = lastComponents(events);
+        assertFalse(components.stream().anyMatch(c -> "MetricCard".equals(c.get("component"))),
+                "带下钻维度的单指标结果不应渲染 MetricCard：" + components);
+        assertTrue(components.stream().anyMatch(c -> "Tabs".equals(c.get("component"))));
+        assertTrue(components.stream().anyMatch(c -> "table_100".equals(c.get("id"))));
+        assertTrue(components.stream().anyMatch(c -> "chart_100".equals(c.get("id"))));
+    }
+
+    @Test
+    void singleMetricWithoutDimensionStillRendersMetricCard() {
+        // 纯单指标（仅一列数值、无维度、1 行）仍渲染指标卡
+        QueryResult result = new QueryResult();
+        result.setQueryId(100L);
+        result.setQueryState(QueryState.SUCCESS);
+        result.setQuerySql("SELECT SUM(pv) FROM t_7");
+        result.setQueryColumns(new ArrayList<>(List.of(new QueryColumn("访问量", "bigint", "pv"))));
+        result.setQueryResults(new ArrayList<>(List.of(
+                new LinkedHashMap<>(Map.of("pv", 30)))));
+
+        List<Event> events = service.buildA2uiMessages(result,
+                completedParseResp().getSelectedParses(), "run-71b");
+
+        List<Map<String, Object>> components = lastComponents(events);
+        assertTrue(components.stream().anyMatch(c -> "MetricCard".equals(c.get("component"))),
+                "无维度单指标应渲染指标卡：" + components);
+        assertFalse(components.stream().anyMatch(c -> "Tabs".equals(c.get("component"))));
+    }
+
+    /** a2ui 三段消息里的组件表（第三段 updateComponents.components） */
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> lastComponents(List<Event> events) {
+        CustomEvent updateComponents = events.stream()
+                .filter(e -> e instanceof CustomEvent custom && "a2ui".equals(custom.name()))
+                .map(e -> (CustomEvent) e)
+                .reduce((first, second) -> second).orElseThrow();
+        Map<String, Object> payload = (Map<String, Object>)
+                ((Map<String, Object>) updateComponents.value()).get("updateComponents");
+        return (List<Map<String, Object>>) payload.get("components");
+    }
 }

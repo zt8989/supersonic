@@ -89,11 +89,18 @@ HTTP 级走实例 REST。目标实例地址用 `E2E_BASE_URL` 指定（默认 `h
 ### 前置
 
 1. 目标实例已启动且 `admin/123456` 可登录；
-2. 宿主机已启动两个自建 mock（实例容器经 `http://172.18.0.1:<port>` 访问）：
-   - `python3 ~/supersonic-deploy/openai_mock.py 18081`（返回普通对话内容，
-     请求体日志 `/tmp/openai_mock_requests.log`，供 reasoning_effort 断言）；
-   - `python3 ~/supersonic-deploy/s2sql_mock.py 18001`（返回合法 S2SQL，可真正出数，
-     请求体日志 `/tmp/s2sql_mock_requests.log`，HTTP 主链路的「问答出数」用它）。
+2. 宿主机已启动两个自建 mock（脚本在本机 `~/Documents/workspace/supersonic_deploy/`，
+   实例容器经 `host.docker.internal:<port>` 访问；历史地址 `172.18.0.1:<port>` 在
+   容器网络重建后不可达，勿再使用）：
+   - `python3 supersonic_deploy/openai_mock.py 18081`（返回普通对话内容，
+     请求体日志 `/tmp/openai_mock_requests.log`（off 档注入 `"reasoning_effort": "<absent>"` 标记），
+     供 reasoning_effort 断言）；
+   - `python3 supersonic_deploy/s2sql_mock.py 18001`（按问题关键词返回可出数的合法 S2SQL，
+     请求体日志 `/tmp/s2sql_mock_requests.log`，HTTP 主链路与 join 探测助理用它）；
+   - 两个 mock 可用 `scripts/e2e/setup-env.sh mocks` 一键启动；
+3. join 探测夹具（「E2E join 探测数据集」+ 助理 6「E2E join 探测助手」+ 模型
+   `e2e-s2sql-mock`，夹具模型在独立数据源 `e2e-join-mysql`＝容器 `supersonic-e2e-mysql`）
+   幂等重建：`scripts/e2e/setup-env.sh fixtures`（详见下文「夹具与环境」一节）。
 
 ### 浏览器级（Playwright）
 
@@ -138,3 +145,43 @@ E2E_BASE_URL=http://localhost:9081 node scripts/e2e/http-main-chain.mjs
   thinking-levels.spec 的 afterAll 会兜底删除本次创建的前缀对象；chatbi/agui 用的
   「E2E 主链路助理」为共享夹具，保留供重复运行，如需彻底清理可手工删除该助理与
   `e2e-s2sql-mock` 模型（均不影响 demo 数据）。
+
+## 7. 夹具与环境恢复（实例重建后必读）
+
+实例镜像/容器重建后，以下夹具不会自动恢复，需按本节重建（幂等脚本已固化，#71 后续）。
+
+### 7.1 宿主机地址与 mock
+
+- 实例容器访问宿主机 mock 必须用 `host.docker.internal:<port>`；历史地址
+  `172.18.0.1:<port>` 依赖旧容器网段（172.18.x），网络重建后 SYN 被静默丢弃、
+  连接挂满超时（表现为「连接测试」15s 无 toast、拨测按钮一直 loading）。
+- mock 脚本在本机 `~/Documents/workspace/supersonic_deploy/`（旧名 `~/supersonic-deploy`）：
+  `openai_mock.py`（18081，thinking-levels 用；off 档在日志注入 `"reasoning_effort": "<absent>"`
+  供 `readEffortsAfter` 区分）、`s2sql_mock.py`（18001，按问题关键词返回可出数的 S2SQL）。启动：
+  `scripts/e2e/setup-env.sh mocks`。
+- `.env.e2e` 需要补：`E2E_THINK_MOCK_BASE_URL=http://host.docker.internal:18081/v1`、
+  `E2E_S2SQL_MOCK_BASE_URL=http://host.docker.internal:18001/v1`、`E2E_AG_UI_AGENT_ID=6`。
+
+### 7.2 join 探测夹具（agent 6 + join 数据集 + mock 模型）
+
+- 数据源 `e2e-join-mysql`（数据库 id 见实例）＝独立容器 `supersonic-e2e-mysql`（mysql:8，
+  挂在实例 compose 网络上，库 `e2e_join`，表 e2e_join_company/e2e_join_probe/e2e_join_isolated）。
+  不能与 winbuddy 数据集（toistai MySQL）混在一个数据集里：语义引擎按数据集第一个模型的
+  库选方言/连接，跨库混绑会把 join 查询发到 toistai（报 Table doesn't exist）或把 MySQL
+  方言（反引号别名）发给 postgres，表现为 execute SUCCESS 但 0 行。
+- 模型：E2E join company（维度 公司名称）/E2E join probe（指标 探测金额 SUM(probe_amount)）/
+  E2E join isolated（维度 备注，故意不建 join 关系：Q3 图守卫回归的孤立模型）。
+- 数据集「E2E join 探测数据集」＝上述 3 个模型；助理 6「E2E join 探测助手」绑该数据集 +
+  chat model `e2e-s2sql-mock`（baseUrl = s2sql_mock）。agui-stream.spec、chatbi Q3、
+  ChatStreamAgUiConformanceIT（默认 agentId=6）都用它；不要把 join 字段题目发到
+  agentId=5（winbuddy 助理）。
+- 幂等重建：`scripts/e2e/setup-env.sh fixtures`（内部调 `fixtures/build_join_fixtures.py`，
+  管理员 token 走登录接口；表结构与数据见脚本内 SQL）。
+
+### 7.3 已知产品边界（环境无法绕过，记录备查）
+
+- 多数据集助理的 LLM 解析轮只会跟随映射 top-1 候选所属的数据集生成 SQL；其余数据集的
+  候选被丢弃。因此 Q3 类跨数据集问题必须由绑定了对应数据集的专用助理承接。
+- 助理 `enableFeedback=1` 且产生多个候选时，解析结果不落库，流式自动执行 top-1 会因
+  找不到 parseInfo 而 500（NPE）。e2e 依赖的助理一律 `enableFeedback=0`
+  （winbuddy 助理历史上被人工建模时改为 1，已改回 0）。

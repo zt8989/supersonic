@@ -8,8 +8,8 @@
  *
  * 前置：
  *   - 实例已启动（admin 账号可用，见 .env.e2e）；
- *   - s2sql_mock.py 已启动（python3 ~/supersonic-deploy/s2sql_mock.py 18001，
- *     实例容器经 http://172.18.0.1:18001/v1 访问；该 mock 返回合法 S2SQL，可真正出数，
+ *   - s2sql_mock.py 已启动（python3 ~/Documents/workspace/supersonic_deploy/s2sql_mock.py 18001，
+ *     实例容器经 http://host.docker.internal:18001/v1 访问；该 mock 返回合法 S2SQL，可真正出数，
  *     并把收到的请求体记到 /tmp/s2sql_mock_requests.log 供 reasoning_effort 断言）。
  *
  * 链路与断言：
@@ -26,7 +26,7 @@ const BASE = (process.env.E2E_BASE_URL || "http://localhost:9080").replace(/\/+$
 const E2E_USER = process.env.E2E_USER || "e2e_bot";
 const E2E_PASSWORD = process.env.E2E_PASSWORD || "123456";
 const MOCK_LOG = process.env.E2E_S2SQL_MOCK_LOG || "/tmp/s2sql_mock_requests.log";
-const MOCK_BASE_URL = process.env.E2E_S2SQL_MOCK_BASE_URL || "http://172.18.0.1:18001/v1";
+const MOCK_BASE_URL = process.env.E2E_S2SQL_MOCK_BASE_URL || "http://host.docker.internal:18001/v1";
 const QUESTION = "最近一天各用户消息条数是多少";
 
 // E2E 专用账号（admin 留给人工测试）：密码密文为前端 CryptoJS 常量，见 e2e/support/account.ts
@@ -189,7 +189,7 @@ async function main() {
   const log = readFileSync(MOCK_LOG, "utf8");
   const xhighSegment = log.slice(log.lastIndexOf(`== xhigh-${suffix} `));
   ok(
-    xhighSegment.includes(`"reasoning_effort": "xhigh"`) || xhighSegment.includes('"reasoning_effort":"xhigh"'),
+    /"reasoning_effort"\s*:\s*"xhigh"/.test(xhighSegment),
     "mock 收到的解析请求 reasoning_effort=xhigh",
   );
 
@@ -202,8 +202,7 @@ async function main() {
   const log2 = readFileSync(MOCK_LOG, "utf8");
   const offSegment = log2.slice(log2.lastIndexOf(`== off-${suffix} `));
   ok(
-    !offSegment.includes("reasoning_effort")
-      || !/"reasoning_effort":\s*"(?!<absent)/.test(offSegment),
+    !/"reasoning_effort"\s*:\s*"(?!<absent)/.test(offSegment),
     "off 档请求不携带 reasoning_effort",
   );
 
@@ -217,7 +216,7 @@ async function main() {
   const log3 = readFileSync(MOCK_LOG, "utf8");
   const maxSegment = log3.slice(log3.lastIndexOf(`== max-${suffix} `));
   ok(
-    maxSegment.includes(`"reasoning_effort": "max"`) || maxSegment.includes('"reasoning_effort":"max"'),
+    /"reasoning_effort"\s*:\s*"max"/.test(maxSegment),
     "max 档请求 reasoning_effort=max",
   );
 
