@@ -259,6 +259,13 @@ public class ChatQueryServiceImpl implements ChatQueryService {
         ExecuteContext executeContext = new ExecuteContext(chatExecuteReq);
         SemanticParseInfo parseInfo = chatManageService.getParseInfo(chatExecuteReq.getQueryId(),
                 chatExecuteReq.getParseId());
+        // 解析信息缺失时明确报错而不是下游 NPE：AG-UI 流式路径已通过 autoExecute 保证候选落库，
+        // 这里兜底给出可定位的错误（如存量库 s2_chat_parse 缺行）
+        if (parseInfo == null) {
+            throw new IllegalStateException(
+                    String.format("解析信息不存在，无法执行：queryId=%s parseId=%s（解析候选未落库或已被清理）",
+                            chatExecuteReq.getQueryId(), chatExecuteReq.getParseId()));
+        }
         Agent agent = agentService.getAgent(chatExecuteReq.getAgentId());
         executeContext.setAgent(agent);
         executeContext.setParseInfo(parseInfo);

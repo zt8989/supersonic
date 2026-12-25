@@ -21,6 +21,8 @@ public class ChatParseReq {
     private QueryFilters queryFilters;
     private boolean saveAnswer = true;
     private boolean disableLLM = false;
+    /** AG-UI 流式路径标记：自动执行 top-1，解析候选必须落库且不进反馈交互（否则执行取不到解析信息） */
+    private boolean autoExecute = false;
     private Long queryId;
     private SemanticParseInfo selectedParse;
 }

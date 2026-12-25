@@ -62,6 +62,8 @@ export const env = {
   e2eUser: optionalEnv("E2E_USER") ?? requireEnv("E2E_ADMIN_USER"),
   e2ePassword: optionalEnv("E2E_PASSWORD") ?? requireEnv("E2E_ADMIN_PASSWORD"),
   agentId: requireEnv("E2E_AGENT_ID"),
+  /** join 探测夹具助理（agui-stream/Q3 专用，绑 mock S2SQL LLM + join 数据集；默认 6）。 */
+  aguiAgentId: Number(optionalEnv("E2E_AG_UI_AGENT_ID") ?? "6"),
   chromePath: optionalEnv("E2E_CHROME_PATH"),
   /** Q1 期望命中的用户 id。 */
   q1User: optionalEnv("E2E_Q1_USER") ?? "233151",

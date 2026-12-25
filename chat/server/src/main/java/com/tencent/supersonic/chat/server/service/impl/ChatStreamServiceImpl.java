@@ -27,6 +27,7 @@ import com.tencent.supersonic.chat.server.stream.ChatStreamReq;
 import com.tencent.supersonic.common.pojo.DateConf;
 import com.tencent.supersonic.common.pojo.QueryColumn;
 import com.tencent.supersonic.common.pojo.User;
+import com.tencent.supersonic.common.util.ExceptionUtils;
 import com.tencent.supersonic.headless.api.pojo.SchemaElement;
 import com.tencent.supersonic.headless.api.pojo.SchemaElementMatch;
 import com.tencent.supersonic.headless.api.pojo.SemanticParseInfo;
@@ -52,6 +53,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * AG-UI 全链路流式编排实现：解析（schema_mapping / intent_parse / sql_generate / sql_correct / sql_translate）→
@@ -166,6 +168,8 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         Long chatId = req.getChatId() == null ? 0L : req.getChatId().longValue();
         // RUN_ERROR 是终态：其后不再发 RUN_FINISHED（AG-UI 语义）
         AtomicBoolean errored = new AtomicBoolean(false);
+        // 本 run 落库的 queryId：失败时用它把 FAILED 终态 + 真实原因写回会话记录
+        AtomicReference<Long> queryIdRef = new AtomicReference<>(req.getQueryId());
         AgUiEventSink guarded = event -> {
             if (EventType.RUN_ERROR.equals(event.type())) {
                 errored.set(true);
@@ -178,9 +182,9 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             if (req.getParseId() != null && req.getQueryId() != null
                     && StringUtils.isBlank(req.getQueryText())) {
                 // 切换候选 run：入参只带 parseId，服务端取回已落库解析再执行
-                runCandidateSwitch(req, user, guarded);
+                runCandidateSwitch(req, user, guarded, queryIdRef);
             } else {
-                runFullPipeline(req, user, guarded);
+                runFullPipeline(req, user, guarded, queryIdRef);
             }
 
             if (!errored.get()) {
@@ -189,12 +193,41 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         } catch (Exception e) {
             log.error("chat stream run failed, runId:{}, queryText:{}", runId, req.getQueryText(),
                     e);
+            // RUN_ERROR 是终态：同步落 FAILED 终态 + 真实原因，避免历史记录出现"空结果却无失败原因"的断卡
+            markRunFailed(queryIdRef.get(), String.format("执行过程发生异常：%s", e.getMessage()));
             sink.send(runError(runId, "run_failed", String.valueOf(e.getMessage())));
         }
     }
 
-    /** 完整 run：解析 → 逐节点 a2ui（意图解析 → SQL 生成 → STATE_SNAPSHOT → 数据查询） */
-    private void runFullPipeline(ChatStreamReq req, User user, AgUiEventSink sink) {
+    /**
+     * 失败 run 落 FAILED 终态 + 真实原因（沿用 issue #53 的超时/失败反馈机制）： 历史记录刷新后按 FAILED 展示真实原因，而不是空结果误报"数据查询失败"。
+     */
+    private void markRunFailed(Long queryId, String message) {
+        if (queryId == null || StringUtils.isBlank(message)) {
+            return;
+        }
+        try {
+            ChatParseResp failedResp = new ChatParseResp(queryId);
+            failedResp.setSelectedParses(new ArrayList<>());
+            failedResp.setState(ParseResp.ParseState.FAILED);
+            failedResp.setErrorMsg(StringUtils.abbreviate(message, 1900));
+            chatManageService.updateParseResult(failedResp);
+        } catch (Exception e) {
+            log.warn("mark run failed failed, queryId:{}", queryId, e);
+        }
+    }
+
+    private String describeRootCause(Exception e) {
+        String described = ExceptionUtils.describeFrame(ExceptionUtils.mostRelevantCause(e));
+        return StringUtils.defaultIfBlank(described, e.getMessage());
+    }
+
+    /**
+     * 完整 run：解析 → 逐节点 a2ui（思考过程置顶 → 意图解析 → SQL 生成 → STATE_SNAPSHOT → 数据查询）。 thinking
+     * 节点在解析开始前先出现（思考中…），解析完成后折叠为已完成并补耗时；解析失败时 思考过程保留、意图解析节点带原因，后续节点不下发。
+     */
+    private void runFullPipeline(ChatStreamReq req, User user, AgUiEventSink sink,
+            AtomicReference<Long> queryIdRef) {
         ChatParseReq parseReq = new ChatParseReq();
         parseReq.setQueryText(req.getQueryText());
         parseReq.setChatId(req.getChatId());
@@ -203,10 +236,24 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         parseReq.setQueryFilters(req.getQueryFilters());
         parseReq.setUser(user);
         parseReq.setDisableLLM(req.isDisableLLM());
+        // 流式路径自动执行 top-1：解析候选必须落库（s2_chat_parse），不进反馈交互，
+        // 否则 buildExecuteContext 取不到解析信息（内网 Oracle 环境执行 NPE 根因）
+        parseReq.setAutoExecute(true);
 
         ChatParseResp parseResp = chatQueryService.parse(parseReq);
+        queryIdRef.set(parseResp.getQueryId());
         if (parseResp.getState() == ParseResp.ParseState.FAILED
                 || CollectionUtils.isEmpty(parseResp.getSelectedParses())) {
+            // 解析失败：FAILED 终态与真实原因已由 parse 链路落库（issue #53）；
+            // 候选为空但未标 FAILED 时补落终态，避免历史记录空卡片无原因
+            if (parseResp.getState() != ParseResp.ParseState.FAILED) {
+                markRunFailed(parseResp.getQueryId(), StringUtils
+                        .defaultIfBlank(parseResp.getErrorMsg(), "no candidate parse produced"));
+            }
+            A2uiComposer errorComposer =
+                    new A2uiComposer(parseResp.getQueryId(), new LinkedHashMap<>(), req.getRunId());
+            errorComposer.mergeParseError(parseResp.getErrorMsg());
+            errorComposer.emitIntentNode(null, parseCostMsOf(parseResp), sink);
             sink.send(runError(req.getRunId(), resolveErrorCode(parseResp), StringUtils
                     .defaultIfBlank(parseResp.getErrorMsg(), "no candidate parse produced")));
             return;
@@ -230,12 +277,19 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         composer.emitSqlNode(top1, sqlCostMs, sink);
 
         emitStateSnapshot(parseResp, req.getRunId(), sink);
-        executeAndRender(parseResp.getQueryId(), top1, parseResp.getSelectedParses(), req, user,
-                sink, composer);
+        try {
+            executeAndRender(parseResp.getQueryId(), top1, parseResp.getSelectedParses(), req, user,
+                    sink, composer, queryIdRef);
+        } catch (Exception e) {
+            // 执行失败：数据查询节点保留并显示红色错误 + 真实原因（「再试一次」由前端提供）
+            composer.emitResultError(describeRootCause(e), sink);
+            throw e;
+        }
     }
 
-    /** 切换候选 run：只信任服务端落库的解析（同样按 意图解析 → SQL 生成 → 数据查询 逐节点下发） */
-    private void runCandidateSwitch(ChatStreamReq req, User user, AgUiEventSink sink) {
+    /** 切换候选 run：只信任服务端落库的解析（同样按 思考/意图解析 → SQL 生成 → 数据查询 逐节点下发） */
+    private void runCandidateSwitch(ChatStreamReq req, User user, AgUiEventSink sink,
+            AtomicReference<Long> queryIdRef) {
         SemanticParseInfo parseInfo =
                 chatManageService.getParseInfo(req.getQueryId(), req.getParseId());
         if (parseInfo == null) {
@@ -253,7 +307,13 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         A2uiComposer composer = new A2uiComposer(req.getQueryId(), dataModel, req.getRunId());
         composer.emitIntentNode(parseInfo, null, sink);
         composer.emitSqlNode(parseInfo, null, sink);
-        executeAndRender(req.getQueryId(), parseInfo, candidates, req, user, sink, composer);
+        try {
+            executeAndRender(req.getQueryId(), parseInfo, candidates, req, user, sink, composer,
+                    queryIdRef);
+        } catch (Exception e) {
+            composer.emitResultError(describeRootCause(e), sink);
+            throw e;
+        }
     }
 
     /** 意图解析阶段 → TOOL_CALL 事件序列（schema_mapping / intent_parse） */
@@ -364,10 +424,11 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         sink.send(new StateSnapshotEvent(snapshot));
     }
 
-    /** 服务端执行 top-1 并按节点下发 A2UI（SQL 只在服务端） */
+    /** 服务端执行 top-1 并按节点下发 A2UI（SQL 只在服务端；TOOL_CALL END 延迟到执行成功后） */
     private void executeAndRender(Long queryId, SemanticParseInfo parseInfo,
             List<SemanticParseInfo> candidates, ChatStreamReq streamReq, User user,
-            AgUiEventSink sink, A2uiComposer composer) {
+            AgUiEventSink sink, A2uiComposer composer, AtomicReference<Long> queryIdRef) {
+        queryIdRef.set(queryId);
         String runId = streamReq.getRunId();
         ChatExecuteReq executeReq = new ChatExecuteReq();
         executeReq.setQueryId(queryId);
@@ -381,6 +442,9 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         emitToolCallWithRunId(runId, sink, "sql_execute",
                 Map.of("queryId", queryId, "parseId", parseInfo.getId()));
 
+        String sqlExecuteToolCallId = emitExecuteToolCallStart(sink,
+                Map.of("queryId", queryId, "parseId", parseInfo.getId()));
+
         // 节点 3 骨架先出现（数据查询）；图表在 TOOL_CALL_RESULT 数据到达后绘制
         composer.emitResultNodeSkeleton(parseInfo, sink);
 
@@ -389,13 +453,18 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         try {
             queryResult = chatQueryService.execute(executeReq);
         } catch (Exception e) {
-            throw new RuntimeException(String.format("服务端执行失败：%s", e.getMessage()), e);
+            // 执行异常：不发 TOOL_CALL_END；FAILED 终态与真实原因由 run() 的统一 catch 落库，
+            // 数据库真实错误（如 ORA-32034）原文透传不被掩盖
+            throw new RuntimeException(String.format("服务端执行失败：%s", describeRootCause(e)), e);
         }
         long queryCostMs = (System.nanoTime() - executeStart) / 1_000_000L;
         if (queryResult == null) {
+            markRunFailed(queryId, "服务端执行 top-1 候选失败：无执行结果");
             sink.send(runError(runId, "execute_failed", "服务端执行 top-1 候选失败：无执行结果"));
             return;
         }
+        // 执行成功才收 TOOL_CALL_END，随后 TOOL_CALL_RESULT
+        sink.send(new ToolCallEndEvent(sqlExecuteToolCallId));
 
         // TOOL_CALL_RESULT：queryId、行数、列结构（AG-UI content 为 JSON 字符串）
         Map<String, Object> content = new LinkedHashMap<>();
@@ -462,6 +531,8 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         private final Long queryId;
         private final Map<String, Object> dataModel;
         private final List<Map<String, Object>> components = new ArrayList<>();
+        /** sink 为空（历史重建）时缓存消息，runId drain 后返回 */
+        private final List<Map<String, Object>> bufferedMessages = new ArrayList<>();
         private final String runId;
         private boolean surfaceCreated;
         private boolean intentEmitted;
@@ -484,6 +555,7 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             if (top1 != null) {
                 dataModel.put("parseInfo", buildParseInfoNode(
                         (Map<String, Object>) dataModel.get("parseInfo"), top1, null));
+                mergeThinkingData(top1);
             }
             String bodyId = "intent_body_" + queryId;
             components.add(workflowNode("intent_node_" + queryId, "意图解析", "file-search", costMs,
@@ -517,6 +589,64 @@ public class ChatStreamServiceImpl implements ChatStreamService {
 
             refreshRoot();
             emitComponents(sink);
+        }
+
+        // ---------- 错误态与思考过程 ----------
+
+        /** 解析失败：意图解析节点显示真实原因，后续节点不再下发 */
+        private String parseError;
+
+        synchronized void mergeParseError(String errorMessage) {
+            dataModel.put("parseError", StringUtils.defaultIfBlank(errorMessage, "解析失败"));
+            parseError = "1";
+        }
+
+        /** 大模型推理文本（LLMResp.thought）→ dataModel.thinking，供顶部思考过程节点渲染 */
+        @SuppressWarnings("unchecked")
+        private void mergeThinkingData(SemanticParseInfo top1) {
+            try {
+                Object context =
+                        top1.getProperties() == null ? null : top1.getProperties().get("CONTEXT");
+                Map<String, Object> contextMap = asMap(context);
+                Map<String, Object> llmResp =
+                        contextMap == null ? null : asMap(contextMap.get("llmResp"));
+                Object thought = llmResp == null ? null : llmResp.get("thought");
+                if (thought instanceof String && StringUtils.isNotBlank((String) thought)) {
+                    Map<String, Object> thinking = new LinkedHashMap<>();
+                    thinking.put("status", "done");
+                    thinking.put("text", thought);
+                    if (dataModel.get("parseInfo") instanceof Map) {
+                        Object cost = ((Map<String, Object>) dataModel.get("parseInfo"))
+                                .get("parseCostMs");
+                        if (cost instanceof Number) {
+                            thinking.put("costMs", ((Number) cost).longValue());
+                        }
+                    }
+                    dataModel.put("thinking", thinking);
+                }
+            } catch (Exception e) {
+                log.debug("merge thinking data failed: {}", e.getMessage());
+            }
+        }
+
+        /** 执行失败：数据查询节点显示红色错误 + 真实原因（前端提供「再试一次」，导出置灰） */
+        synchronized void emitResultError(String errorMessage, AgUiEventSink sink) {
+            dataModel.put("resultError", StringUtils.defaultIfBlank(errorMessage, "执行失败"));
+            for (int i = 0; i < components.size(); i++) {
+                Map<String, Object> component = components.get(i);
+                if (("result_view_" + queryId).equals(component.get("id"))) {
+                    Map<String, Object> updated = new LinkedHashMap<>(component);
+                    updated.put("errorText", binding("/resultError"));
+                    components.set(i, updated);
+                } else if (("result_node_" + queryId).equals(component.get("id"))) {
+                    Map<String, Object> updated = new LinkedHashMap<>(component);
+                    updated.put("errorText", binding("/resultError"));
+                    components.set(i, updated);
+                }
+            }
+            if (!components.isEmpty()) {
+                emitComponents(sink);
+            }
         }
 
         // ---------- 节点 2：SQL 生成（默认折叠） ----------
@@ -619,7 +749,9 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             }
             dataModel.put("queryCostMs", queryCostMs);
             int rows = rowCount(queryResult);
-            boolean singleMetric = rows == 1 && isSingleMetric(queryResult);
+            // #71 口径：单指标「无维度列」才折叠成指标卡；带下钻维度时维度值是答案的一部分
+            boolean singleMetric =
+                    rows == 1 && isSingleMetric(queryResult) && !hasCategoryColumn(queryResult);
             if (singleMetric) {
                 Map<String, Object> metric = new LinkedHashMap<>();
                 metric.put("title", metricTitle(queryResult));
@@ -702,24 +834,38 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         // ---------- 下发原语 ----------
 
         private synchronized void emitComponents(AgUiEventSink sink) {
+            List<Map<String, Object>> batch = new ArrayList<>();
             if (!surfaceCreated) {
                 surfaceCreated = true;
                 Map<String, Object> createSurface = new LinkedHashMap<>();
                 createSurface.put("surfaceId", surfaceId);
-                createSurface.put("catalogId", ChatStreamServiceImpl.A2UI_CATALOG_ID);
+                createSurface.put("catalogId", A2UI_CATALOG_ID);
                 createSurface.put("sendDataModel", false);
-                sink.send(a2uiMessage(runId, a2uiEnvelope("createSurface", createSurface)));
+                batch.add(a2uiEnvelope("createSurface", createSurface));
             }
             Map<String, Object> updateDataModel = new LinkedHashMap<>();
             updateDataModel.put("surfaceId", surfaceId);
             updateDataModel.put("path", "/");
             updateDataModel.put("value", snapshotDataModel());
-            sink.send(a2uiMessage(runId, a2uiEnvelope("updateDataModel", updateDataModel)));
+            batch.add(a2uiEnvelope("updateDataModel", updateDataModel));
 
             Map<String, Object> updateComponents = new LinkedHashMap<>();
             updateComponents.put("surfaceId", surfaceId);
             updateComponents.put("components", new ArrayList<>(components));
-            sink.send(a2uiMessage(runId, a2uiEnvelope("updateComponents", updateComponents)));
+            batch.add(a2uiEnvelope("updateComponents", updateComponents));
+
+            if (sink == null) {
+                bufferedMessages.addAll(batch);
+                return;
+            }
+            for (Map<String, Object> message : batch) {
+                sink.send(a2uiMessage(runId, message));
+            }
+        }
+
+        /** 历史重建：缓冲的全部 a2ui 消息（A2UI v1.0 官方信封） */
+        synchronized List<Map<String, Object>> drainBufferedMessages() {
+            return new ArrayList<>(bufferedMessages);
         }
 
         private Map<String, Object> snapshotDataModel() {
@@ -729,6 +875,18 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         // ---------- 组件工厂 ----------
         private Map<String, Object> rootComponent() {
             List<String> children = new ArrayList<>();
+            if (intentEmitted || sqlEmitted || resultEmitted) {
+                children.add("thinking_node_" + queryId);
+                if (components.stream().noneMatch(
+                        component -> ("thinking_node_" + queryId).equals(component.get("id")))) {
+                    Map<String, Object> thinking =
+                            a2uiComponent("ThinkingProcess", "thinking_node_" + queryId);
+                    thinking.put("status", binding("/thinking/status"));
+                    thinking.put("text", binding("/thinking/text"));
+                    thinking.put("costMs", binding("/thinking/costMs"));
+                    components.add(thinking);
+                }
+            }
             if (intentEmitted) {
                 children.add("intent_node_" + queryId);
             }
@@ -993,6 +1151,25 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         return isNumericType(queryResult.getQueryColumns().get(1).getType());
     }
 
+    /** 是否含维度/类目列：带维度列的结果必须走表格形态把维度值渲染进 DOM */
+    private boolean hasCategoryColumn(QueryResult queryResult) {
+        List<QueryColumn> columns = queryResult.getQueryColumns();
+        if (columns == null || columns.isEmpty()) {
+            return false;
+        }
+        for (QueryColumn column : columns) {
+            if (column != null && StringUtils.isNotBlank(column.getType())
+                    && !isNumericType(column.getType())) {
+                return true;
+            }
+        }
+        boolean hasCategoryMark = columns.stream().anyMatch(
+                column -> column != null && "CATEGORY".equalsIgnoreCase(column.getShowType()));
+        boolean hasNumericColumn = columns.stream().anyMatch(column -> column != null
+                && StringUtils.isNotBlank(column.getType()) && isNumericType(column.getType()));
+        return hasCategoryMark && hasNumericColumn && columns.size() > 1;
+    }
+
     private boolean isNumericType(String type) {
         String value = StringUtils.defaultString(type).toLowerCase();
         return value.contains("number") || value.contains("int") || value.contains("decimal")
@@ -1085,6 +1262,87 @@ public class ChatStreamServiceImpl implements ChatStreamService {
     /** RUN_ERROR：真实错误码与原因 */
     private RunErrorEvent runError(String runId, String code, String message) {
         return new RunErrorEvent(message, code, null, null);
+    }
+
+    private Long parseCostMsOf(ChatParseResp parseResp) {
+        ParseTimeCostResp cost = parseResp == null ? null : parseResp.getParseTimeCost();
+        return cost != null && cost.getParseTime() > 0 ? cost.getParseTime() : null;
+    }
+
+    /**
+     * 历史重建：由已持久化的 QueryResult + 候选解析，确定性重建与直播 run 完全一致的 v3 workflow 三节点 A2UI v1.0 消息序列（同 surfaceId
+     * chat_<queryId> / 组件 id / dataModel）。
+     */
+    @Override
+    public List<Map<String, Object>> rebuildA2uiMessages(QueryResult queryResult,
+            List<SemanticParseInfo> candidates) {
+        List<Map<String, Object>> messages = new ArrayList<>();
+        if (queryResult == null || queryResult.getQueryId() == null) {
+            return messages;
+        }
+        try {
+            SemanticParseInfo top1 =
+                    candidates == null || candidates.isEmpty() ? null : candidates.get(0);
+            A2uiComposer composer = new A2uiComposer(queryResult.getQueryId(),
+                    buildRebuildDataModel(queryResult, candidates, top1), "history-rebuild");
+            composer.emitIntentNode(top1, null, null);
+            composer.emitSqlNode(top1, null, null);
+            composer.emitResultNodeSkeleton(top1, null);
+            composer.mergeResultData(queryResult, candidates, queryCostOf(queryResult));
+            composer.emitDataModel(null);
+            composer.emitFinalComponents(queryResult, null);
+            messages.addAll(composer.drainBufferedMessages());
+        } catch (Exception e) {
+            log.warn("rebuild a2ui messages failed, queryId:{}", queryResult.getQueryId(), e);
+        }
+        return messages;
+    }
+
+    /** 历史重建数据模型：rows/columns/parseInfo/thinking/候选（与直播 run 同构） */
+    private Map<String, Object> buildRebuildDataModel(QueryResult queryResult,
+            List<SemanticParseInfo> candidates, SemanticParseInfo top1) {
+        Map<String, Object> model = new LinkedHashMap<>();
+        model.put("queryId", queryResult.getQueryId());
+        if (top1 != null) {
+            model.put("parseInfo", buildParseInfoNode(null, top1, null));
+            if (candidates != null && candidates.size() > 1) {
+                List<Map<String, Object>> cands = new ArrayList<>();
+                for (SemanticParseInfo info : candidates) {
+                    Map<String, Object> cand = new LinkedHashMap<>();
+                    cand.put("parseId", info.getId());
+                    cand.put("s2sql",
+                            info.getSqlInfo() == null ? null : info.getSqlInfo().getParsedS2SQL());
+                    cand.put("dataSet",
+                            info.getDataSet() == null ? null : info.getDataSet().getName());
+                    cands.add(cand);
+                }
+                model.put("candidates", cands);
+            }
+        }
+        if (StringUtils.isNotBlank(queryResult.getQuerySql())) {
+            Object parseInfo = model.get("parseInfo");
+            if (parseInfo instanceof Map) {
+                ((Map<String, Object>) parseInfo).put("finalSql", queryResult.getQuerySql());
+            } else {
+                Map<String, Object> node = new LinkedHashMap<>();
+                node.put("finalSql", queryResult.getQuerySql());
+                model.put("parseInfo", node);
+            }
+        }
+        return model;
+    }
+
+    /** 历史重建时的数据查询耗时（QueryResult.queryTimeCost，缺省 0 时不展示） */
+    private long queryCostOf(QueryResult queryResult) {
+        return queryResult.getQueryTimeCost() != null ? queryResult.getQueryTimeCost() : 0L;
+    }
+
+    /** sql_execute 的 TOOL_CALL START/ARGS：END 延迟到执行成功后发（异常时不能照常 END） */
+    private String emitExecuteToolCallStart(AgUiEventSink sink, Map<String, Object> metadata) {
+        String toolCallId = "sql_execute-" + UUID.randomUUID();
+        sink.send(new ToolCallStartEvent(toolCallId, "sql_execute"));
+        sink.send(new ToolCallArgsEvent(toolCallId, toJson(metadata)));
+        return toolCallId;
     }
 
     private void emitToolCallWithRunId(String runId, AgUiEventSink sink, String toolCallName,

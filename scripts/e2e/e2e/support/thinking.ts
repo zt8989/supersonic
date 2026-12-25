@@ -11,11 +11,12 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 type Scope = Locator | Page;
 
-/** openai_mock.py 的请求日志（与实例所在宿主机约定，见 ~/supersonic-deploy/openai_mock.py）。 */
+/** openai_mock.py 的请求日志（与实例所在宿主机约定，脚本在 ~/Documents/workspace/supersonic_deploy/）。 */
 export const MOCK_LOG = process.env.E2E_THINK_MOCK_LOG || "/tmp/openai_mock_requests.log";
 
-/** openai_mock.py 监听地址（实例容器经 docker 网关 172.18.0.1 访问宿主机）。 */
-export const MOCK_BASE_URL = process.env.E2E_THINK_MOCK_BASE_URL || "http://172.18.0.1:18081/v1";
+/** openai_mock.py 监听地址（实例容器经 host.docker.internal 访问宿主机；历史地址 172.18.0.1 在
+ * 容器网络重建后不可达，见 e2e-spec.md「夹具与环境恢复」）。 */
+export const MOCK_BASE_URL = process.env.E2E_THINK_MOCK_BASE_URL || "http://host.docker.internal:18081/v1";
 
 /** 取浏览器登录态中的 token（与前端 AUTH_TOKEN_KEY 一致）。 */
 export async function getToken(page: Page): Promise<string> {

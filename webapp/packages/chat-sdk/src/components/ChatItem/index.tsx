@@ -436,6 +436,11 @@ const ChatItem: React.FC<Props> = ({
       updateDimensionFitlers(parseInfoValue.dimensionFilters || []);
       setDateInfo(parseInfoValue.dateInfo);
       setExecuteMode(true);
+      // 历史 AG-UI 卡片重建：还原与直播 run 同一个 A2UI surface（同 surfaceId/组件 id/dataModel），
+      // 不再回退旧渲染器显示空卡片/“数据查询失败”
+      if (msgData.a2uiMessages?.length) {
+        setA2uiMessages(msgData.a2uiMessages);
+      }
       updateData({ code: 200, data: msgData, msg: 'success' });
     } else if (msg) {
       sendMsg();

@@ -36,7 +36,7 @@ import {
   verifyWireEvents,
 } from "./support/agui";
 
-const AGENT_ID = Number(process.env.E2E_AG_UI_AGENT_ID ?? env.agentId ?? 6);
+const AGENT_ID = env.aguiAgentId;
 const QUESTION =
   process.env.E2E_AG_UI_QUESTION ?? "各公司名称的探测金额是多少";
 

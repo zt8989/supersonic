@@ -17,6 +17,7 @@ import com.tencent.supersonic.chat.server.persistence.repository.ChatQueryReposi
 import com.tencent.supersonic.chat.server.persistence.repository.ChatRepository;
 import com.tencent.supersonic.chat.server.pojo.ChatMemory;
 import com.tencent.supersonic.chat.server.service.ChatManageService;
+import com.tencent.supersonic.chat.server.service.ChatStreamService;
 import com.tencent.supersonic.chat.server.service.MemoryService;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.util.JsonUtil;
@@ -25,6 +26,7 @@ import com.tencent.supersonic.headless.api.pojo.response.ParseResp;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 
@@ -46,6 +48,10 @@ public class ChatManageServiceImpl implements ChatManageService {
     private ChatQueryRepository chatQueryRepository;
     @Autowired
     private MemoryService memoryService;
+    /** 仅用于历史 A2UI 消息重建；@Lazy 打破 ChatStreamServiceImpl ↔ ChatManageService 循环依赖 */
+    @Autowired
+    @Lazy
+    private ChatStreamService chatStreamService;
 
     @Override
     public Long addChat(User user, String chatName, Integer agentId) {
@@ -193,6 +199,29 @@ public class ChatManageServiceImpl implements ChatManageService {
                     .sorted(Comparator.comparingDouble(SemanticParseInfo::getScore).reversed())
                     .collect(Collectors.toList());
             queryResp.setParseInfos(parseInfos);
+            fillA2uiMessages(queryResp, parseInfos);
+        }
+    }
+
+    /**
+     * 历史 AG-UI 卡片重建（存了没重建修复）：queryResult 已持久化且解析终态非 FAILED 时， 由持久化数据确定性重建与直播 run 一致的 A2UI v1.0
+     * 消息；旧历史（AG-UI 之前的记录） 与 FAILED 记录不重建，前端走原渲染路径。重建失败不影响历史接口本身。
+     */
+    private void fillA2uiMessages(QueryResp queryResp, List<SemanticParseInfo> parseInfos) {
+        QueryResult queryResult = queryResp.getQueryResult();
+        if (queryResult == null || CollectionUtils.isEmpty(parseInfos)
+                || ParseResp.ParseState.FAILED.name().equals(queryResp.getParseState())) {
+            return;
+        }
+        try {
+            List<Map<String, Object>> a2uiMessages =
+                    chatStreamService.rebuildA2uiMessages(queryResult, parseInfos);
+            if (!CollectionUtils.isEmpty(a2uiMessages)) {
+                queryResp.setA2uiMessages(a2uiMessages);
+            }
+        } catch (Exception e) {
+            log.warn("rebuild history a2ui messages failed, queryId:{}", queryResp.getQuestionId(),
+                    e);
         }
     }
 

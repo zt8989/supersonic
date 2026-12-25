@@ -457,4 +457,118 @@ class ChatStreamServiceImplTest {
         assertFalse(java.util.Arrays.stream(ChatStreamReq.class.getDeclaredFields())
                 .anyMatch(f -> f.getName().toLowerCase().contains("sql")));
     }
+
+    /** 历史重建：同一 surfaceId / 组件 id，三节点 workflow 布局 */
+    @Test
+    void rebuildA2uiMessagesShouldReuseSameSurfaceAndComponentIds() {
+        QueryResult queryResult = executedQueryResult();
+        SemanticParseInfo top = new SemanticParseInfo();
+        top.setId(1);
+        top.setQueryMode("METRIC_AGGREGATE");
+        SqlInfo sqlInfo = new SqlInfo();
+        sqlInfo.setParsedS2SQL("SELECT department, SUM(pv) FROM t GROUP BY department");
+        sqlInfo.setCorrectedS2SQL("SELECT department, SUM(pv) FROM t GROUP BY department");
+        top.setSqlInfo(sqlInfo);
+
+        List<Map<String, Object>> messages =
+                service.rebuildA2uiMessages(queryResult, new ArrayList<>(List.of(top)));
+
+        assertEquals(11, messages.size());
+        Map<String, Object> createSurface =
+                (Map<String, Object>) messages.get(0).get("createSurface");
+        assertEquals("chat_100", createSurface.get("surfaceId"));
+        assertEquals("supersonic:chat", createSurface.get("catalogId"));
+        Map<String, Object> updateDataModel =
+                (Map<String, Object>) messages.get(1).get("updateDataModel");
+        assertEquals("chat_100", updateDataModel.get("surfaceId"));
+        Map<String, Object> dataModel = (Map<String, Object>) updateDataModel.get("value");
+        assertEquals(2, ((List<?>) dataModel.get("rows")).size());
+        assertEquals("SELECT department, SUM(pv) FROM t GROUP BY department",
+                ((Map<String, Object>) dataModel.get("parseInfo")).get("parsedS2SQL"));
+        Map<String, Object> updateComponents =
+                (Map<String, Object>) messages.get(2).get("updateComponents");
+        assertEquals("chat_100", updateComponents.get("surfaceId"));
+        assertNotNull(((List<?>) updateComponents.get("components")));
+        // 终态组件表与直播 run 同构：三节点 + ResultView
+        List<Map<String, Object>> finalComponents =
+                (List<Map<String, Object>>) ((Map<String, Object>) messages.get(10)
+                        .get("updateComponents")).get("components");
+        assertNotNull(finalComponents.stream().filter(c -> "result_node_100".equals(c.get("id")))
+                .findFirst().orElse(null));
+        assertTrue(finalComponents.stream().anyMatch(c -> "ResultView".equals(c.get("component"))));
+    }
+
+    /** 流式解析请求必须带 autoExecute=true：解析候选落库后再执行（内网 Oracle 执行 NPE 根因） */
+    @Test
+    void streamParseShouldMarkAutoExecute() throws Exception {
+        when(chatQueryService.parse(any())).thenReturn(completedParseResp());
+        when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
+
+        run(ChatStreamReq.builder().runId("run-auto").queryText("各部门访问量").chatId(3).agentId(1)
+                .build());
+
+        ArgumentCaptor<ChatParseReq> captor = ArgumentCaptor.forClass(ChatParseReq.class);
+        org.mockito.Mockito.verify(chatQueryService).parse(captor.capture());
+        assertTrue(captor.getValue().isAutoExecute(),
+                "stream parse must set autoExecute so candidates persist before execute");
+    }
+
+    /** 执行失败：RUN_ERROR 之外同步落 FAILED 终态 + 真实原因（历史刷新后显示真实原因） */
+    @Test
+    void executeFailureShouldPersistFailedStateWithRealReason() throws Exception {
+        when(chatQueryService.parse(any())).thenReturn(completedParseResp());
+        when(chatQueryService.execute(any())).thenThrow(new RuntimeException(
+                "Cannot invoke ... because ExecuteContext.getParseInfo() is null"));
+
+        List<Event> events = run(ChatStreamReq.builder().runId("run-fail").queryText("各部门访问量")
+                .chatId(3).agentId(1).build());
+
+        assertTrue(events.stream().anyMatch(e -> e instanceof RunErrorEvent));
+        ArgumentCaptor<ChatParseResp> captor = ArgumentCaptor.forClass(ChatParseResp.class);
+        verify(chatManageService).updateParseResult(captor.capture());
+        assertEquals(ParseResp.ParseState.FAILED, captor.getValue().getState());
+        assertTrue(captor.getValue().getErrorMsg().contains("服务端执行失败"));
+    }
+
+    /** #71：单指标+下钻维度（仅 1 行）不能折叠成指标卡，维度值必须走 ResultView 表格/图表形态进 DOM */
+    @Test
+    void singleMetricWithCategoryDimensionKeepsResultViewNotMetricCard() {
+        QueryResult result = executedQueryResult();
+        result.setQueryResults(
+                new ArrayList<>(List.of(new LinkedHashMap<>(Map.of("department", "A", "pv", 10)))));
+
+        List<Map<String, Object>> components = lastRebuildComponents(result);
+
+        assertFalse(components.stream().anyMatch(c -> "MetricCard".equals(c.get("component"))),
+                "带下钻维度的单指标结果不应渲染 MetricCard：" + components);
+        assertTrue(components.stream().anyMatch(c -> "ResultView".equals(c.get("component"))));
+        assertTrue(components.stream().anyMatch(c -> "WorkflowNode".equals(c.get("component"))));
+    }
+
+    /** 纯单指标（仅一列数值、无维度、1 行）只渲染指标卡（无 ResultView/图表/表格） */
+    @Test
+    void singleMetricWithoutDimensionStillRendersMetricCard() {
+        QueryResult result = new QueryResult();
+        result.setQueryId(100L);
+        result.setQueryState(QueryState.SUCCESS);
+        result.setQuerySql("SELECT SUM(pv) FROM t_7");
+        result.setQueryColumns(new ArrayList<>(List.of(new QueryColumn("访问量", "bigint", "pv"))));
+        result.setQueryResults(new ArrayList<>(List.of(new LinkedHashMap<>(Map.of("pv", 30)))));
+
+        List<Map<String, Object>> components = lastRebuildComponents(result);
+
+        assertTrue(components.stream().anyMatch(c -> "MetricCard".equals(c.get("component"))),
+                "无维度单指标应渲染指标卡：" + components);
+        assertFalse(components.stream().anyMatch(c -> "ResultView".equals(c.get("component"))));
+    }
+
+    /** 历史重建消息里的组件表（最后一段 updateComponents.components） */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> lastRebuildComponents(QueryResult result) {
+        List<Map<String, Object>> messages = service.rebuildA2uiMessages(result,
+                new ArrayList<>(completedParseResp().getSelectedParses()));
+        Map<String, Object> payload =
+                (Map<String, Object>) messages.get(messages.size() - 1).get("updateComponents");
+        return (List<Map<String, Object>>) payload.get("components");
+    }
 }
