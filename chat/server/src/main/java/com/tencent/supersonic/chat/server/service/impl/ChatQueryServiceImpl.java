@@ -168,17 +168,16 @@ public class ChatQueryServiceImpl implements ChatQueryService {
     }
 
     /**
-     * 会话记录（s2_chat_query）创建失败时的 FAILED 终态短路（issue #63）：复用 #58 的 FAILED +
-     * errorMsg 机制给前端明确失败提示。此时 s2_chat_query 无对应行，s2_chat_parse 不会产生
-     * 孤儿解析行；后续 updateParseResult 因查不到行自行跳过，无需在此重复调用。
+     * 会话记录（s2_chat_query）创建失败时的 FAILED 终态短路（issue #63）：复用 #58 的 FAILED + errorMsg 机制给前端明确失败提示。此时
+     * s2_chat_query 无对应行，s2_chat_parse 不会产生 孤儿解析行；后续 updateParseResult 因查不到行自行跳过，无需在此重复调用。
      */
     private static ChatParseResp buildCreateFailedResp(Exception e) {
         ChatParseResp response = new ChatParseResp(null);
         response.getSelectedParses().clear();
         response.setState(ParseResp.ParseState.FAILED);
-        response.setErrorMsg(String.format("会话创建失败，解析已终止：%s。若在版本升级后出现，"
-                + "请检查存量库是否执行了 config.update 下对应方言的 sql-update 迁移脚本"
-                + "（如 s2_chat_query 缺 parse_state/parse_error_msg 列）",
+        response.setErrorMsg(String.format(
+                "会话创建失败，解析已终止：%s。若在版本升级后出现，" + "请检查存量库是否执行了 config.update 下对应方言的 sql-update 迁移脚本"
+                        + "（如 s2_chat_query 缺 parse_state/parse_error_msg 列）",
                 describeException(e)));
         return response;
     }

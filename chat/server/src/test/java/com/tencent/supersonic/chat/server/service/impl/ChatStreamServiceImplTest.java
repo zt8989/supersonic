@@ -1,11 +1,5 @@
 package com.tencent.supersonic.chat.server.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.tencent.supersonic.chat.api.pojo.request.ChatExecuteReq;
-import com.tencent.supersonic.chat.api.pojo.response.ChatParseResp;
-import com.tencent.supersonic.chat.api.pojo.response.QueryResult;
-import com.tencent.supersonic.chat.server.service.ChatManageService;
-import com.tencent.supersonic.chat.server.service.ChatQueryService;
 import com.agui.community.core.event.CustomEvent;
 import com.agui.community.core.event.Event;
 import com.agui.community.core.event.RunErrorEvent;
@@ -14,14 +8,20 @@ import com.agui.community.core.event.StateDeltaEvent;
 import com.agui.community.core.event.StateSnapshotEvent;
 import com.agui.community.core.event.ToolCallResultEvent;
 import com.agui.community.core.event.ToolCallStartEvent;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tencent.supersonic.chat.api.pojo.request.ChatExecuteReq;
+import com.tencent.supersonic.chat.api.pojo.response.ChatParseResp;
+import com.tencent.supersonic.chat.api.pojo.response.QueryResult;
+import com.tencent.supersonic.chat.server.service.ChatManageService;
+import com.tencent.supersonic.chat.server.service.ChatQueryService;
 import com.tencent.supersonic.chat.server.stream.ChatStreamReq;
 import com.tencent.supersonic.common.pojo.QueryColumn;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.QueryType;
 import com.tencent.supersonic.headless.api.pojo.SchemaElement;
-import com.tencent.supersonic.headless.api.pojo.SemanticParseInfo;
 import com.tencent.supersonic.headless.api.pojo.SchemaElementMatch;
 import com.tencent.supersonic.headless.api.pojo.SchemaElementType;
+import com.tencent.supersonic.headless.api.pojo.SemanticParseInfo;
 import com.tencent.supersonic.headless.api.pojo.SqlInfo;
 import com.tencent.supersonic.headless.api.pojo.request.QueryFilters;
 import com.tencent.supersonic.headless.api.pojo.response.ParseResp;
@@ -30,6 +30,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -40,8 +41,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import java.lang.reflect.Field;
-
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -49,8 +48,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * AG-UI 全链路流式编排单测：事件顺序、STATE 载荷字段、服务端执行不信任前端 SQL、
- * 失败路径 RUN_ERROR、runId 幂等。
+ * AG-UI 全链路流式编排单测：事件顺序、STATE 载荷字段、服务端执行不信任前端 SQL、 失败路径 RUN_ERROR、runId 幂等。
  */
 class ChatStreamServiceImplTest {
 
@@ -85,6 +83,31 @@ class ChatStreamServiceImplTest {
         List<Event> events = new ArrayList<>();
         service.run(req, user, events::add);
         return events;
+    }
+
+
+    private static Map<String, Object> a2uiPayload(List<CustomEvent> events, int index) {
+        for (Object value : ((Map<String, Object>) events.get(index).value()).values()) {
+            if (value instanceof Map) {
+                return (Map<String, Object>) value;
+            }
+        }
+        throw new AssertionError("a2ui payload missing at index " + index);
+    }
+
+    private static List<CustomEvent> a2uiEvents(List<Event> events) {
+        List<CustomEvent> result = new ArrayList<>();
+        for (Event event : events) {
+            if (event instanceof CustomEvent custom && "a2ui".equals(custom.name())) {
+                result.add(custom);
+            }
+        }
+        return result;
+    }
+
+    private static Map<String, Object> findComponent(List<Map<String, Object>> components,
+            String id) {
+        return components.stream().filter(c -> id.equals(c.get("id"))).findFirst().orElse(null);
     }
 
     private static String type(Event event) {
@@ -164,8 +187,10 @@ class ChatStreamServiceImplTest {
         for (Event event : events) {
             types.add(type(event));
         }
-        // 事件顺序契约：RUN_STARTED → 5 个解析阶段 TOOL_CALL_* → STATE_SNAPSHOT →
-        // sql_execute TOOL_CALL_* → TOOL_CALL_RESULT → STATE_DELTA → a2ui → RUN_FINISHED
+        // 事件顺序契约：RUN_STARTED → schema_mapping/intent_parse → a2ui 意图解析节点 →
+        // sql_generate/sql_correct/sql_translate → a2ui SQL 节点 → STATE_SNAPSHOT →
+        // sql_execute → a2ui 数据查询节点骨架 → TOOL_CALL_RESULT → a2ui 数据 → STATE_DELTA → 终态组件表 →
+        // RUN_FINISHED
         assertEquals("RUN_STARTED", types.get(0));
         RunStartedEvent started = (RunStartedEvent) events.get(0);
         assertEquals("run-1", started.runId());
@@ -178,16 +203,15 @@ class ChatStreamServiceImplTest {
                 toolNames.add(toolStart.toolCallName());
             }
         }
-        assertEquals(Arrays.asList("schema_mapping", "intent_parse", "sql_generate",
-                "sql_correct", "sql_translate", "sql_execute"), toolNames);
+        assertEquals(Arrays.asList("schema_mapping", "intent_parse", "sql_generate", "sql_correct",
+                "sql_translate", "sql_execute"), toolNames);
 
         // STATE_SNAPSHOT 载荷：候选列表 parseId/S2SQL/数据集/置信度
-        StateSnapshotEvent snapshot = events.stream()
-                .filter(e -> e instanceof StateSnapshotEvent).map(e -> (StateSnapshotEvent) e)
-                .findFirst().orElseThrow();
+        StateSnapshotEvent snapshot = events.stream().filter(e -> e instanceof StateSnapshotEvent)
+                .map(e -> (StateSnapshotEvent) e).findFirst().orElseThrow();
         List<Map<String, Object>> candidates =
                 (List<Map<String, Object>>) ((Map<String, Object>) snapshot.snapshot())
-                .get("candidates");
+                        .get("candidates");
         assertEquals(2, candidates.size());
         assertEquals(1, candidates.get(0).get("parseId"));
         assertTrue(((String) candidates.get(0).get("s2sql")).contains("SUM(pv)"));
@@ -195,11 +219,11 @@ class ChatStreamServiceImplTest {
         assertEquals(0.9, candidates.get(0).get("confidence"));
 
         // TOOL_CALL_RESULT：queryId、行数、列结构（AG-UI content 为 JSON 字符串）
-        ToolCallResultEvent toolResult = events.stream()
-                .filter(e -> e instanceof ToolCallResultEvent).map(e -> (ToolCallResultEvent) e)
-                .findFirst().orElseThrow();
-        Map<String, Object> resultContent = new ObjectMapper().readValue(
-                toolResult.content(), Map.class);
+        ToolCallResultEvent toolResult =
+                events.stream().filter(e -> e instanceof ToolCallResultEvent)
+                        .map(e -> (ToolCallResultEvent) e).findFirst().orElseThrow();
+        Map<String, Object> resultContent =
+                new ObjectMapper().readValue(toolResult.content(), Map.class);
         assertEquals(100, ((Number) resultContent.get("queryId")).intValue());
         assertEquals(2, resultContent.get("rowCount"));
         List<Map<String, Object>> columns =
@@ -207,9 +231,8 @@ class ChatStreamServiceImplTest {
         assertEquals("部门", columns.get(0).get("name"));
 
         // STATE_DELTA：最终 SQL、queryId、执行状态
-        StateDeltaEvent delta = events.stream()
-                .filter(e -> e instanceof StateDeltaEvent).map(e -> (StateDeltaEvent) e)
-                .findFirst().orElseThrow();
+        StateDeltaEvent delta = events.stream().filter(e -> e instanceof StateDeltaEvent)
+                .map(e -> (StateDeltaEvent) e).findFirst().orElseThrow();
         Map<String, Object> patchMap = new LinkedHashMap<>();
         for (com.agui.community.core.event.JsonPatchOperation op : delta.delta()) {
             patchMap.put(op.path(), op.value());
@@ -219,58 +242,77 @@ class ChatStreamServiceImplTest {
         assertEquals(100L, patchMap.get("/queryId"));
         assertEquals("SUCCESS", patchMap.get("/executeState"));
 
-        // a2ui：A2UI v1.0 官方消息 createSurface → updateDataModel → updateComponents
-        List<CustomEvent> a2uiEvents = new ArrayList<>();
-        for (Event event : events) {
-            if (event instanceof CustomEvent custom && "a2ui".equals(custom.name())) {
-                a2uiEvents.add(custom);
-            }
-        }
-        assertEquals(3, a2uiEvents.size());
+        // a2ui：A2UI v1.0 官方消息分期下发（surface 建立后逐节点 updateDataModel/updateComponents）
+        List<CustomEvent> a2uiEvents = a2uiEvents(events);
+        assertEquals(11, a2uiEvents.size());
 
-        // createSurface：声明扩展目录 supersonic:chat
-        Map<String, Object> createSurface =
-                (Map<String, Object>) ((Map<String, Object>) a2uiEvents.get(0).value()).get("createSurface");
+        // 第一批：createSurface → 意图解析节点组件表
+        Map<String, Object> createSurface = a2uiPayload(a2uiEvents, 0);
         assertEquals("chat_100", createSurface.get("surfaceId"));
         assertEquals("supersonic:chat", createSurface.get("catalogId"));
 
-        // updateDataModel：数据与列结构在 dataModel（rows/columns/chartType）
-        Map<String, Object> updateDataModel =
-                (Map<String, Object>) ((Map<String, Object>) a2uiEvents.get(1).value()).get("updateDataModel");
-        Map<String, Object> dataModel = (Map<String, Object>) updateDataModel.get("value");
+        List<Map<String, Object>> intentComponents =
+                (List<Map<String, Object>>) a2uiPayload(a2uiEvents, 2).get("components");
+        Map<String, Object> intentNode = findComponent(intentComponents, "intent_node_100");
+        assertNotNull(intentNode);
+        assertEquals("WorkflowNode", intentNode.get("component"));
+        assertEquals("意图解析", intentNode.get("title"));
+        // 意图解析节点先于 SQL 节点出现（逐节点出现）
+        assertTrue(intentComponents.stream().noneMatch(c -> "sql_node_100".equals(c.get("id"))));
+
+        // 第二批组件表：SQL 生成节点出现，默认折叠，五个 SQL Tab + Schema映射/Few-shot 扩展组件
+        List<Map<String, Object>> sqlComponents =
+                (List<Map<String, Object>>) a2uiPayload(a2uiEvents, 4).get("components");
+        Map<String, Object> sqlNode = findComponent(sqlComponents, "sql_node_100");
+        assertNotNull(sqlNode);
+        assertEquals(Boolean.TRUE, sqlNode.get("collapsible"));
+        assertEquals(Boolean.TRUE, sqlNode.get("defaultCollapsed"));
+        List<Map<String, Object>> sqlActions = (List<Map<String, Object>>) sqlNode.get("actions");
+        assertEquals(2, sqlActions.size());
+        assertEquals("导出日志", sqlActions.get(1).get("label"));
+        Map<String, Object> sqlTabs = findComponent(sqlComponents, "sql_tabs_100");
+        assertNotNull(sqlTabs);
+        List<String> sqlTabTitles = ((List<Map<String, Object>>) sqlTabs.get("tabs")).stream()
+                .map(t -> (String) t.get("title")).collect(java.util.stream.Collectors.toList());
+        assertEquals(List.of("Schema映射", "Few-shot示例", "LLM解析S2SQL", "修正S2SQL", "最终执行SQL"),
+                sqlTabTitles);
+
+        // 第三批组件表：数据查询节点骨架出现（此时还没有 chart/table/MetricCard 数据）
+        List<Map<String, Object>> resultSkeleton =
+                (List<Map<String, Object>>) a2uiPayload(a2uiEvents, 6).get("components");
+        Map<String, Object> resultNode = findComponent(resultSkeleton, "result_node_100");
+        assertNotNull(resultNode);
+        assertEquals("数据查询", resultNode.get("title"));
+
+        // 终态组件表：标准 Tabs 不再承载六合一信息分组（改由三节点布局表达），
+        // 修正 S2SQL 可编辑，组件 id 稳定
+        List<Map<String, Object>> components =
+                (List<Map<String, Object>>) a2uiPayload(a2uiEvents, 10).get("components");
+        Map<String, Object> rootComponent = findComponent(components, "root");
+        assertNotNull(rootComponent);
+        assertEquals("Column", rootComponent.get("component"));
+        assertEquals(List.of("intent_node_100", "sql_node_100", "result_node_100", "selector_100"),
+                rootComponent.get("children"));
+        // 数据查询节点终态带耗时
+        Map<String, Object> resultNodeFinal = findComponent(components, "result_node_100");
+        assertNotNull(resultNodeFinal.get("costMs"));
+
+        // 最终 updateDataModel：数据与列结构在 dataModel（rows/columns/chartType/parseInfo）
+        Map<String, Object> dataModel =
+                (Map<String, Object>) a2uiPayload(a2uiEvents, 9).get("value");
         assertEquals(100L, dataModel.get("queryId"));
         assertEquals("bar", dataModel.get("chartType"));
         assertTrue(((List<?>) dataModel.get("rows")).size() > 0);
         assertTrue(((List<?>) dataModel.get("candidates")).size() > 0);
+        assertNotNull(dataModel.get("queryCostMs"));
 
-        // updateComponents：扁平组件表，root 必填；chart+table 用标准 Tabs 表达「图表 / 数据」
-        Map<String, Object> updateComponents =
-                (Map<String, Object>) ((Map<String, Object>) a2uiEvents.get(2).value()).get("updateComponents");
-        List<Map<String, Object>> components =
-                (List<Map<String, Object>>) updateComponents.get("components");
-        Map<String, Object> rootComponent = null;
-        Map<String, Object> tabsComponent = null;
-        for (Map<String, Object> component : components) {
-            if ("root".equals(component.get("id"))) {
-                rootComponent = component;
-            }
-            if ("Tabs".equals(component.get("component"))) {
-                tabsComponent = component;
-            }
-        }
-        assertEquals("Column", rootComponent.get("component"));
-        assertNotNull(tabsComponent);
-        List<Map<String, Object>> tabs = (List<Map<String, Object>>) tabsComponent.get("tabs");
-        assertEquals(6, tabs.size());
-        assertEquals("图表", tabs.get(0).get("title"));
-        assertEquals("数据", tabs.get(1).get("title"));
-        assertEquals("召回信息", tabs.get(2).get("title"));
-        assertEquals("LLM解析S2SQL", tabs.get(3).get("title"));
-        assertEquals("修正S2SQL", tabs.get(4).get("title"));
-        assertEquals("最终执行SQL", tabs.get(5).get("title"));
+        // 终态组件表：数据全部经 @path 绑定（ResultView 图表/表格 Switch 二选一）
+        Map<String, Object> resultView = findComponent(components, "result_view_100");
+        assertEquals("ResultView", resultView.get("component"));
+        assertEquals(Map.of("@path", "/chartType"), resultView.get("chartType"));
+        assertEquals(Map.of("@path", "/rows"), resultView.get("rows"));
         // 修正 S2SQL 可编辑（可编辑 + 重新执行入口）；各 SQL Tab 通过 dataModel 绑定
-        Map<String, Object> correctedSqlView = components.stream()
-                .filter(c -> "corrected_sql_100".equals(c.get("id"))).findFirst().orElseThrow();
+        Map<String, Object> correctedSqlView = findComponent(components, "corrected_sql_100");
         assertEquals(Boolean.TRUE, correctedSqlView.get("editable"));
         assertEquals(Map.of("@path", "/parseInfo/correctedS2SQL"), correctedSqlView.get("sql"));
         // parseInfo 节点：召回指标/维度 + 各阶段 SQL
@@ -281,11 +323,11 @@ class ChatStreamServiceImplTest {
                 parseInfo.get("parsedS2SQL"));
         assertEquals("SELECT department, SUM(pv) FROM t_7 GROUP BY department",
                 parseInfo.get("finalSql"));
-        // chart/table 组件数据来自 dataModel 绑定而非内联拷贝
-        Map<String, Object> chartComponent = components.stream()
-                .filter(c -> "Chart".equals(c.get("component"))).findFirst().orElseThrow();
-        assertEquals(Map.of("@path", "/chartType"), chartComponent.get("chartType"));
-        assertEquals(Map.of("@path", "/rows"), chartComponent.get("rows"));
+        // Schema映射行：数据集 + 指标/维度（含来源）
+        List<Map<String, Object>> schemaMap =
+                (List<Map<String, Object>>) parseInfo.get("schemaMap");
+        assertEquals("数据集", schemaMap.get(0).get("type"));
+        assertTrue(schemaMap.size() >= 3);
 
         // a2ui 事件位于 RUN_FINISHED 之前
         assertTrue(types.indexOf("CUSTOM") < types.size() - 1);
@@ -300,14 +342,47 @@ class ChatStreamServiceImplTest {
     }
 
     @Test
+    void singleValueResultEmitsMetricCardOnly() throws Exception {
+        when(chatQueryService.parse(any())).thenReturn(completedParseResp());
+        // 1 行 × 1 指标、无维度列：单值结果
+        QueryResult single = new QueryResult();
+        single.setQueryId(100L);
+        single.setQueryState(QueryState.SUCCESS);
+        single.setQuerySql("SELECT SUM(pv) FROM t");
+        List<QueryColumn> cols = new ArrayList<>();
+        cols.add(new QueryColumn("指标", "varchar", "metric_name"));
+        cols.add(new QueryColumn("访问量", "bigint", "pv"));
+        single.setQueryColumns(cols);
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("metric_name", "访问量");
+        row.put("pv", 1000);
+        single.setQueryResults(List.of(row));
+        when(chatQueryService.execute(any())).thenReturn(single);
+
+        List<Event> events = run(ChatStreamReq.builder().runId("run-single").queryText("访问量是多少")
+                .chatId(3).agentId(1).build());
+
+        List<Map<String, Object>> finalComponents =
+                (List<Map<String, Object>>) a2uiPayload(a2uiEvents(events),
+                        a2uiEvents(events).size() - 1).get("components");
+        // 不下发 ResultView/Chart/Table 组件，只渲染指标卡
+        assertTrue(finalComponents.stream().noneMatch(c -> "ResultView".equals(c.get("component"))
+                || "Chart".equals(c.get("component")) || "Table".equals(c.get("component"))));
+        Map<String, Object> metric = findComponent(finalComponents, "metric_100");
+        assertNotNull(metric);
+        assertEquals("MetricCard", metric.get("component"));
+        Map<String, Object> resultNode = findComponent(finalComponents, "result_node_100");
+        assertEquals("metric_100", resultNode.get("child"));
+    }
+
+    @Test
     void parseFailedEmitsRunErrorWithoutExecute() throws Exception {
         ChatParseResp failed = new ChatParseResp(100L);
         failed.setState(ParseResp.ParseState.FAILED);
         failed.setErrorMsg("No semantic entities can be mapped against user question.");
         when(chatQueryService.parse(any())).thenReturn(failed);
 
-        List<Event> events = run(ChatStreamReq.builder().runId("run-2")
-                .queryText("随便问问").build());
+        List<Event> events = run(ChatStreamReq.builder().runId("run-2").queryText("随便问问").build());
 
         assertEquals(2, events.size());
         assertEquals("RUN_STARTED", type(events.get(0)));
@@ -322,8 +397,8 @@ class ChatStreamServiceImplTest {
         when(chatQueryService.parse(any())).thenReturn(completedParseResp());
         when(chatQueryService.execute(any())).thenThrow(new RuntimeException("db down"));
 
-        List<Event> events = run(ChatStreamReq.builder().runId("run-3")
-                .queryText("各部门访问量").build());
+        List<Event> events =
+                run(ChatStreamReq.builder().runId("run-3").queryText("各部门访问量").build());
 
         RunErrorEvent last = (RunErrorEvent) events.get(events.size() - 1);
         assertEquals("RUN_ERROR", last.type().name());
@@ -336,8 +411,8 @@ class ChatStreamServiceImplTest {
         when(chatManageService.getParseInfo(100L, 2)).thenReturn(stored);
         when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
 
-        List<Event> events = run(ChatStreamReq.builder().runId("run-4")
-                .queryId(100L).parseId(2).build());
+        List<Event> events =
+                run(ChatStreamReq.builder().runId("run-4").queryId(100L).parseId(2).build());
 
         // 切换候选 run 不触发解析：入参只有 queryId+parseId
         verify(chatQueryService, never()).parse(any());
@@ -375,11 +450,11 @@ class ChatStreamServiceImplTest {
         when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
 
         QueryFilters filters = new QueryFilters();
-        run(ChatStreamReq.builder().runId("run-5").queryText("各部门访问量")
-                .chatId(3).agentId(1).dataSetId(7L).queryFilters(filters).build());
+        run(ChatStreamReq.builder().runId("run-5").queryText("各部门访问量").chatId(3).agentId(1)
+                .dataSetId(7L).queryFilters(filters).build());
 
         // ChatStreamReq 没有 SQL 字段：前端只发问句与上下文，SQL 永远不经过前端
-        assertFalse(java.util.Arrays.stream(ChatStreamReq.class.getDeclaredFields()).anyMatch(
-                f -> f.getName().toLowerCase().contains("sql")));
+        assertFalse(java.util.Arrays.stream(ChatStreamReq.class.getDeclaredFields())
+                .anyMatch(f -> f.getName().toLowerCase().contains("sql")));
     }
 }

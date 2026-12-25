@@ -207,8 +207,8 @@ public class NL2SQLParser implements ChatQueryParser {
         Prompt prompt = PromptTemplate.from(chatApp.getPrompt()).apply(variables);
         ChatModel chatLanguageModel =
                 ModelProvider.getChatModel(ModelConfigHelper.getChatModelConfig(chatApp));
-        Response<AiMessage> response = Response.from(
-                chatLanguageModel.chat(prompt.toUserMessage()).aiMessage());
+        Response<AiMessage> response =
+                Response.from(chatLanguageModel.chat(prompt.toUserMessage()).aiMessage());
         String rewrittenQuery = response.content().text();
         keyPipelineLog.info("QueryRewrite modelReq:\n{} \nmodelResp:\n{}", prompt.text(), response);
         parseContext.getRequest().setQueryText(rewrittenQuery);

@@ -53,10 +53,9 @@ public class PlainTextExecutor implements ChatQueryExecutor {
         String promptStr = String.format(chatApp.getPrompt(), getHistoryInputs(executeContext),
                 executeContext.getRequest().getQueryText());
         Prompt prompt = PromptTemplate.from(promptStr).apply(Collections.EMPTY_MAP);
-        ChatModel chatLanguageModel =
-                ModelProvider.getChatModel(chatApp.getChatModelConfig());
-        Response<AiMessage> response = Response.from(
-                chatLanguageModel.chat(prompt.toUserMessage()).aiMessage());
+        ChatModel chatLanguageModel = ModelProvider.getChatModel(chatApp.getChatModelConfig());
+        Response<AiMessage> response =
+                Response.from(chatLanguageModel.chat(prompt.toUserMessage()).aiMessage());
 
         QueryResult result = new QueryResult();
         result.setQueryState(QueryState.SUCCESS);

@@ -12,10 +12,10 @@ import com.tencent.supersonic.common.pojo.enums.AppModule;
 import com.tencent.supersonic.common.util.ChatAppManager;
 import com.tencent.supersonic.common.util.ContextUtils;
 import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.model.chat.response.ChatResponse;
-import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.input.Prompt;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.model.output.Response;
@@ -25,8 +25,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
-import java.util.Map;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -124,10 +124,9 @@ public class DataInterpretProcessor implements ExecuteResultProcessor {
                         }
                     });
         } else {
-            ChatModel chatLanguageModel =
-                    ModelProvider.getChatModel(chatApp.getChatModelConfig());
-            Response<AiMessage> response = Response.from(
-                    chatLanguageModel.chat(prompt.toUserMessage()).aiMessage());
+            ChatModel chatLanguageModel = ModelProvider.getChatModel(chatApp.getChatModelConfig());
+            Response<AiMessage> response =
+                    Response.from(chatLanguageModel.chat(prompt.toUserMessage()).aiMessage());
             String anwser = response.content().text();
             keyPipelineLog.info("DataInterpretProcessor modelReq:\n{} \nmodelResp:\n{}",
                     prompt.text(), anwser);

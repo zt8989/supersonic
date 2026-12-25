@@ -40,8 +40,8 @@ public class ChatQueryController {
     private com.tencent.supersonic.auth.api.authentication.config.AuthenticationConfig authenticationConfig;
 
     /**
-     * Chat 全链路流式编排（AG-UI 事件协议，SSE）：前端只发问句与上下文，服务端驱动解析与执行，
-     * SQL 永远不经过前端；runId 幂等。事件契约见 README「AG-UI 事件协议与 A2UI 组件目录」章节。
+     * Chat 全链路流式编排（AG-UI 事件协议，SSE）：前端只发问句与上下文，服务端驱动解析与执行， SQL 永远不经过前端；runId 幂等。事件契约见 README「AG-UI
+     * 事件协议与 A2UI 组件目录」章节。
      */
     @PostMapping(value = "stream",
             produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -52,14 +52,15 @@ public class ChatQueryController {
     }
 
     /**
-     * 流式端点的用户解析：优先 Authorization 头；官方 java-client HttpAgent 等
-     * 无法自定义请求头的 SSE 客户端允许用 access_token 查询参数携带 token（仅此端点）。
+     * 流式端点的用户解析：优先 Authorization 头；官方 java-client HttpAgent 等 无法自定义请求头的 SSE 客户端允许用 access_token
+     * 查询参数携带 token（仅此端点）。
      */
     private User resolveStreamUser(HttpServletRequest request, HttpServletResponse response) {
         if (StringUtils.isBlank(request.getHeader("Authorization"))
                 && request.getParameter("access_token") != null) {
-            String appKey = authenticationConfig != null
-                    ? authenticationConfig.getTokenDefaultAppKey() : null;
+            String appKey =
+                    authenticationConfig != null ? authenticationConfig.getTokenDefaultAppKey()
+                            : null;
             return UserHolder.findUser(request.getParameter("access_token"), appKey);
         }
         return UserHolder.findUser(request, response);

@@ -30,13 +30,11 @@ class ChatQueryControllerEndpointTest {
 
     @Test
     void oldParseStreamEndpointRemoved() {
-        assertFalse(postMappings().contains("parse/stream"),
-                "已退役的自定义 SSE 端点 /parse/stream 不应再映射");
+        assertFalse(postMappings().contains("parse/stream"), "已退役的自定义 SSE 端点 /parse/stream 不应再映射");
     }
 
     @Test
     void newAgUiStreamEndpointPresent() {
-        assertTrue(postMappings().contains("stream"),
-                "AG-UI 全链路流式端点 /stream 应存在");
+        assertTrue(postMappings().contains("stream"), "AG-UI 全链路流式端点 /stream 应存在");
     }
 }

@@ -113,8 +113,7 @@ public class AgentMcpToolContributor implements McpToolContributor, McpToolHandl
                 "【助理管理】按 agentId 部分更新助理：只更新传入的 name/description/examples/"
                         + "datasetIds/status/chatAppConfig/admins/viewers/adminOrgs/viewOrgs/isOpen/"
                         + "enableSearch/enableFeedback，未传字段保持原值（chatAppConfig 按 app key 合并）；"
-                        + "status 可选 1（上线）/0（下线），datasetIds 传空数组表示解绑全部数据集；"
-                        + "返回更新后的助理",
+                        + "status 可选 1（上线）/0（下线），datasetIds 传空数组表示解绑全部数据集；" + "返回更新后的助理",
                 schema(mapOf("agentId", AGENT_ID_PROP, "name",
                         Map.of("type", "string", "description", "可选，助理名称"), "description",
                         STRING_PROP, "examples",
@@ -145,8 +144,7 @@ public class AgentMcpToolContributor implements McpToolContributor, McpToolHandl
                         "enableFeedback",
                         Map.of("type", "integer", "description", "可选，是否开启反馈：0/1")),
                         List.of("agentId"))));
-        tools.add(
-                new ToolDef("list_chat_models",
+        tools.add(new ToolDef("list_chat_models",
                 "【助理管理】列出大模型（id、名称、描述、provider、modelName、isOpen），"
                         + "用于 create_agent/update_agent 的 chatAppConfig 里填 chatModelId；"
                         + "keyword 对名称与描述做大小写不敏感子串匹配；" + "只回非敏感字段，不含 apiKey 等秘钥配置",

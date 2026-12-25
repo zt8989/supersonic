@@ -79,8 +79,8 @@ public class ErrorMsgRewriteProcessor implements ParseResultProcessor {
         try {
             ChatModel chatLanguageModel =
                     ModelProvider.getChatModel(ModelConfigHelper.getChatModelConfig(chatApp));
-            Response<AiMessage> response = Response.from(
-                    chatLanguageModel.chat(prompt.toUserMessage()).aiMessage());
+            Response<AiMessage> response =
+                    Response.from(chatLanguageModel.chat(prompt.toUserMessage()).aiMessage());
             String rewrittenMsg = response.content().text();
             parseContext.getResponse().setErrorMsg(rewrittenMsg);
             keyPipelineLog.info("ErrorMessageProcessor modelReq:\n{} \nmodelResp:\n{}",
