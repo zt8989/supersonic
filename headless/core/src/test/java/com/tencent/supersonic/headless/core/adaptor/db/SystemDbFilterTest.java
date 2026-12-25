@@ -24,8 +24,8 @@ public class SystemDbFilterTest {
 
     @Test
     public void filterMysqlIsCaseInsensitiveAndKeepsOrder() {
-        List<String> dbs =
-                Arrays.asList("INFORMATION_SCHEMA", "Business", "SYS", "MySQL", "PERFORMANCE_SCHEMA");
+        List<String> dbs = Arrays.asList("INFORMATION_SCHEMA", "Business", "SYS", "MySQL",
+                "PERFORMANCE_SCHEMA");
         assertEquals(Collections.singletonList("Business"), SystemDbFilter.filterMysql(dbs));
     }
 
@@ -61,7 +61,8 @@ public class SystemDbFilterTest {
 
     @Test
     public void filterH2RemovesInformationSchema() {
-        List<String> schemas = new ArrayList<>(Arrays.asList("INFORMATION_SCHEMA", "PUBLIC", "DEMO"));
+        List<String> schemas =
+                new ArrayList<>(Arrays.asList("INFORMATION_SCHEMA", "PUBLIC", "DEMO"));
         assertEquals(Arrays.asList("PUBLIC", "DEMO"), SystemDbFilter.filterH2(schemas));
     }
 

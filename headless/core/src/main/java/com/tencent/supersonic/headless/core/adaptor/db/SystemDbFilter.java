@@ -7,8 +7,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 库/catalog/schema 列表的系统库过滤口径，对齐数据库客户端（dbx 等）惯例：
- * 系统库/模板库/系统 schema 不出现在可同步、可选库的列表里。
+ * 库/catalog/schema 列表的系统库过滤口径，对齐数据库客户端（dbx 等）惯例： 系统库/模板库/系统 schema 不出现在可同步、可选库的列表里。
  * 过滤只按名称比对（忽略大小写），业务库一律保留（如 postgres、toistai）。
  */
 public final class SystemDbFilter {
@@ -18,14 +17,13 @@ public final class SystemDbFilter {
             Set.of("information_schema", "mysql", "performance_schema", "sys");
 
     /** PostgreSQL schema 级系统 schema 与标准模板库（datistemplate=true 的标准命名兜底） */
-    private static final Set<String> POSTGRESQL_SYSTEM_NAMES = Set.of("pg_catalog",
-            "information_schema", "template0", "template1");
+    private static final Set<String> POSTGRESQL_SYSTEM_NAMES =
+            Set.of("pg_catalog", "information_schema", "template0", "template1");
 
     /** H2 系统 schema */
     private static final Set<String> H2_SYSTEM_SCHEMAS = Set.of("information_schema");
 
-    private SystemDbFilter() {
-    }
+    private SystemDbFilter() {}
 
     /** MySQL 库列表过滤 */
     public static List<String> filterMysql(List<String> dbs) {
@@ -38,8 +36,7 @@ public final class SystemDbFilter {
     }
 
     /**
-     * PostgreSQL 库/schema 列表过滤。extraTemplates 为运行时按 datistemplate=true
-     * 查询到的模板库名，覆盖标准命名之外的自定义模板库。
+     * PostgreSQL 库/schema 列表过滤。extraTemplates 为运行时按 datistemplate=true 查询到的模板库名，覆盖标准命名之外的自定义模板库。
      */
     public static List<String> filterPostgres(List<String> dbs, Set<String> extraTemplates) {
         Set<String> excluded = new HashSet<>(POSTGRESQL_SYSTEM_NAMES);

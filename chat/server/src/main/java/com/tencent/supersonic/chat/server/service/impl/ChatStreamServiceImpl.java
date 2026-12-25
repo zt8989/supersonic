@@ -595,7 +595,8 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         private String parseError;
 
         synchronized void mergeParseError(String errorMessage) {
-            dataModel.put("parseError", StringUtils.defaultIfBlank(errorMessage, "解析失败"));
+            dataModel.put("parseError", StringUtils.isBlank(errorMessage) ? "解析失败：未产生候选解析"
+                    : String.format("解析失败：%s", errorMessage));
             parseError = "1";
         }
 
@@ -777,6 +778,26 @@ public class ChatStreamServiceImpl implements ChatStreamService {
                     cands.add(cand);
                 }
                 dataModel.put("candidates", cands);
+            }
+        }
+
+        /** 纯文本结果：数据查询节点原位替换为标准 Text（markdown 绑定 /textSummary） */
+        private void swapResultChildToText() {
+            for (int i = 0; i < components.size(); i++) {
+                Map<String, Object> component = components.get(i);
+                if (("result_node_" + queryId).equals(component.get("id"))) {
+                    Map<String, Object> updated = new LinkedHashMap<>(component);
+                    updated.put("child", "text_" + queryId);
+                    components.set(i, updated);
+                }
+            }
+            components
+                    .removeIf(component -> ("result_view_" + queryId).equals(component.get("id")));
+            if (components.stream()
+                    .noneMatch(component -> ("text_" + queryId).equals(component.get("id")))) {
+                Map<String, Object> text = a2uiComponent("Text", "text_" + queryId);
+                text.put("text", binding("/textSummary"));
+                components.add(text);
             }
         }
 

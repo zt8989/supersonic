@@ -71,7 +71,7 @@ test("提问出图 → 刷新 → 历史卡片完整重建 A2UI surface", async 
   await expect(p.locator(".a2ui-renderer canvas").first()).toBeVisible({ timeout: 30_000 });
 
   // SQL 生成节点展开后五个 SQL Tab 齐全
-  await p.locator(".a2ui-workflow-node-toggle").first().click();
+  await p.locator(".a2ui-workflow-node-toggle:visible").last().click();
   await expect(p.getByRole("tab", { name: "最终执行SQL" })).toBeVisible({ timeout: 30_000 });
   await expect(p.getByText("召回信息").first()).toBeVisible();
 
@@ -113,12 +113,17 @@ test("失败 run 刷新后显示真实原因", async ({ browser }) => {
     headers: { "Content-Type": "application/json", ...authHeaders },
     body: JSON.stringify({
       name: "e2e-fail-run-agent",
-      description: "e2e: 无候选解析（无数据集工具）",
+      description: "e2e: 绑数据集但 LLM 不可达（解析必失败）",
       status: 1,
       enableSearch: 0,
       enableFeedback: 0,
-      // 不绑任何数据集工具：解析无候选 → AG-UI RUN_ERROR → 落 FAILED 终态 + 真实原因
-      toolConfig: JSON.stringify({ tools: [], simpleMode: false, debugMode: true }),
+      // 绑数据集但 chat model 不可达：语义解析必失败 → AG-UI RUN_ERROR → FAILED 终态 + 真实原因
+      // （不绑数据集时闲聊插件会给出 PLAIN_TEXT 候选，不会走失败路径）
+      toolConfig: JSON.stringify({
+        tools: [{ id: "1", type: "DATASET", dataSetIds: [1] }],
+        simpleMode: false,
+        debugMode: true,
+      }),
       chatAppConfig: {
         S2SQL_PARSER: {
           name: "S2SQL解析",

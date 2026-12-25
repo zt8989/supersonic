@@ -262,11 +262,24 @@ test.describe.serial("思考强度 E2E", () => {
     const mine = agents.find((a) => a.name === agentName);
     expect(mine, "助理列表里应能找到新建助理").toBeTruthy();
     agentId = mine.id;
-    const donor = agents.find((a) => a.id === 5) || agents.find((a) => a.toolConfig);
+    const donor = agents.find((a) => a.id === 5)
+      || agents.find((a) => a.toolConfig && /艺人|歌手/.test(a.name || ""))
+      || agents.find((a) => a.toolConfig);
     if (donor?.toolConfig) {
       const saved = await api(page, "PUT", "/api/chat/agent", {
         ...mine,
         toolConfig: donor.toolConfig,
+      });
+      expect(saved.code === 200 || saved.data?.id).toBeTruthy();
+    } else {
+      // 环境兜底（如种子库无 agent 5）：直接绑「歌手库」数据集，保证艺人问题能走到解析 LLM
+      const saved = await api(page, "PUT", "/api/chat/agent", {
+        ...mine,
+        toolConfig: JSON.stringify({
+          tools: [{ id: "3", type: "DATASET", dataSetIds: [3] }],
+          simpleMode: false,
+          debugMode: true,
+        }),
       });
       expect(saved.code === 200 || saved.data?.id).toBeTruthy();
     }

@@ -85,7 +85,7 @@ test("Q1 哪位用户的消息最多？：答案卡 SUCCESS，命中用户且计
 
   await waitForAnswerCard(page);
   // v3 workflow 布局：数据查询节点默认图表视图；切到「表格」视图后表格行在 DOM 渲染出该用户
-  const resultSwitch = page.locator(".a2ui-result-view-switch");
+  const resultSwitch = page.locator(".a2ui-result-view-switch:visible").last();
   if ((await resultSwitch.count()) > 0) {
     await resultSwitch.first().click();
   }

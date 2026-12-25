@@ -222,7 +222,12 @@ test("HTTP：LLM 路径完整事件链（阶段 TOOL_CALL → STATE → RESULT �
   const rootChildren = (root?.children as string[]).map((id) =>
     id.replace(/_\d+$/, "")
   );
-  expect(rootChildren).toEqual(["intent_node", "sql_node", "result_node"]);
+  // 顶部思考过程节点（v4）+ 三节点
+  expect(rootChildren).toEqual(["thinking_node", "intent_node", "sql_node", "result_node"]);
+  const thinkingNode = byId(finalComponents, `thinking_node_${snapshotPayload.queryId}`);
+  expect(thinkingNode?.component).toBe("ThinkingProcess");
+  expect(dataModel.thinking?.text).toBeTruthy();
+  expect(dataModel.thinking?.status).toBe("done");
   const resultNode = byId(finalComponents, `result_node_${snapshotPayload.queryId}`);
   expect(Number(resultNode?.costMs)).toBeGreaterThan(0);
   // updateDataModel：数据与列结构在 dataModel（rows/columns/chartType/parseInfo）
@@ -341,26 +346,26 @@ test("浏览器：v3 workflow 三节点布局（意图解析/SQL生成/数据查
     timeout: 90_000,
   });
 
-  // 意图解析节点：召回信息 Tab 可见（命中指标/维度）
-  await expect(page.getByRole("tab", { name: "召回信息" })).toBeVisible({ timeout: 60_000 });
+  // 意图解析节点：召回信息 Tab 可见（命中指标/维度；历史消息也有同名 Tab，取第一个）
+  await expect(page.getByRole("tab", { name: "召回信息" }).first()).toBeVisible({ timeout: 60_000 });
   // 默认图表视图：ECharts 实例容器渲染（_echarts_instance_ 挂在容器 div 上）
   await expect(
     page.locator("[_echarts_instance_]").first()
   ).toBeVisible({ timeout: 60_000 });
   // 图表/表格 Switch 二选一：切到「表格」视图后表格行渲染
-  await page.locator(".a2ui-result-view-switch").click();
+  await page.locator(".a2ui-result-view-switch:visible").last().click();
   await expect(page.locator(".a2ui-result-view .ant-table-tbody tr").first()).toBeVisible({
     timeout: 60_000,
   });
 
   // SQL 生成节点默认折叠：展开后五个 SQL Tab 齐全
-  await page.locator(".a2ui-workflow-node-toggle").first().click();
+  await page.locator(".a2ui-workflow-node-toggle:visible").last().click();
   for (const title of ["Schema映射", "Few-shot示例", "LLM解析S2SQL", "修正S2SQL", "最终执行SQL"]) {
-    await expect(page.getByRole("tab", { name: title })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole("tab", { name: title }).first()).toBeVisible({ timeout: 60_000 });
   }
 
   // 切到「最终执行SQL」Tab：SQL 内容渲染
-  const sqlTab = page.getByRole("tab", { name: "最终执行SQL" });
+  const sqlTab = page.getByRole("tab", { name: "最终执行SQL" }).last();
   await sqlTab.click();
   await expect(page.locator(".a2ui-sql-view-code, .a2ui-sql-view-editable").last())
     .toBeVisible({ timeout: 60_000 });
@@ -385,9 +390,10 @@ test("浏览器：单值结果只渲染指标卡（无图表/表格 Switch，不
   // 数据查询节点出现：只渲染指标卡
   await expect(visible(page.getByText(/^数据查询/)).first()).toBeVisible({ timeout: 90_000 });
   await expect(page.locator(".a2ui-metric-card")).toBeVisible({ timeout: 60_000 });
-  // 无图表/表格 Switch、无 ECharts
-  await expect(page.locator(".a2ui-result-view-switch")).toHaveCount(0);
-  await expect(page.locator("[_echarts_instance_]")).toHaveCount(0);
+  // 无图表/表格 Switch、无 ECharts（范围限定到含指标卡的这条消息，历史消息不受影响）
+  const metricItem = page.locator(".ss-chat-item:has(.a2ui-metric-card)").last();
+  await expect(metricItem.locator(".a2ui-result-view-switch")).toHaveCount(0);
+  await expect(metricItem.locator("[_echarts_instance_]")).toHaveCount(0);
 
   await screenshot(testInfo, page, "agui-single-value-metric.png");
 });

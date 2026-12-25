@@ -25,8 +25,8 @@ class SqlBuilderProbeRelatedModelsTest {
         DatabaseResp database = new DatabaseResp();
         database.setType("mysql");
         ontology.setDatabase(database);
-        S2CalciteSchema schema = S2CalciteSchema.builder().schemaKey("test").ontology(ontology)
-                .build();
+        S2CalciteSchema schema =
+                S2CalciteSchema.builder().schemaKey("test").ontology(ontology).build();
         return new SqlBuilder(schema);
     }
 
@@ -47,7 +47,8 @@ class SqlBuilderProbeRelatedModelsTest {
 
     private JoinRelation join(String left, String right) {
         return JoinRelation.builder().left(left).right(right).joinType("inner")
-                .joinCondition(Collections.singletonList(Triple.of(left + ".id", "=", right + ".id")))
+                .joinCondition(
+                        Collections.singletonList(Triple.of(left + ".id", "=", right + ".id")))
                 .build();
     }
 
@@ -59,8 +60,9 @@ class SqlBuilderProbeRelatedModelsTest {
     @Test
     void testQueryModelNotInJoinGraphShouldFallback() {
         // join graph only contains modelC - modelD, but the query touches modelA and modelC
-        Ontology ontology = ontology(new ArrayList<>(Collections.singletonList(join("modelC", "modelD"))),
-                model("modelA"), model("modelC"));
+        Ontology ontology =
+                ontology(new ArrayList<>(Collections.singletonList(join("modelC", "modelD"))),
+                        model("modelA"), model("modelC"));
         Set<ModelResp> dataModels = models("modelA", "modelC");
 
         Set<ModelResp> result = sqlBuilder().probeRelatedModels(dataModels, ontology);
@@ -71,8 +73,8 @@ class SqlBuilderProbeRelatedModelsTest {
     @Test
     void testNoPathBetweenModelsShouldFallback() {
         // two disconnected join pairs: A-B and C-D, query touches A and C
-        List<JoinRelation> joinRelations = new ArrayList<>(
-                Arrays.asList(join("modelA", "modelB"), join("modelC", "modelD")));
+        List<JoinRelation> joinRelations =
+                new ArrayList<>(Arrays.asList(join("modelA", "modelB"), join("modelC", "modelD")));
         Ontology ontology = ontology(joinRelations, model("modelA"), model("modelC"));
         Set<ModelResp> dataModels = models("modelA", "modelC");
 
@@ -83,9 +85,10 @@ class SqlBuilderProbeRelatedModelsTest {
 
     @Test
     void testPathFoundShouldReturnPathModels() {
-        List<JoinRelation> joinRelations = new ArrayList<>(
-                Arrays.asList(join("modelA", "modelB"), join("modelB", "modelC")));
-        Ontology ontology = ontology(joinRelations, model("modelA"), model("modelB"), model("modelC"));
+        List<JoinRelation> joinRelations =
+                new ArrayList<>(Arrays.asList(join("modelA", "modelB"), join("modelB", "modelC")));
+        Ontology ontology =
+                ontology(joinRelations, model("modelA"), model("modelB"), model("modelC"));
         Set<ModelResp> dataModels = models("modelA", "modelB", "modelC");
 
         Set<ModelResp> result = sqlBuilder().probeRelatedModels(dataModels, ontology);
@@ -99,12 +102,12 @@ class SqlBuilderProbeRelatedModelsTest {
         // single join A-B, query touches A and B: the loop with queryModels of size 2 gets a path;
         // here we ensure isGraphPathContainsAll(null, ...) does not NPE through a disconnected
         // graph where getPath returns null
-        List<JoinRelation> joinRelations = new ArrayList<>(
-                Arrays.asList(join("modelA", "modelB"), join("modelC", "modelD")));
-        Ontology ontology = ontology(joinRelations, model("modelA"), model("modelB"), model("modelC"));
+        List<JoinRelation> joinRelations =
+                new ArrayList<>(Arrays.asList(join("modelA", "modelB"), join("modelC", "modelD")));
+        Ontology ontology =
+                ontology(joinRelations, model("modelA"), model("modelB"), model("modelC"));
         Set<ModelResp> dataModels = models("modelA", "modelC");
 
-        Assertions.assertDoesNotThrow(
-                () -> sqlBuilder().probeRelatedModels(dataModels, ontology));
+        Assertions.assertDoesNotThrow(() -> sqlBuilder().probeRelatedModels(dataModels, ontology));
     }
 }
