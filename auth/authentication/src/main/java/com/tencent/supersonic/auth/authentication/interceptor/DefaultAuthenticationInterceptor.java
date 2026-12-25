@@ -57,7 +57,13 @@ public class DefaultAuthenticationInterceptor extends AuthenticationInterceptor 
     }
 
     public UserWithPassword getUserWithPassword(HttpServletRequest request) {
-        final Optional<Claims> claimsOptional = tokenService.getClaims(request);
+        Optional<Claims> claimsOptional = tokenService.getClaims(request);
+        if (!claimsOptional.isPresent() && request.getParameter("access_token") != null) {
+            // SSE/SDK 客户端（如 AG-UI java-client HttpAgent）无法自定义请求头时，
+            // 允许用 access_token 查询参数携带 token（与 Authorization 头同源同校验）
+            claimsOptional = tokenService.getClaims(request.getParameter("access_token"),
+                    tokenService.getAppKey(request));
+        }
         if (!claimsOptional.isPresent()) {
             return null;
         }

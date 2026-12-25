@@ -20,6 +20,11 @@
     "noEmit": true,
     "jsx": "react-jsx",
     "noImplicitAny": false,
+    "baseUrl": ".",
+    "paths": {
+      "@a2ui/web_core/v1_0": ["node_modules/@a2ui/web_core/src/v1_0/index.d.ts"],
+      "@a2ui/web_core/catalogs/basic/v1": ["node_modules/@a2ui/web_core/src/catalogs/basic/v1/index.d.ts"]
+  },
   },
   "include": [
     "src"

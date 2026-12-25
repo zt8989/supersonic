@@ -1,78 +1,52 @@
-event:RUN_STARTED
-data:{"type":"RUN_STARTED","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118087741,"schemaVersion":"1.0","threadId":1}
+data:{"type":"RUN_STARTED","threadId":"1","runId":"f127f32d-5361-46f0-8ea5-982e70bb4e3a"}
 
-event:TOOL_CALL_START
-data:{"type":"TOOL_CALL_START","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091677,"schemaVersion":"1.0","toolCallId":"schema_mapping-19a4dfd7-a324-4c34-ba9c-e75772d12d09","toolCallName":"schema_mapping"}
+data:{"type":"TOOL_CALL_START","toolCallId":"schema_mapping-259b8989-5c78-4aaa-a5b4-3da61375cda3","toolCallName":"schema_mapping"}
 
-event:TOOL_CALL_ARGS
-data:{"type":"TOOL_CALL_ARGS","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091681,"schemaVersion":"1.0","toolCallId":"schema_mapping-19a4dfd7-a324-4c34-ba9c-e75772d12d09","delta":"{\"dataSetId\":4,\"dataSetName\":\"E2E join 探测数据集\",\"elementMatchCount\":2}","metadata":{"dataSetId":4,"dataSetName":"E2E join 探测数据集","elementMatchCount":2}}
+data:{"type":"TOOL_CALL_ARGS","toolCallId":"schema_mapping-259b8989-5c78-4aaa-a5b4-3da61375cda3","delta":"{\"dataSetId\":4,\"dataSetName\":\"E2E join 探测数据集\",\"elementMatchCount\":2}"}
 
-event:TOOL_CALL_END
-data:{"type":"TOOL_CALL_END","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091684,"schemaVersion":"1.0","toolCallId":"schema_mapping-19a4dfd7-a324-4c34-ba9c-e75772d12d09"}
+data:{"type":"TOOL_CALL_END","toolCallId":"schema_mapping-259b8989-5c78-4aaa-a5b4-3da61375cda3"}
 
-event:TOOL_CALL_START
-data:{"type":"TOOL_CALL_START","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091685,"schemaVersion":"1.0","toolCallId":"intent_parse-353fb789-55ee-4e9d-8408-b90835b6ab35","toolCallName":"intent_parse"}
+data:{"type":"TOOL_CALL_START","toolCallId":"intent_parse-36918f96-039d-48c3-a180-ba5437bcfcf7","toolCallName":"intent_parse"}
 
-event:TOOL_CALL_ARGS
-data:{"type":"TOOL_CALL_ARGS","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091686,"schemaVersion":"1.0","toolCallId":"intent_parse-353fb789-55ee-4e9d-8408-b90835b6ab35","delta":"{\"queryMode\":\"METRIC_GROUPBY\",\"queryType\":\"AGGREGATE\",\"score\":8.0}","metadata":{"queryMode":"METRIC_GROUPBY","queryType":"AGGREGATE","score":8.0}}
+data:{"type":"TOOL_CALL_ARGS","toolCallId":"intent_parse-36918f96-039d-48c3-a180-ba5437bcfcf7","delta":"{\"queryMode\":\"METRIC_GROUPBY\",\"queryType\":\"AGGREGATE\",\"score\":8.0}"}
 
-event:TOOL_CALL_END
-data:{"type":"TOOL_CALL_END","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091703,"schemaVersion":"1.0","toolCallId":"intent_parse-353fb789-55ee-4e9d-8408-b90835b6ab35"}
+data:{"type":"TOOL_CALL_END","toolCallId":"intent_parse-36918f96-039d-48c3-a180-ba5437bcfcf7"}
 
-event:TOOL_CALL_START
-data:{"type":"TOOL_CALL_START","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091703,"schemaVersion":"1.0","toolCallId":"sql_generate-378305d0-d343-454e-9527-4a979076e84b","toolCallName":"sql_generate"}
+data:{"type":"TOOL_CALL_START","toolCallId":"sql_generate-af5d866e-1414-44f8-a178-b4160cbb7209","toolCallName":"sql_generate"}
 
-event:TOOL_CALL_ARGS
-data:{"type":"TOOL_CALL_ARGS","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091708,"schemaVersion":"1.0","toolCallId":"sql_generate-378305d0-d343-454e-9527-4a979076e84b","delta":"{\"parsedS2SQL\":\"(SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0)\"}","metadata":{"parsedS2SQL":"(SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0)"}}
+data:{"type":"TOOL_CALL_ARGS","toolCallId":"sql_generate-af5d866e-1414-44f8-a178-b4160cbb7209","delta":"{\"parsedS2SQL\":\"(SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0)\"}"}
 
-event:TOOL_CALL_END
-data:{"type":"TOOL_CALL_END","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091717,"schemaVersion":"1.0","toolCallId":"sql_generate-378305d0-d343-454e-9527-4a979076e84b"}
+data:{"type":"TOOL_CALL_END","toolCallId":"sql_generate-af5d866e-1414-44f8-a178-b4160cbb7209"}
 
-event:TOOL_CALL_START
-data:{"type":"TOOL_CALL_START","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091717,"schemaVersion":"1.0","toolCallId":"sql_correct-69b9ba43-60eb-4aee-90a9-2498216320d2","toolCallName":"sql_correct"}
+data:{"type":"TOOL_CALL_START","toolCallId":"sql_correct-74321801-5f93-4eaf-ba0b-c3fb82ee0c62","toolCallName":"sql_correct"}
 
-event:TOOL_CALL_ARGS
-data:{"type":"TOOL_CALL_ARGS","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091717,"schemaVersion":"1.0","toolCallId":"sql_correct-69b9ba43-60eb-4aee-90a9-2498216320d2","delta":"{\"correctedS2SQL\":\"(SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0)\"}","metadata":{"correctedS2SQL":"(SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0)"}}
+data:{"type":"TOOL_CALL_ARGS","toolCallId":"sql_correct-74321801-5f93-4eaf-ba0b-c3fb82ee0c62","delta":"{\"correctedS2SQL\":\"(SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0)\"}"}
 
-event:TOOL_CALL_END
-data:{"type":"TOOL_CALL_END","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091718,"schemaVersion":"1.0","toolCallId":"sql_correct-69b9ba43-60eb-4aee-90a9-2498216320d2"}
+data:{"type":"TOOL_CALL_END","toolCallId":"sql_correct-74321801-5f93-4eaf-ba0b-c3fb82ee0c62"}
 
-event:TOOL_CALL_START
-data:{"type":"TOOL_CALL_START","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091719,"schemaVersion":"1.0","toolCallId":"sql_translate-4ebc67cf-e676-43da-994e-e876da0b9a51","toolCallName":"sql_translate"}
+data:{"type":"TOOL_CALL_START","toolCallId":"sql_translate-80507154-8f4d-4c78-adb6-38301b243ac4","toolCallName":"sql_translate"}
 
-event:TOOL_CALL_ARGS
-data:{"type":"TOOL_CALL_ARGS","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091720,"schemaVersion":"1.0","toolCallId":"sql_translate-4ebc67cf-e676-43da-994e-e876da0b9a51","delta":"{\"translatedSql\":\"WITH t_4 AS (SELECT t3.company_name, t2.probe_amount FROM (SELECT * FROM e2e_join_probe) AS t2 INNER JOIN (SELECT * FROM company) AS t3 ON t2.brand_id = t3.company_id) SELECT company_name, SUM(probe_amount) AS probe_amount FROM t_4 GROUP BY company_name LIMIT 200 OFFSET 0\"}","metadata":{"translatedSql":"WITH t_4 AS (SELECT t3.company_name, t2.probe_amount FROM (SELECT * FROM e2e_join_probe) AS t2 INNER JOIN (SELECT * FROM company) AS t3 ON t2.brand_id = t3.company_id) SELECT company_name, SUM(probe_amount) AS probe_amount FROM t_4 GROUP BY company_name LIMIT 200 OFFSET 0"}}
+data:{"type":"TOOL_CALL_ARGS","toolCallId":"sql_translate-80507154-8f4d-4c78-adb6-38301b243ac4","delta":"{\"translatedSql\":\"WITH t_4 AS (SELECT t3.company_name, t2.probe_amount FROM (SELECT * FROM e2e_join_probe) AS t2 INNER JOIN (SELECT * FROM company) AS t3 ON t2.brand_id = t3.company_id) SELECT company_name, SUM(probe_amount) AS probe_amount FROM t_4 GROUP BY company_name LIMIT 200 OFFSET 0\"}"}
 
-event:TOOL_CALL_END
-data:{"type":"TOOL_CALL_END","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091723,"schemaVersion":"1.0","toolCallId":"sql_translate-4ebc67cf-e676-43da-994e-e876da0b9a51"}
+data:{"type":"TOOL_CALL_END","toolCallId":"sql_translate-80507154-8f4d-4c78-adb6-38301b243ac4"}
 
-event:STATE_SNAPSHOT
-data:{"type":"STATE_SNAPSHOT","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091730,"schemaVersion":"1.0","snapshot":{"queryId":59,"candidates":[{"parseId":1,"s2sql":"(SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0)","dataSet":"E2E join 探测数据集","dataSetId":4,"queryMode":"METRIC_GROUPBY","confidence":8.0}]}}
+data:{"type":"STATE_SNAPSHOT","snapshot":{"queryId":453,"candidates":[{"parseId":1,"s2sql":"(SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0)","dataSet":"E2E join 探测数据集","dataSetId":4,"queryMode":"METRIC_GROUPBY","confidence":8.0}]}}
 
-event:TOOL_CALL_START
-data:{"type":"TOOL_CALL_START","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091734,"schemaVersion":"1.0","toolCallId":"sql_execute-bf533392-e5a0-40c3-9750-bc16046e808c","toolCallName":"sql_execute"}
+data:{"type":"TOOL_CALL_START","toolCallId":"sql_execute-a94df2a6-df69-4ad9-be22-e466a66d3272","toolCallName":"sql_execute"}
 
-event:TOOL_CALL_ARGS
-data:{"type":"TOOL_CALL_ARGS","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091735,"schemaVersion":"1.0","toolCallId":"sql_execute-bf533392-e5a0-40c3-9750-bc16046e808c","delta":"{\"parseId\":1,\"queryId\":59}","metadata":{"parseId":1,"queryId":59}}
+data:{"type":"TOOL_CALL_ARGS","toolCallId":"sql_execute-a94df2a6-df69-4ad9-be22-e466a66d3272","delta":"{\"parseId\":1,\"queryId\":453}"}
 
-event:TOOL_CALL_END
-data:{"type":"TOOL_CALL_END","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118091738,"schemaVersion":"1.0","toolCallId":"sql_execute-bf533392-e5a0-40c3-9750-bc16046e808c"}
+data:{"type":"TOOL_CALL_END","toolCallId":"sql_execute-a94df2a6-df69-4ad9-be22-e466a66d3272"}
 
-event:TOOL_CALL_RESULT
-data:{"type":"TOOL_CALL_RESULT","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118092205,"schemaVersion":"1.0","content":{"queryId":59,"rowCount":1,"columns":[{"name":"公司名称","type":"varchar","bizName":"company_name"},{"name":"探测金额","type":"numeric","bizName":"probe_amount"}]}}
+data:{"type":"TOOL_CALL_RESULT","messageId":"result-f127f32d-5361-46f0-8ea5-982e70bb4e3a","toolCallId":"sql_execute","content":"{\"queryId\":453,\"rowCount\":1,\"columns\":[{\"name\":\"公司名称\",\"type\":\"varchar\",\"bizName\":\"company_name\",\"showType\":\"CATEGORY\"},{\"name\":\"探测金额\",\"type\":\"numeric\",\"bizName\":\"probe_amount\",\"showType\":\"NUMBER\"}]}"}
 
-event:STATE_DELTA
-data:{"type":"STATE_DELTA","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118092209,"schemaVersion":"1.0","deltaOps":[{"op":"add","path":"/finalSql","value":"WITH t_4 AS (SELECT t3.company_name, t2.probe_amount FROM (SELECT * FROM e2e_join_probe) AS t2 INNER JOIN (SELECT * FROM company) AS t3 ON t2.brand_id = t3.company_id) SELECT company_name, SUM(probe_amount) AS probe_amount FROM t_4 GROUP BY company_name LIMIT 200 OFFSET 0"},{"op":"add","path":"/queryId","value":59},{"op":"add","path":"/executeState","value":"SUCCESS"},{"op":"add","path":"/textSummary","value":null}]}
+data:{"type":"STATE_DELTA","delta":[{"op":"add","path":"/finalSql","value":"WITH t_4 AS (SELECT t3.company_name, t2.probe_amount FROM (SELECT * FROM e2e_join_probe) AS t2 INNER JOIN (SELECT * FROM company) AS t3 ON t2.brand_id = t3.company_id) SELECT company_name, SUM(probe_amount) AS probe_amount FROM t_4 GROUP BY company_name LIMIT 200 OFFSET 0"},{"op":"add","path":"/queryId","value":453},{"op":"add","path":"/executeState","value":"SUCCESS"}]}
 
-event:CUSTOM
-data:{"type":"CUSTOM","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118092210,"schemaVersion":"1.0","name":"a2ui","value":{"action":"surface.create","surfaceId":"chat-59"}}
+data:{"type":"CUSTOM","name":"a2ui","value":{"version":"1.0","createSurface":{"surfaceId":"chat_453","catalogId":"supersonic:chat","sendDataModel":false}}}
 
-event:CUSTOM
-data:{"type":"CUSTOM","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118092210,"schemaVersion":"1.0","name":"a2ui","value":{"action":"component.create","surfaceId":"chat-59","component":{"type":"chart","id":"chart-71c51e81-587e-4013-b579-008d3081b685","surfaceId":"chat-59","queryId":59,"chartType":"line","columns":[{"name":"公司名称","type":"varchar","bizName":"company_name"},{"name":"探测金额","type":"numeric","bizName":"probe_amount"}],"data":[{"company_name":"微软","probe_amount":1000}]}}}
+data:{"type":"CUSTOM","name":"a2ui","value":{"version":"1.0","updateDataModel":{"surfaceId":"chat_453","path":"/","value":{"queryId":453,"chartType":"line","columns":[{"name":"公司名称","type":"varchar","bizName":"company_name","showType":"CATEGORY"},{"name":"探测金额","type":"numeric","bizName":"probe_amount","showType":"NUMBER"}],"rows":[{"company_name":"微软","probe_amount":1E+3}],"parseInfo":{"queryMode":"METRIC_GROUPBY","parsedS2SQL":"(SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0)","correctedS2SQL":"(SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0)","metrics":["探测金额"],"dimensions":["公司名称"],"finalSql":"WITH t_4 AS (SELECT t3.company_name, t2.probe_amount FROM (SELECT * FROM e2e_join_probe) AS t2 INNER JOIN (SELECT * FROM company) AS t3 ON t2.brand_id = t3.company_id) SELECT company_name, SUM(probe_amount) AS probe_amount FROM t_4 GROUP BY company_name LIMIT 200 OFFSET 0"}}}}}
 
-event:CUSTOM
-data:{"type":"CUSTOM","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118092210,"schemaVersion":"1.0","name":"a2ui","value":{"action":"component.create","surfaceId":"chat-59","component":{"type":"table","id":"table-05be11e3-ce4b-4ff8-957a-6efc0ac39a5d","surfaceId":"chat-59","queryId":59,"columns":[{"name":"公司名称","type":"varchar","bizName":"company_name"},{"name":"探测金额","type":"numeric","bizName":"probe_amount"}],"data":[{"company_name":"微软","probe_amount":1000}]}}}
+data:{"type":"CUSTOM","name":"a2ui","value":{"version":"1.0","updateComponents":{"surfaceId":"chat_453","components":[{"id":"chart_453","component":"Chart","queryId":453,"chartType":{"@path":"/chartType"},"columns":{"@path":"/columns"},"rows":{"@path":"/rows"}},{"id":"table_453","component":"Table","queryId":453,"columns":{"@path":"/columns"},"rows":{"@path":"/rows"}},{"id":"result_tabs_453","component":"Tabs","tabs":[{"title":"图表","child":"chart_453"},{"title":"数据","child":"table_453"},{"title":"召回信息","child":"recall_453"},{"title":"LLM解析S2SQL","child":"parsed_sql_453"},{"title":"修正S2SQL","child":"corrected_sql_453"},{"title":"最终执行SQL","child":"final_sql_453"}]},{"id":"recall_453","component":"RecallInfo","queryId":453,"metrics":{"@path":"/parseInfo/metrics"},"dimensions":{"@path":"/parseInfo/dimensions"}},{"id":"parsed_sql_453","component":"SqlView","queryId":453,"label":"LLM解析S2SQL","sql":{"@path":"/parseInfo/parsedS2SQL"}},{"id":"corrected_sql_453","component":"SqlView","queryId":453,"label":"修正S2SQL","sql":{"@path":"/parseInfo/correctedS2SQL"},"editable":true},{"id":"final_sql_453","component":"SqlView","queryId":453,"label":"最终执行SQL","sql":{"@path":"/parseInfo/finalSql"}},{"id":"root","component":"Column","children":["result_tabs_453"]}]}}}
 
-event:RUN_FINISHED
-data:{"type":"RUN_FINISHED","runId":"0ef5adae-53db-4172-a70f-48a7a2a0ebc2","timestamp":1798118092221,"schemaVersion":"1.0"}
+data:{"type":"RUN_FINISHED","threadId":"1","runId":"f127f32d-5361-46f0-8ea5-982e70bb4e3a"}
 

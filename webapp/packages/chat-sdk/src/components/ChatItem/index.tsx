@@ -19,7 +19,7 @@ import {
   getExecuteSummary,
 } from '../../service';
 import { chatQueryViaAgUiStream } from '../../service/agUiChat';
-import type { A2uiComponent } from '../../service/agUiStateMachine';
+import type { A2uiMessage } from '../../service/agUiStateMachine';
 import A2uiRenderer from '../A2uiRenderer';
 import { PARSE_ERROR_TIP, PREFIX_CLS, SEARCH_EXCEPTION_TIP } from '../../common/constants';
 import { parseRequestErrorTip } from '../../utils/utils';
@@ -113,8 +113,8 @@ const ChatItem: React.FC<Props> = ({
     {}
   );
   const [isParserError, setIsParseError] = useState<boolean>(false);
-  // AG-UI 全链路流：服务端推送的 A2UI 组件目录（chart/table/markdown/metric_card/candidate_selector）
-  const [a2uiComponents, setA2uiComponents] = useState<A2uiComponent[]>([]);
+  // AG-UI 全链路流：服务端推送的 A2UI v1.0 官方消息（createSurface/updateDataModel/updateComponents）
+  const [a2uiMessages, setA2uiMessages] = useState<A2uiMessage[]>([]);
   // 大模型流式阶段（issue #69）：thinking=模型思考中 / message=模型生成中，解析结束后复位
   const [parseStage, setParseStage] = useState<'thinking' | 'message'>();
   // 最新会话 id：会话切换瞬间挂起中的发送以最新会话为准，不再落进旧会话 (issue #27)
@@ -139,7 +139,7 @@ const ChatItem: React.FC<Props> = ({
     setEntityInfo({} as EntityInfoType);
     setDataCache({});
     setIsParseError(false);
-    setA2uiComponents([]);
+    setA2uiMessages([]);
   };
 
   const prefixCls = `${PREFIX_CLS}-item`;
@@ -293,7 +293,7 @@ const ChatItem: React.FC<Props> = ({
       }
       setParseInfoOptions(parseInfos);
       setParseInfo(parseInfos[0] || ({ queryId: result.data.queryId } as any));
-      setA2uiComponents(result.components);
+      setA2uiMessages(result.a2uiMessages);
       setData(result.data);
       setExecuteMode(true);
       onMsgDataLoaded?.(
@@ -461,6 +461,35 @@ const ChatItem: React.FC<Props> = ({
     });
   };
 
+  /** 修正 S2SQL 编辑后重新执行（A2UI SqlView「重新执行」入口，走 REST execute，保持原行为） */
+  const executeEditedSql = async (editedSql: string) => {
+    const targetChatId = conversationIdRef.current;
+    if (!targetChatId || targetChatId !== conversationId || !parseInfo?.queryId) {
+      return;
+    }
+    setExecuteLoading(true);
+    try {
+      const res: any = await chatExecute(editedSql, targetChatId, parseInfo, agentId, true);
+      if (conversationIdRef.current !== targetChatId) {
+        return;
+      }
+      const valid = updateData(res);
+      onMsgDataLoaded?.(
+        {
+          ...res.data,
+          parseInfos: parseInfoOptions,
+          queryId: parseInfo.queryId,
+        },
+        valid,
+        true
+      );
+    } catch (e) {
+      message.error('重新执行失败');
+    } finally {
+      setExecuteLoading(false);
+    }
+  };
+
   const onRefresh = async (parseInfoValue?: ChatContextType) => {
     setEntitySwitchLoading(true);
     const { dimensions, metrics, id, queryId } = parseInfoValue || parseInfo || {};
@@ -550,7 +579,7 @@ const ChatItem: React.FC<Props> = ({
       setParseLoading(false);
       setParseStage(undefined);
       setParseInfoOptions(result.parseInfos);
-      setA2uiComponents(result.components);
+      setA2uiMessages(result.a2uiMessages);
       setData(result.data);
       setExecuteMode(true);
       onMsgDataLoaded?.(
@@ -753,11 +782,12 @@ const ChatItem: React.FC<Props> = ({
                     isDeveloper={isDeveloper}
                     renderCustomExecuteNode={renderCustomExecuteNode}
                   />
-                  {a2uiComponents.length > 0 && (
+                  {a2uiMessages.length > 0 && (
                     <A2uiRenderer
-                      components={a2uiComponents}
-                      question={actualQueryText}
+                      messages={a2uiMessages}
                       activeParseId={parseInfo?.id}
+                      sqlReexecuting={executeLoading}
+                      onReexecuteEditedSql={executeEditedSql}
                       onSwitchCandidate={candidateParseId => {
                         if (parseInfo?.queryId) {
                           onExpandSelectParseInfo({

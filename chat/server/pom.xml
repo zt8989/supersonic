@@ -12,6 +12,22 @@
     <artifactId>chat-server</artifactId>
     <dependencies>
         <dependency>
+            <groupId>com.ag-ui.community</groupId>
+            <artifactId>java-core</artifactId>
+            <version>0.1.1</version>
+        </dependency>
+        <dependency>
+            <groupId>com.ag-ui.community</groupId>
+            <artifactId>java-server</artifactId>
+            <version>0.1.1</version>
+        </dependency>
+        <dependency>
+            <groupId>com.ag-ui.community</groupId>
+            <artifactId>java-client</artifactId>
+            <version>0.1.1</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
         </dependency>

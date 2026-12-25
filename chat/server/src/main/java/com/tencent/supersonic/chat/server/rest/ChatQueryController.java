@@ -17,6 +17,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.apache.commons.collections.CollectionUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -35,6 +36,9 @@ public class ChatQueryController {
     @Autowired
     private ChatStreamService chatStreamService;
 
+    @Autowired(required = false)
+    private com.tencent.supersonic.auth.api.authentication.config.AuthenticationConfig authenticationConfig;
+
     /**
      * Chat 全链路流式编排（AG-UI 事件协议，SSE）：前端只发问句与上下文，服务端驱动解析与执行，
      * SQL 永远不经过前端；runId 幂等。事件契约见 README「AG-UI 事件协议与 A2UI 组件目录」章节。
@@ -44,8 +48,21 @@ public class ChatQueryController {
     public org.springframework.web.servlet.mvc.method.annotation.SseEmitter stream(
             @RequestBody ChatStreamReq chatStreamReq, HttpServletRequest request,
             HttpServletResponse response) {
-        return chatStreamService.stream(chatStreamReq,
-                UserHolder.findUser(request, response));
+        return chatStreamService.stream(chatStreamReq, resolveStreamUser(request, response));
+    }
+
+    /**
+     * 流式端点的用户解析：优先 Authorization 头；官方 java-client HttpAgent 等
+     * 无法自定义请求头的 SSE 客户端允许用 access_token 查询参数携带 token（仅此端点）。
+     */
+    private User resolveStreamUser(HttpServletRequest request, HttpServletResponse response) {
+        if (StringUtils.isBlank(request.getHeader("Authorization"))
+                && request.getParameter("access_token") != null) {
+            String appKey = authenticationConfig != null
+                    ? authenticationConfig.getTokenDefaultAppKey() : null;
+            return UserHolder.findUser(request.getParameter("access_token"), appKey);
+        }
+        return UserHolder.findUser(request, response);
     }
 
     @PostMapping("search")

@@ -2,6 +2,7 @@ import {
   applyAgUiEvent,
   initialAgUiState,
   isRunSuccessful,
+  extractDataModel,
 } from '../agUiStateMachine';
 
 /**
@@ -23,9 +24,9 @@ describe('agUiStateMachine', () => {
       state = applyAgUiEvent(state, event);
     };
 
-    feed(ev('RUN_STARTED', { threadId: 3 }));
+    feed(ev('RUN_STARTED', { threadId: '3' }));
     expect(state.started).toBe(true);
-    expect(state.threadId).toBe(3);
+    expect(state.threadId).toBe('3');
 
     feed(ev('TOOL_CALL_START', { toolCallId: 't1', toolCallName: 'schema_mapping' }));
     expect(state.stage).toBe('schema_mapping');
@@ -56,7 +57,7 @@ describe('agUiStateMachine', () => {
 
     feed(
       ev('STATE_DELTA', {
-        deltaOps: [
+        delta: [
           { op: 'add', path: '/finalSql', value: 'SELECT department FROM t' },
           { op: 'add', path: '/executeState', value: 'SUCCESS' },
         ],
@@ -65,9 +66,31 @@ describe('agUiStateMachine', () => {
     expect(state.finalSql).toBe('SELECT department FROM t');
     expect(state.executeState).toBe('SUCCESS');
 
-    feed(ev('CUSTOM', { name: 'a2ui', value: { component: { type: 'chart', queryId: 100 } } }));
-    feed(ev('CUSTOM', { name: 'a2ui', value: { component: { type: 'table', queryId: 100 } } }));
-    expect(state.components.map(c => c.type)).toEqual(['chart', 'table']);
+    feed(
+      ev('CUSTOM', {
+        name: 'a2ui',
+        value: {
+          version: '1.0',
+          createSurface: { surfaceId: 'chat-100', catalogId: 'supersonic:chat' },
+        },
+      })
+    );
+    feed(
+      ev('CUSTOM', {
+        name: 'a2ui',
+        value: {
+          version: '1.0',
+          updateDataModel: {
+            surfaceId: 'chat-100',
+            path: '/',
+            value: { queryId: 100, chartType: 'bar', columns: [{ name: '部门' }], rows: [{}] },
+          },
+        },
+      })
+    );
+    expect(state.a2uiMessages).toHaveLength(2);
+    expect(state.a2uiMessages[0].createSurface?.catalogId).toBe('supersonic:chat');
+    expect(extractDataModel(state.a2uiMessages)?.chartType).toBe('bar');
 
     feed(ev('RUN_FINISHED'));
     expect(state.finished).toBe(true);
@@ -91,9 +114,9 @@ describe('agUiStateMachine', () => {
     state = applyAgUiEvent(state, ev('CUSTOM', { name: 'other', value: {} }));
     state = applyAgUiEvent(
       state,
-      ev('STATE_DELTA', { deltaOps: [{ op: 'remove', path: '/finalSql' }] })
+      ev('STATE_DELTA', { delta: [{ op: 'remove', path: '/finalSql' }] })
     );
-    expect(state.components).toHaveLength(0);
+    expect(state.a2uiMessages).toHaveLength(0);
     expect(state.finalSql).toBeUndefined();
   });
 });

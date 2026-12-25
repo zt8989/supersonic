@@ -62,8 +62,8 @@ function reduceAgUiStream(text: string): AgUiRunResult {
     } catch {
       continue;
     }
-    if (data.type === "STATE_DELTA" && Array.isArray(data.deltaOps)) {
-      for (const op of data.deltaOps as { op?: string; path?: string; value?: unknown }[]) {
+    if (data.type === "STATE_DELTA" && Array.isArray(data.delta)) {
+      for (const op of data.delta as { op?: string; path?: string; value?: unknown }[]) {
         if (op.path === "/executeState") {
           result.executeState = String(op.value);
         } else if (op.path === "/queryId") {
@@ -75,12 +75,14 @@ function reduceAgUiStream(text: string): AgUiRunResult {
         }
       }
     } else if (data.type === "CUSTOM" && data.name === "a2ui") {
+      // A2UI v1.0 官方消息：updateDataModel（path=/ 时整体替换 dataModel）
       const value = (data.value ?? {}) as Record<string, unknown>;
-      const comps = (value.components ?? [value.component]) as Record<string, unknown>[];
-      for (const comp of comps) {
-        if (comp && typeof comp === "object" && Array.isArray(comp.data)) {
-          result.queryResults = comp.data as Record<string, unknown>[];
-        }
+      const updateDataModel = value.updateDataModel as
+        | { path?: string; value?: Record<string, unknown> }
+        | undefined;
+      const rows = (updateDataModel?.value as Record<string, unknown> | undefined)?.rows;
+      if (Array.isArray(rows)) {
+        result.queryResults = rows as Record<string, unknown>[];
       }
     } else if (data.type === "RUN_ERROR") {
       result.errorMsg = String(data.message ?? "ag-ui run error");

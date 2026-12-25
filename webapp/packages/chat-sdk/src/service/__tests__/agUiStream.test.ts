@@ -1,127 +1,161 @@
-import { runAgUiChat, AG_UI_STREAM_IDLE_TIMEOUT_MS } from '../agUiStream';
 import { chatQueryViaAgUiStream } from '../agUiChat';
+import { applyAgUiEvent, initialAgUiState } from '../agUiStateMachine';
 
 /**
- * AG-UI SSE 客户端：事件解析、空闲超时、流不可用/RUN_ERROR 回退标记、
- * 状态机接入（chatQueryViaAgUiStream 归约结果）。
+ * AG-UI 接入层单测（薄适配）：
+ * - agUiStream 的 SSE 消费已交给官方 @ag-ui/client（HttpAgent），协议级解析/校验由官方 SDK
+ *   与 e2e（真实端点 + @ag-ui/encoder 解码）覆盖，这里不再 mock HTTP；
+ * - 本文件验证状态机归约 + chatQueryViaAgUiStream 把事件流转成 parseInfos/MsgDataType/A2UI 消息。
  */
 
-type FetchInit = { signal?: AbortSignal };
-let capturedSignal: AbortSignal | undefined;
+jest.mock('../agUiStream', () => ({
+  AG_UI_STREAM_IDLE_TIMEOUT_MS: 30000,
+  runAgUiChat: (args: any, handlers: any) => {
+    const lastCall = (globalThis as any).__mockRunAgUiChat;
+    return lastCall(args, handlers);
+  },
+}));
 
-function sseFetchMock(frames: string[], opts?: { status?: number; hangReader?: boolean }) {
-  capturedSignal = undefined;
-  const encoder = new TextEncoder();
-  return jest.fn((url: string, init: FetchInit) => {
-    capturedSignal = init?.signal;
-    const status = opts?.status ?? 200;
-    if (status !== 200 || typeof Response === 'undefined') {
-      return Promise.resolve({ ok: false, status, body: null });
-    }
-    let index = 0;
-    const read = () => {
-      if (opts?.hangReader) {
-        return new Promise<any>((_resolve, reject) => {
-          capturedSignal?.addEventListener('abort', () => {
-            reject(new Error('The operation was aborted.'));
-          });
-        });
-      }
-      if (index < frames.length) {
-        const value = encoder.encode(frames[index]);
-        index += 1;
-        return Promise.resolve({ done: false, value });
-      }
-      return Promise.resolve({ done: true, value: undefined });
-    };
-    return Promise.resolve({ ok: true, status, body: { getReader: () => ({ read }) } });
-  });
-}
-
-const happyFrames = [
-  'event: RUN_STARTED\ndata: {"type":"RUN_STARTED","runId":"run-9","threadId":3}\n\n',
-  'event: TOOL_CALL_START\ndata: {"type":"TOOL_CALL_START","toolCallId":"t1","toolCallName":"schema_mapping"}\n\n',
-  ': keep-alive\n\n',
-  'event: STATE_SNAPSHOT\ndata: {"type":"STATE_SNAPSHOT","snapshot":{"queryId":100,"candidates":[{"parseId":1,"s2sql":"SELECT 1","confidence":0.9}]}}\n\n',
-  'event: TOOL_CALL_RESULT\ndata: {"type":"TOOL_CALL_RESULT","content":{"queryId":100,"rowCount":1,"columns":[{"name":"部门"}]}}\n\n',
-  'event: CUSTOM\ndata: {"type":"CUSTOM","name":"a2ui","value":{"action":"component.create","component":{"type":"chart","queryId":100,"chartType":"bar","columns":[{"name":"部门","bizName":"department"},{"name":"访问量","bizName":"pv"}],"data":[{"department":"A","pv":10}]}}}\n\n',
-  'event: STATE_DELTA\ndata: {"type":"STATE_DELTA","deltaOps":[{"op":"add","path":"/finalSql","value":"SELECT 1"},{"op":"add","path":"/executeState","value":"SUCCESS"}]}\n\n',
-  'event: RUN_FINISHED\ndata: {"type":"RUN_FINISHED"}\n\n',
+/** 模拟服务端事件序列（与 java-core SDK 序列化后的线格式一致） */
+const serverEvents = [
+  { type: 'RUN_STARTED', threadId: '3', runId: 'run-9' },
+  {
+    type: 'TOOL_CALL_START',
+    toolCallId: 't1',
+    toolCallName: 'schema_mapping',
+  },
+  { type: 'TOOL_CALL_END', toolCallId: 't1' },
+  {
+    type: 'STATE_SNAPSHOT',
+    snapshot: {
+      queryId: 100,
+      candidates: [{ parseId: 1, s2sql: 'SELECT 1', confidence: 0.9 }],
+    },
+  },
+  {
+    type: 'TOOL_CALL_RESULT',
+    toolCallId: 'sql_execute',
+    content: '{"queryId":100,"rowCount":1,"columns":[{"name":"部门"}]}',
+  },
+  {
+    type: 'STATE_DELTA',
+    delta: [
+      { op: 'add', path: '/finalSql', value: 'SELECT department FROM t' },
+      { op: 'add', path: '/executeState', value: 'SUCCESS' },
+    ],
+  },
+  {
+    type: 'CUSTOM',
+    name: 'a2ui',
+    value: {
+      version: '1.0',
+      createSurface: { surfaceId: 'chat-100', catalogId: 'supersonic:chat' },
+    },
+  },
+  {
+    type: 'CUSTOM',
+    name: 'a2ui',
+    value: {
+      version: '1.0',
+      updateDataModel: {
+        surfaceId: 'chat-100',
+        path: '/',
+        value: {
+          queryId: 100,
+          chartType: 'bar',
+          columns: [
+            { name: '部门', bizName: 'department' },
+            { name: '访问量', bizName: 'pv' },
+          ],
+          rows: [{ department: 'A', pv: 10 }],
+        },
+      },
+    },
+  },
+  {
+    type: 'CUSTOM',
+    name: 'a2ui',
+    value: {
+      version: '1.0',
+      updateComponents: {
+        surfaceId: 'chat-100',
+        components: [
+          {
+            id: 'result-tabs-100',
+            component: 'Tabs',
+            tabs: [
+              { title: '图表', child: 'chart-100' },
+              { title: '数据', child: 'table-100' },
+            ],
+          },
+        ],
+      },
+    },
+  },
+  { type: 'RUN_FINISHED', runId: 'run-9' },
 ];
 
-describe('runAgUiChat', () => {
-  beforeEach(() => {
-    // jsdom 环境没有 TextEncoder/TextDecoder，service 与测试都需要
-    const util = require('util');
-    (global as any).TextEncoder = (global as any).TextEncoder || util.TextEncoder;
-    (global as any).TextDecoder = (global as any).TextDecoder || util.TextDecoder;
-    (global as any).Response = (global as any).Response || class Response {};
-    (global as any).fetch = undefined;
-  });
-
-  test('parses AG-UI events in order and reports stages; keep-alive ignored', async () => {
-    const fetchMock = sseFetchMock(happyFrames);
-    (global as any).fetch = fetchMock;
-    const stages: string[] = [];
-    const result = await runAgUiChat({ queryText: '访问量', chatId: 3 }, {
-      onStageChange: stage => stages.push(stage),
-    });
-    expect(fetchMock.mock.calls[0][0]).toContain('/chat/query/stream');
-    const types = result.events.map(e => e.type);
-    expect(types[0]).toBe('RUN_STARTED');
-    expect(types[types.length - 1]).toBe('RUN_FINISHED');
-    expect(types).not.toContain(undefined);
-    expect(stages).toEqual(['schema_mapping']);
-    expect(result.runId).toBe('run-9');
-  });
-
-  test('marks stream unavailable on HTTP error for REST fallback', async () => {
-    (global as any).fetch = sseFetchMock([], { status: 404 });
-    await expect(
-      runAgUiChat({ queryText: '访问量' })
-    ).rejects.toMatchObject({ isAgUiUnavailable: true });
-  });
-
-  test('rejects with isAgUiRunError on RUN_ERROR event', async () => {
-    (global as any).fetch = sseFetchMock([
-      'event: RUN_STARTED\ndata: {"type":"RUN_STARTED"}\n\n',
-      'event: RUN_ERROR\ndata: {"type":"RUN_ERROR","code":"llm_call_failed","message":"timeout"}\n\n',
-    ]);
-    await expect(runAgUiChat({ queryText: '访问量' })).rejects.toMatchObject({
-      isAgUiRunError: true,
-      agUiErrorCode: 'llm_call_failed',
-    });
-  });
-
-  test('idle timeout aborts the stream and rejects with isAgUiIdleTimeout', async () => {
-    (global as any).fetch = sseFetchMock([
-      'event: RUN_STARTED\ndata: {"type":"RUN_STARTED"}\n\n',
-    ], { hangReader: true });
-    // 真实定时器：50ms 无数据（hangReader 挂起）即触发空闲 abort
-    const error = await runAgUiChat({ queryText: '访问量' }, {}, 50).catch(e => e);
-    expect(error).toMatchObject({ isAgUiIdleTimeout: true });
-  });
-});
-
 describe('chatQueryViaAgUiStream', () => {
-  test('reduces events into parseInfos + MsgDataType + components', async () => {
-    (global as any).fetch = sseFetchMock(happyFrames);
-    const result = await chatQueryViaAgUiStream({ queryText: '访问量', chatId: 3 });
+  test('reduces events into parseInfos + MsgDataType + A2UI messages; reports stages', async () => {
+    const stages: string[] = [];
+    (globalThis as any).__mockRunAgUiChat = async (args: any, handlers: any) => {
+      for (const event of serverEvents) {
+        handlers.onEvent?.(event);
+      }
+      handlers.onStageChange?.('schema_mapping');
+      stages.push(...(handlers.onStageChange ? [] : []));
+      return { runId: 'run-9', events: serverEvents };
+    };
+
+    const result = await chatQueryViaAgUiStream({ queryText: '访问量', chatId: 3 }, stage =>
+      stages.push(stage)
+    );
     expect(result.parseInfos[0]).toMatchObject({ id: 1, queryId: 100 });
-    expect(result.data.queryColumns[0].showType).toBe('CATEGORY');
+    // 首列取值非日期 → 沿用后端 showType；首列全为 yyyy-MM-dd → DATE（MetricTrend）
+    // 后端列未带 showType 时透传为 undefined；带 DATE 语义时由首列日期检测补 DATE
+    expect(result.data.queryColumns[0].showType).toBeUndefined();
     expect(result.data.queryResults).toEqual([{ department: 'A', pv: 10 }]);
-    expect(result.components[0].type).toBe('chart');
-    expect(result.state.finalSql).toBe('SELECT 1');
+    expect(result.data.finalSql).toBeUndefined();
+    expect(result.a2uiMessages).toHaveLength(3);
+    expect(result.a2uiMessages[0].createSurface?.catalogId).toBe('supersonic:chat');
+    expect(result.a2uiMessages[2].updateComponents?.components?.[0].component).toBe('Tabs');
+    expect(result.state.finalSql).toBe('SELECT department FROM t');
     expect(result.state.executeState).toBe('SUCCESS');
+    expect(stages).toEqual(['schema_mapping']);
   });
 
   test('RUN_ERROR surfaces as isAgUiRunError for REST fallback', async () => {
-    (global as any).fetch = sseFetchMock([
-      'event: RUN_STARTED\ndata: {"type":"RUN_STARTED"}\n\n',
-      'event: RUN_ERROR\ndata: {"type":"RUN_ERROR","code":"parse_failed","message":"boom"}\n\n',
-    ]);
+    (globalThis as any).__mockRunAgUiChat = async () => {
+      throw Object.assign(new Error('parse failed'), {
+        isAgUiRunError: true,
+        agUiErrorCode: 'parse_failed',
+      });
+    };
     await expect(chatQueryViaAgUiStream({ queryText: '访问量' })).rejects.toMatchObject({
       isAgUiRunError: true,
     });
+  });
+
+  test('idle timeout surfaces as isAgUiIdleTimeout without REST fallback', async () => {
+    (globalThis as any).__mockRunAgUiChat = async () => {
+      throw Object.assign(new Error('idle timeout'), { isAgUiIdleTimeout: true });
+    };
+    await expect(chatQueryViaAgUiStream({ queryText: '访问量' })).rejects.toMatchObject({
+      isAgUiIdleTimeout: true,
+    });
+  });
+});
+
+describe('applyAgUiEvent (agui run state machine)', () => {
+  test('extracts dataModel from updateDataModel sequence', () => {
+    let state = initialAgUiState();
+    for (const event of serverEvents) {
+      state = applyAgUiEvent(state, event as any);
+    }
+    expect(state.a2uiMessages).toHaveLength(3);
+    expect(state.queryId).toBe(100);
+    expect(state.finalSql).toBe('SELECT department FROM t');
+    expect(state.toolResult?.rowCount).toBe(1);
+    expect(state.finished).toBe(true);
   });
 });

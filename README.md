@@ -106,40 +106,50 @@ Related knobs:
 
 Worst-case duration: when the LLM call fails, parsing lasts at most `timeOut × maxRetries` (streaming mode uses the idle-timeout semantics below; the formula applies to the sync fallback); when the LLM answers but the SQL is unusable, ≈ `timeOut × maxRetries × s2.recall.max.retries`. The frontend request timeout is 120s (chat-sdk `REQUEST_TIMEOUT_MS`); keep `timeOut × maxRetries` below it (e.g. timeOut=30, maxRetries=3 → 90s), otherwise the frontend times out first and shows a "parse request timeout" tip (still never spins forever).
 
-## AG-UI event protocol and A2UI component catalog
+## AG-UI event protocol and A2UI rendering (official SDKs)
 
-Chat Q&A provides a **single orchestration stream endpoint**: `POST /api/chat/query/stream` (`text/event-stream`, idempotent via `runId`). The frontend sends only the question and context (`queryText`, `chatId`, `agentId`, `dataSetId`, `queryFilters`); **SQL never passes through the frontend** — the server drives all parsing stages, automatically executes the top-1 candidate after parsing (or the frontend starts a "switch candidate" run carrying only `parseId`), and converts execution results into A2UI render messages. Events follow the AG-UI envelope (SSE `event:` + JSON `data:`) and all carry `runId`, `timestamp`, `schemaVersion`. The previous custom `/api/chat/query/parse/stream` scheme (thinking_*/message_*) is retired without compatibility; REST `parse/execute/queryData` remain as fallback and for other callers.
+Chat Q&A provides a **single orchestration stream endpoint**: `POST /api/chat/query/stream` (`text/event-stream`, idempotent via `runId`). Both sides use the **official AG-UI SDKs**: the backend produces typed events with the AG-UI community Java SDK (`com.agui.community:java-core/java-server` 0.1.1, serializer aligned byte-for-byte with `@ag-ui/encoder`), and the frontend consumes the stream with `@ag-ui/client` (HttpAgent) + `@ag-ui/core` types. App-specific parameters ride in the standard `RunAgentInput.forwardedProps` (`queryText`, `chatId`, `agentId`, `dataSetId`, `queryFilters`, or `queryId`+`parseId` for a "switch candidate" run). **SQL never passes through the frontend** — the server drives all parsing stages and automatically executes the top-1 candidate. The previous custom `/api/chat/query/parse/stream` scheme is retired without compatibility; REST `parse/execute/queryData` remain as fallback and for other callers.
 
-Event catalog (server `AgUiEventType`):
+Event catalog (official AG-UI typed events, `com.agui.community.core.event.*` / `@ag-ui/core`):
 
 ```
-event: RUN_STARTED        data: {"threadId": <chatId>}
-event: TOOL_CALL_START    data: {"toolCallId":"...","toolCallName":"schema_mapping"}
-event: TOOL_CALL_ARGS     data: {"toolCallId":"...","delta":"{...}","metadata":{...}}
-event: TOOL_CALL_END      data: {"toolCallId":"..."}
-event: STATE_SNAPSHOT     data: {"snapshot":{"queryId":100,"candidates":[{"parseId":1,"s2sql":"...","dataSet":"...","confidence":0.9}]}}
-event: STATE_DELTA        data: {"deltaOps":[{"op":"add","path":"/finalSql","value":"..."},{"op":"add","path":"/queryId","value":100},{"op":"add","path":"/executeState","value":"SUCCESS"}]}
-event: TOOL_CALL_RESULT   data: {"content":{"queryId":100,"rowCount":10,"columns":[{"name":"Department","type":"varchar","bizName":"department"}]}}
-event: CUSTOM             data: {"name":"a2ui","value":{...A2UI message...}}
-event: RUN_FINISHED       data: {}
-event: RUN_ERROR          data: {"code":"llm_call_failed","message":"real reason"}
+data: {"type":"RUN_STARTED","threadId":"1","runId":"..."}
+data: {"type":"TOOL_CALL_START","toolCallId":"...","toolCallName":"schema_mapping"}
+data: {"type":"TOOL_CALL_ARGS","toolCallId":"...","delta":"{...}"}
+data: {"type":"TOOL_CALL_END","toolCallId":"..."}
+data: {"type":"STATE_SNAPSHOT","snapshot":{"queryId":100,"candidates":[...],"parseInfo":{...}}}
+data: {"type":"TOOL_CALL_RESULT","toolCallId":"sql_execute","content":"{\"queryId\":100,...}"}
+data: {"type":"STATE_DELTA","delta":[{"op":"add","path":"/finalSql","value":"SELECT ..."}]}
+data: {"type":"CUSTOM","name":"a2ui","value":{...A2UI v1.0 message...}}
+data: {"type":"RUN_FINISHED","threadId":"1","runId":"..."}
+data: {"type":"RUN_ERROR","code":"llm_call_failed","message":"real reason"}
 ```
 
-Stage names are fixed: `schema_mapping` / `intent_parse` / `sql_generate` / `sql_correct` / `sql_translate` / `sql_execute`; ARGS `metadata` carries candidate S2SQL fragments, correction/translation results. LLM text output uses AG-UI `TEXT_MESSAGE_*` (reserved, not produced today).
+Stage names are fixed: `schema_mapping` / `intent_parse` / `sql_generate` / `sql_correct` / `sql_translate` / `sql_execute`. Happy path: `RUN_STARTED → TOOL_CALL_* (5 parse stages) → STATE_SNAPSHOT → TOOL_CALL_*(sql_execute) → TOOL_CALL_RESULT → STATE_DELTA → CUSTOM(a2ui)* → RUN_FINISHED`; any failure lands `RUN_ERROR` (real code/message) as the terminal event. Conformance: e2e decodes the real SSE stream with `parseSSEStream` + `verifyEvents` from `@ag-ui/client`, and a Java integration test uses `java-client`'s `HttpAgent` (see `ChatStreamAgUiConformanceIT`, enabled with `-Dagui.it.url=`).
 
-Happy-path order: `RUN_STARTED → TOOL_CALL_* (schema_mapping → intent_parse → sql_generate → sql_correct → sql_translate) → STATE_SNAPSHOT → TOOL_CALL_*(sql_execute) → TOOL_CALL_RESULT → STATE_DELTA → CUSTOM(a2ui)* → RUN_FINISHED`; any failure lands `RUN_ERROR` (real code/message) as the terminal event.
+**Keep-alive and idle timeout**: the server emits an SSE comment line every 15s; the frontend resets its idle countdown (default 30s, chat-sdk `AG_UI_STREAM_IDLE_TIMEOUT_MS`) on any byte and does NOT fall back on idle timeout (avoiding duplicate parsing); on stream unavailability or `RUN_ERROR` the frontend falls back to REST.
 
-**Keep-alive and idle timeout**: the server emits an SSE comment line every 15s; the frontend resets its idle countdown (default 30s, chat-sdk `AG_UI_STREAM_IDLE_TIMEOUT_MS`) on any byte and does NOT fall back on idle timeout (avoiding duplicate parsing); on stream unavailability (HTTP errors) or `RUN_ERROR` the frontend falls back to REST.
+### A2UI message contract (official v1.0 protocol)
 
-**A2UI component catalog** (CUSTOM events with `name: "a2ui"`, `value.action = surface.create | component.create`; the catalog is restricted and no arbitrary HTML is rendered; mapping is centralized in chat-sdk `A2uiRenderer`):
+A2UI messages are sent as AG-UI `CUSTOM` events with `name: "a2ui"`, each `value` being an official **A2UI v1.0 wire message** (`{"version":"1.0", ...}`), validated in e2e against the official JSON schemas vendored at `scripts/e2e/e2e/support/a2ui-schemas/`:
 
-| Component | Fields | Purpose |
+1. `createSurface` — `surfaceId: "chat-<queryId>"`, `catalogId: "supersonic:chat"`;
+2. `updateDataModel` — all data lives in the surface dataModel (`path: "/"`): `queryId`, `chartType`, `columns`, `rows`, `textSummary`, `metric`, `candidates`, `parseInfo` (`parsedS2SQL` / `correctedS2SQL` / `finalSql` / `metrics` / `dimensions`);
+3. `updateComponents` — flat component list with mandatory `root` (`Column`); components reference data via `{"@path": "/..."}` bindings (surfaceId / component ids are stable, so future `updateComponents` / `updateDataModel` can refresh a surface in place).
+
+**Component mapping table** (catalog `supersonic:chat`, derived from the official v1.0 basic catalog; implementations in chat-sdk `A2uiRenderer/supersonicCatalog.tsx`):
+
+| A2UI component | Kind | Content |
 |---|---|---|
-| `chart` | `queryId`, `chartType` (recommended bar/pie/line/table), `columns`, `data` | chart |
-| `table` | `queryId`, `columns`, `data` | data table |
-| `text` / `markdown` | `content` | text / Markdown summary |
-| `metric_card` | `title`, `value`, `queryId` | single metric card |
-| `candidate_selector` | `candidates` (parseId/S2SQL/dataset) | candidate switch; click starts a "switch candidate" run (parseId only) |
+| `Tabs` / `Column` / `Text` | standard basic-catalog | layout; Text renders markdown via project `MarkDown` |
+| `Chart` | extension | result chart; `chartType` bar/pie (recommended by server), `rows`/`columns` bound to dataModel |
+| `Table` | extension | result data table (project `Table` incl. export) |
+| `MetricCard` | extension | single-metric card |
+| `RecallInfo` | extension | recalled metrics/dimensions (schema mapping) |
+| `SqlView` | extension | SQL info views; `editable: true` on 修正S2SQL adds an edit box + 重新执行 (REST execute, as before) |
+| `CandidateSelector` | extension | candidate switch; click starts a "switch candidate" run (parseId only) |
+
+The result card uses one standard `Tabs` with six tabs — **图表 (default) / 数据 / 召回信息 / LLM解析S2SQL / 修正S2SQL / 最终执行SQL** — so chart+table are grouped under 图表/数据 instead of stacking. Rendering is done by the official `@a2ui/react` (`A2uiSurface` + `MessageProcessor`); there is no hand-rolled A2UI parser.
 
 ## How to build and deploy
 

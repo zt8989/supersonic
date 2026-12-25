@@ -28,6 +28,13 @@ import {
   visible,
 } from "./support/chatbi";
 import { env } from "./support/env";
+import {
+  decodeSse,
+  extractA2uiMessages,
+  makeA2uiMessageValidator,
+  validateA2uiMessage,
+  verifyWireEvents,
+} from "./support/agui";
 
 const AGENT_ID = Number(process.env.E2E_AG_UI_AGENT_ID ?? env.agentId ?? 6);
 const QUESTION =
@@ -45,10 +52,12 @@ const PARSE_STAGES = [
 interface SseEvent {
   type: string;
   runId?: string;
+  threadId?: string;
+  toolCallId?: string;
   toolCallName?: string;
-  snapshot?: { queryId?: number; candidates?: Record<string, unknown>[] };
-  deltaOps?: { op: string; path: string; value: unknown }[];
-  content?: Record<string, unknown>;
+  delta?: string | { op: string; path: string; value: unknown }[];
+  snapshot?: Record<string, unknown>;
+  content?: string;
   name?: string;
   value?: Record<string, unknown>;
   code?: string;
@@ -88,21 +97,10 @@ async function runStream(
     body: JSON.stringify(body),
   });
   const text = await resp.text();
-  const events: SseEvent[] = [];
-  for (const frame of text.split("\n\n")) {
-    const eventLine = frame
-      .split("\n")
-      .find((line) => line.startsWith("event:"));
-    if (!eventLine) {
-      continue;
-    }
-    const dataLine = frame
-      .split("\n")
-      .filter((line) => line.startsWith("data:"))
-      .map((line) => line.slice(5).trim())
-      .join("");
-    events.push(JSON.parse(dataLine) as SseEvent);
-  }
+  // 官方 @ag-ui/client 解码器解析 SSE（协议级解码，替代手写帧解析）
+  const events = decodeSse(text) as SseEvent[];
+  // 事件必须全部通过官方 @ag-ui/core schema 校验
+  verifyWireEvents(events as any);
   return { status: resp.status, events };
 }
 
@@ -133,48 +131,91 @@ test("HTTP：LLM 路径完整事件链（阶段 TOOL_CALL → STATE → RESULT �
     .map((event) => event.toolCallName);
   expect(toolNames).toEqual([...PARSE_STAGES, "sql_execute"]);
 
-  // 所有事件带 runId/timestamp/schemaVersion
+  // RUN_STARTED/RUN_FINISHED 带 runId（AG-UI v1.0 官方事件不含 timestamp/schemaVersion）
   const runId = events[0].runId;
   expect(runId).toBeTruthy();
-  for (const event of events) {
-    expect(event.runId).toBe(runId);
-    expect(event.timestamp).toBeGreaterThan(0);
-    expect(event.schemaVersion).toBe("1.0");
-  }
+  expect(events[events.length - 1].runId).toBe(runId);
 
   // STATE_SNAPSHOT：候选列表字段
-  const snapshot = events.find((event) => event.type === "STATE_SNAPSHOT");
-  expect(snapshot?.snapshot?.queryId).toBeGreaterThan(0);
-  expect(snapshot?.snapshot?.candidates?.length).toBeGreaterThan(0);
-  const candidate = snapshot!.snapshot!.candidates![0];
-  expect(candidate).toHaveProperty("parseId");
-  expect(candidate).toHaveProperty("s2sql");
+  // RUN_STARTED：threadId（= chatId，AG-UI v1.0 为 string）
+  const started = events.find((event) => event.type === "RUN_STARTED");
+  expect(String(started?.threadId)).toBe("1");
 
-  // TOOL_CALL_RESULT：queryId、行数、列结构
-  const result = events.find((event) => event.type === "TOOL_CALL_RESULT");
-  expect(result?.content?.queryId).toBeGreaterThan(0);
-  expect(result?.content?.rowCount).toBeGreaterThan(0);
-  expect(Array.isArray(result?.content?.columns)).toBe(true);
+  const snapshot = events.find((event) => event.type === "STATE_SNAPSHOT") as any;
+  const snapshotPayload = snapshot?.snapshot as Record<string, any>;
+  expect(snapshotPayload?.queryId).toBeGreaterThan(0);
+  expect(snapshotPayload?.candidates?.length).toBeGreaterThan(0);
+  expect(snapshotPayload?.candidates[0]).toHaveProperty("parseId");
+  expect(snapshotPayload?.candidates[0]).toHaveProperty("s2sql");
 
-  // STATE_DELTA：最终 SQL + 执行状态
-  const delta = events.find((event) => event.type === "STATE_DELTA");
+  // TOOL_CALL_RESULT：content 为 JSON 字符串（AG-UI v1.0 契约）
+  const result = events.find(
+    (event) => event.type === "TOOL_CALL_RESULT"
+  ) as any;
+  const resultContent = JSON.parse(String(result?.content));
+  expect(resultContent.queryId).toBeGreaterThan(0);
+  expect(resultContent.rowCount).toBeGreaterThan(0);
+  expect(Array.isArray(resultContent.columns)).toBe(true);
+
+  // STATE_DELTA：delta 为 JSON Patch 数组，最终 SQL + 执行状态
+  const delta = events.find((event) => event.type === "STATE_DELTA") as any;
   const patch = Object.fromEntries(
-    (delta?.deltaOps ?? []).map((op) => [op.path, op.value])
+    (delta?.delta ?? []).map((op: any) => [op.path, op.value])
   );
   expect(String(patch["/finalSql"])).toContain("SELECT");
   expect(patch["/executeState"]).toBe("SUCCESS");
 
-  // a2ui：surface.create + 组件目录（chart/table）
-  const a2ui = events.filter(
-    (event) => event.type === "CUSTOM" && event.name === "a2ui"
+  // a2ui：官方 A2UI v1.0 消息 createSurface → updateDataModel → updateComponents
+  const a2ui = extractA2uiMessages(events as any);
+  expect(a2ui.length).toBe(3);
+  for (const message of a2ui) {
+    expect(message.version).toBe("1.0");
+  }
+  // createSurface：声明扩展目录 supersonic:chat（surfaceId 稳定）
+  // ComponentId pattern 官方约束：仅 XID 字符（下划线/字母/数字，无连字符）
+  expect(a2ui[0].createSurface?.surfaceId).toBe(
+    `chat_${snapshotPayload.queryId}`
   );
-  expect(a2ui.length).toBeGreaterThanOrEqual(2);
-  expect(a2ui[0].value?.action).toBe("surface.create");
-  const componentTypes = a2ui
-    .map((event) => (event.value?.component as any)?.type)
-    .filter(Boolean);
-  expect(componentTypes).toContain("chart");
-  expect(componentTypes).toContain("table");
+  expect(a2ui[0].createSurface?.catalogId).toBe("supersonic:chat");
+  // updateDataModel：数据与列结构在 dataModel（rows/columns/chartType/parseInfo）
+  const dataModel = a2ui[1].updateDataModel?.value as Record<string, any>;
+  expect(dataModel.queryId).toBe(snapshotPayload.queryId);
+  expect(dataModel.chartType).toBeTruthy();
+  expect(dataModel.rows.length).toBeGreaterThan(0);
+  expect(dataModel.parseInfo?.finalSql).toContain("SELECT");
+  expect(Array.isArray(dataModel.parseInfo?.metrics)).toBe(true);
+  // updateComponents：root 必填；标准 Tabs 承载 图表/数据/召回信息/SQL 信息 Tab
+  const components = a2ui[2].updateComponents?.components as any[];
+  const root = components.find((c) => c.id === "root");
+  const tabsComp = components.find((c) => c.component === "Tabs");
+  expect(root?.component).toBe("Column");
+  expect(tabsComp).toBeTruthy();
+  const tabTitles = (tabsComp?.tabs as any[]).map((tab) => tab.title);
+  expect(tabTitles).toEqual([
+    "图表",
+    "数据",
+    "召回信息",
+    "LLM解析S2SQL",
+    "修正S2SQL",
+    "最终执行SQL",
+  ]);
+  const ids = components.map((c) => c.id);
+  for (const id of ["chart_", "table_", "recall_", "parsed_sql_", "corrected_sql_", "final_sql_"]) {
+    expect(ids.some((compId) => String(compId).startsWith(id))).toBe(true);
+  }
+  const correctedSqlView = components.find((c) => c.id === "corrected_sql_100") ??
+    components.find((c) => String(c.id).startsWith("corrected_sql_"));
+  expect(correctedSqlView?.editable).toBe(true);
+  // 组件数据通过 @path 绑定 dataModel（为后续 updateComponents 原地刷新预留）
+  const chartComp = components.find((c) => c.component === "Chart");
+  expect(chartComp?.chartType).toEqual({ "@path": "/chartType" });
+  expect(chartComp?.rows).toEqual({ "@path": "/rows" });
+  // 官方 A2UI v1.0 JSON schema（vendored）逐条校验
+  const validateA2ui = makeA2uiMessageValidator();
+  for (const message of a2ui) {
+    const errors = validateA2uiMessage(validateA2ui, message);
+    expect(errors).toEqual([]);
+  }
 
   await testInfo.attach("agui-llm-events.json", {
     body: JSON.stringify(events, null, 2),
@@ -240,7 +281,7 @@ test.beforeAll(async ({ browser }) => {
   page = await browser.newPage();
 });
 
-test("浏览器：问答出图走 AG-UI 流（不调 REST parse/execute），A2UI 组件渲染", async ({}, testInfo) => {
+test("浏览器：问答出图走 AG-UI 流，A2UI Tabs（图表默认 + 数据/召回信息/SQL 信息）可切换", async ({}, testInfo) => {
   const streamCalls: string[] = [];
   const restCalls: string[] = [];
   page.on("request", (request) => {
@@ -266,10 +307,31 @@ test("浏览器：问答出图走 AG-UI 流（不调 REST parse/execute），A2U
   await expect(visible(page.getByText(/^数据查询/)).first()).toBeVisible({
     timeout: 90_000,
   });
-  // 结果表或图表渲染（A2UI chart/table → ChatMsg/Table/ECharts）
+
+  // A2UI Tabs：六个信息 Tab（图表默认选中 + 数据 + 召回信息 + 三个 SQL Tab）
+  for (const title of ["数据", "召回信息", "LLM解析S2SQL", "修正S2SQL", "最终执行SQL"]) {
+    await expect(page.getByRole("tab", { name: title })).toBeVisible({ timeout: 60_000 });
+  }
+  // 默认 Tab = 图表：ECharts 实例容器渲染（_echarts_instance_ 挂在容器 div 上）
   await expect(
-    page.locator(".ant-table, canvas[_echarts_instance_]").first()
+    page.locator("[_echarts_instance_]").first()
   ).toBeVisible({ timeout: 60_000 });
+
+  // 切到「数据」Tab：表格行渲染
+  const dataTab = page.getByRole("tab", { name: "数据" });
+  await dataTab.click();
+  await expect(page.locator(".ant-table-tbody tr").first()).toBeVisible({
+    timeout: 60_000,
+  });
+
+  // 切到「最终执行SQL」Tab：SQL 内容渲染
+  const sqlTab = page.getByRole("tab", { name: "最终执行SQL" });
+  await sqlTab.click();
+  await expect(page.locator(".a2ui-sql-view-code, .a2ui-sql-view-editable").first())
+    .toBeVisible({ timeout: 60_000 });
+  await expect(
+    page.locator(".a2ui-sql-view-code, .a2ui-sql-view-editable").first()
+  ).toContainText(/SELECT/i, { timeout: 30_000 });
 
   // 前端只走 AG-UI 流，SQL 不经过前端（无 REST parse/execute 请求）
   expect(streamCalls.length).toBeGreaterThanOrEqual(1);
