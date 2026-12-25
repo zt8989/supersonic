@@ -10,5 +10,10 @@
     "dev": "node scripts/build-webapp.mjs dev",
     "verify:bundle": "node scripts/verify-bundle.mjs",
     "check:bat": "node scripts/check-bat-scripts.mjs"
+  },
+  "pnpm": {
+    "overrides": {
+      "picomatch": "2.3.1"
+    }
   }
 }
