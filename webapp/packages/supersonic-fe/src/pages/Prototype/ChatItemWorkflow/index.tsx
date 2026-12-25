@@ -653,7 +653,13 @@ const ThinkingNode: React.FC<{
   return (
     <Card
       size="small"
-      style={{ marginBottom: 12, border: '1px dashed #fa8c16' }}
+      style={{
+        marginBottom: 12,
+        border: 'none',
+        boxShadow: 'none',
+        borderLeft: '3px solid #ffd591',
+        background: '#fffbe6',
+      }}
       title={
         <Space>
           <span style={{ color: '#fa8c16' }}>💭</span>
@@ -680,8 +686,8 @@ const ThinkingNode: React.FC<{
     >
       <pre
         style={{
-          background: '#fffbe6',
-          padding: 12,
+          background: 'transparent',
+          padding: '4px 12px 4px 8px',
           borderRadius: 6,
           fontSize: 12,
           whiteSpace: 'pre-wrap',
