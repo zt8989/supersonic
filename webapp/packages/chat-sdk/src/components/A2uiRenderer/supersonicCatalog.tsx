@@ -156,6 +156,7 @@ function typedColumns(columns: ResultColumn[] | undefined) {
   return (columns || []).map((column, index) => ({
     ...column,
     showType: index === 0 ? 'CATEGORY' : 'NUMBER',
+    authorized: true,
   })) as any[];
 }
 

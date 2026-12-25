@@ -817,7 +817,8 @@ const ChatItem: React.FC<Props> = ({
                 </div>
               )}
 
-              {!preParseMode && (
+              {/* a2ui workflow 布局已渲染意图解析/SQL 生成节点时不再重复渲染 ParseTip */}
+              {!preParseMode && a2uiMessages.length === 0 && (
                 <ParseTip
                   isSimpleMode={isSimpleMode}
                   parseLoading={parseLoading}

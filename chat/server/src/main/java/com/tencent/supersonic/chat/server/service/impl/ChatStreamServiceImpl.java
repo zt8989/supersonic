@@ -980,31 +980,56 @@ public class ChatStreamServiceImpl implements ChatStreamService {
     }
 
     private boolean isSingleMetric(QueryResult queryResult) {
-        if (queryResult.getQueryColumns() == null || queryResult.getQueryColumns().size() != 2) {
+        if (queryResult.getQueryColumns() == null || rowCount(queryResult) != 1) {
             return false;
         }
-        String first = queryResult.getQueryColumns().get(1).getType();
-        return StringUtils.containsIgnoreCase(first, "number")
-                || StringUtils.containsIgnoreCase(first, "int")
-                || StringUtils.containsIgnoreCase(first, "decimal")
-                || StringUtils.containsIgnoreCase(first, "double")
-                || StringUtils.containsIgnoreCase(first, "float");
+        // 1 行 × 1 指标、无维度列（如 COUNT 总数）：也按单值结果处理
+        if (queryResult.getQueryColumns().size() == 1) {
+            return isNumericType(queryResult.getQueryColumns().get(0).getType());
+        }
+        if (queryResult.getQueryColumns().size() != 2) {
+            return false;
+        }
+        return isNumericType(queryResult.getQueryColumns().get(1).getType());
+    }
+
+    private boolean isNumericType(String type) {
+        String value = StringUtils.defaultString(type).toLowerCase();
+        return value.contains("number") || value.contains("int") || value.contains("decimal")
+                || value.contains("double") || value.contains("float") || value.contains("long");
     }
 
     private String metricTitle(QueryResult queryResult) {
+        if (queryResult.getQueryColumns().size() == 1) {
+            return queryResult.getQueryColumns().get(0).getName();
+        }
         return queryResult.getQueryColumns().get(1).getName();
     }
 
     private Object firstValue(QueryResult queryResult) {
         Map<String, Object> row = queryResult.getQueryResults().get(0);
-        String bizName = queryResult.getQueryColumns().get(1).getBizName();
-        return row.containsKey(bizName) ? row.get(bizName) : row.values().iterator().next();
+        int columnIndex = queryResult.getQueryColumns().size() == 1 ? 0 : 1;
+        String bizName = queryResult.getQueryColumns().get(columnIndex).getBizName();
+        if (row.containsKey(bizName)) {
+            return row.get(bizName);
+        }
+        return row.size() == 1 ? row.values().iterator().next()
+                : row.values().stream().skip(columnIndex).findFirst().orElse(null);
     }
 
-    /** 推荐图表类型：单指标聚合 → bar；指标维度均匀 → bar；带时间维度 → line；少类别 → pie */
+    /** 推荐图表类型：时间维度序列 → line；单指标聚合 → bar；指标维度均匀 → bar；少类别 → pie */
     private String recommendChartType(QueryResult queryResult) {
-        if (queryResult.getQueryColumns() == null) {
+        if (queryResult.getQueryColumns() == null || queryResult.getQueryColumns().isEmpty()) {
             return "table";
+        }
+        // 首列为日期维度且多行：按天趋势 → 折线图（对齐 v3 原型场景 C）
+        QueryColumn first = queryResult.getQueryColumns().get(0);
+        String firstType = StringUtils.defaultString(first.getType()).toLowerCase();
+        String firstShowType = StringUtils.defaultString(first.getShowType()).toLowerCase();
+        boolean firstIsDate = firstShowType.contains("date") || firstType.contains("date")
+                || isDateValues(queryResult);
+        if (rowCount(queryResult) > 1 && firstIsDate) {
+            return "line";
         }
         String queryMode = StringUtils.defaultString(queryResult.getQueryMode());
         if (queryResult.getQueryColumns().size() == 2 && rowCount(queryResult) > 1) {
@@ -1017,6 +1042,21 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             return "bar";
         }
         return "table";
+    }
+
+    /** 首列取值全为 yyyy-MM-dd（类型标记缺失时兜底）：按时间维度序列处理 */
+    private boolean isDateValues(QueryResult queryResult) {
+        if (queryResult.getQueryResults() == null || queryResult.getQueryResults().isEmpty()) {
+            return false;
+        }
+        String bizName = queryResult.getQueryColumns().get(0).getBizName();
+        for (Map<String, Object> row : queryResult.getQueryResults()) {
+            Object value = row == null ? null : row.get(bizName);
+            if (value == null || !String.valueOf(value).matches("20\\d{2}-\\d{2}-\\d{2}.*")) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private int rowCount(QueryResult queryResult) {
