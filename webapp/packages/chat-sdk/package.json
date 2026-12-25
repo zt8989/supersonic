@@ -6,6 +6,11 @@
   "unpkg": "dist/index.umd.js",
   "types": "dist/index.d.ts",
   "dependencies": {
+    "@a2ui/react": "0.17.3",
+    "@a2ui/web_core": "^0.19.1",
+    "@ag-ui/client": "1.0.7",
+    "@ag-ui/core": "1.0.7",
+    "@ag-ui/encoder": "1.0.7",
     "@ant-design/icons": "^4.7.0",
     "@uiw/react-watermark": "^0.0.5",
     "ahooks": "^3.7.8",
@@ -26,7 +31,8 @@
     "rehype-highlight": "^7.0.0",
     "remark-gfm": "^4.0.0",
     "sql-formatter": "^15.3.2",
-    "tslib": "^2.5.2"
+    "tslib": "^2.5.2",
+    "zod": "^3.25.76"
   },
   "peerDependencies": {
     "react": ">=16.8.0",
@@ -182,7 +188,12 @@
     "modulePaths": [],
     "moduleNameMapper": {
       "^react-native$": "react-native-web",
-      "^.+\\.module\\.(css|sass|scss)$": "identity-obj-proxy"
+      "^.+\\.module\\.(css|sass|scss)$": "identity-obj-proxy",
+      "^@ag-ui/core/schemas$": "<rootDir>../../node_modules/.pnpm/@ag-ui+core@1.0.7_zod@3.25.76/node_modules/@ag-ui/core/dist/schemas.js",
+      "^@a2ui/web_core/v1_0$": "<rootDir>src/service/mocks/a2uiStubs.js",
+      "^@a2ui/web_core/catalogs/basic/v1$": "<rootDir>src/service/mocks/a2uiStubs.js",
+      "^@a2ui/web_core$": "<rootDir>src/service/mocks/a2uiStubs.js",
+      "^@a2ui/react$": "<rootDir>src/service/mocks/a2uiStubs.js"
     },
     "moduleFileExtensions": [
       "web.js",

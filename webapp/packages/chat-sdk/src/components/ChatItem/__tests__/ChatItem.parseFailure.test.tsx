@@ -5,6 +5,7 @@ import { chatParse } from '../../../service';
 import { PARSE_TIMEOUT_TIP } from '../../../common/constants';
 
 // 只验证解析失败反馈链路：把解析阶段不渲染、且依赖 ESM 包（rehype-highlight 等）jest 无法转译的子组件替换为空实现
+jest.mock('@ag-ui/client', () => ({ __esModule: true, HttpAgent: class {} }));
 jest.mock('../ExpandParseTip', () => ({ __esModule: true, default: () => null }));
 jest.mock('../../ChatMsg/MarkDown', () => ({ __esModule: true, default: () => null }));
 jest.mock('../../Tools', () => ({ __esModule: true, default: () => null }));

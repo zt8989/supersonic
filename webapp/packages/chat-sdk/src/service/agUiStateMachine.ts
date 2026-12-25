@@ -1,31 +1,18 @@
 /**
- * AG-UI 事件状态机（纯函数）：把事件流归约为渲染与回退所需的运行状态。
+ * AG-UI 事件状态机（纯函数，薄适配层）：把官方 @ag-ui/client 校验后的事件归约为
+ * 渲染与回退所需的运行状态。协议与事件类型来自官方 SDK，这里只做归约。
  * 阶段进度 → 候选展示（STATE_SNAPSHOT）→ 最终 SQL/执行状态（STATE_DELTA）→
- * 执行结果（TOOL_CALL_RESULT）→ A2UI 组件目录（CUSTOM a2ui）→ 完成/错误。
+ * 执行结果（TOOL_CALL_RESULT）→ A2UI v1.0 渲染消息（CUSTOM a2ui）→ 完成/错误。
  */
-import type { AgUiEvent, AgUiStage } from './agUiStream';
+import type { AgUiStage } from './agUiStream';
 
-/** A2UI 受限组件目录 */
-export type A2uiComponentType =
-  | 'chart'
-  | 'table'
-  | 'text'
-  | 'markdown'
-  | 'metric_card'
-  | 'candidate_selector';
-
-export interface A2uiComponent {
-  type: A2uiComponentType;
-  id: string;
-  surfaceId?: string;
-  queryId?: number;
-  chartType?: string;
-  content?: string;
-  title?: string;
-  value?: any;
-  columns?: { name?: string; type?: string; bizName?: string }[];
-  data?: Record<string, any>[];
-  candidates?: { parseId?: number; s2sql?: string; dataSet?: string }[];
+/** A2UI v1.0 官方消息（createSurface / updateComponents / updateDataModel / deleteSurface） */
+export interface A2uiMessage {
+  version?: string;
+  createSurface?: Record<string, any>;
+  updateComponents?: Record<string, any>;
+  updateDataModel?: Record<string, any>;
+  deleteSurface?: Record<string, any>;
   [key: string]: any;
 }
 
@@ -38,9 +25,26 @@ export interface AgUiCandidate {
   confidence?: number;
 }
 
+/** 事件信封（与 @ag-ui/core 事件字段的宽松视图） */
+export interface AgUiEvent {
+  type: string;
+  runId?: string;
+  threadId?: string | number;
+  toolCallId?: string;
+  toolCallName?: string;
+  delta?: any;
+  snapshot?: Record<string, any>;
+  content?: string | Record<string, any>;
+  name?: string;
+  value?: Record<string, any>;
+  code?: string;
+  message?: string;
+  [key: string]: any;
+}
+
 export interface AgUiRunState {
   runId?: string;
-  threadId?: number;
+  threadId?: string;
   started: boolean;
   finished: boolean;
   error?: { code?: string; message?: string };
@@ -56,23 +60,23 @@ export interface AgUiRunState {
   queryId?: number;
   executeState?: string;
   textSummary?: string;
-  /** TOOL_CALL_RESULT 载荷（queryId、行数、列结构） */
-  toolResult?: { queryId?: number; rowCount?: number; columns?: any[] };
-  /** 顺序收到的 A2UI 组件目录 */
-  components: A2uiComponent[];
+  /** TOOL_CALL_RESULT 载荷（content 为 JSON 字符串或对象） */
+  toolResult?: Record<string, any>;
+  /** 顺序收到的 A2UI v1.0 官方消息（CUSTOM a2ui 的 value） */
+  a2uiMessages: A2uiMessage[];
 }
 
 export function initialAgUiState(): AgUiRunState {
-  return { started: false, finished: false, completedStages: [], components: [] };
+  return { started: false, finished: false, completedStages: [], a2uiMessages: [] };
 }
 
 export function applyAgUiEvent(state: AgUiRunState, event: AgUiEvent): AgUiRunState {
-  const next: AgUiRunState = { ...state, components: state.components };
+  const next: AgUiRunState = { ...state, a2uiMessages: state.a2uiMessages };
   switch (event.type) {
     case 'RUN_STARTED':
       next.started = true;
       next.runId = event.runId;
-      next.threadId = event.threadId;
+      next.threadId = event.threadId as string | undefined;
       break;
     case 'RUN_FINISHED':
       next.finished = true;
@@ -93,27 +97,34 @@ export function applyAgUiEvent(state: AgUiRunState, event: AgUiEvent): AgUiRunSt
       break;
     case 'STATE_SNAPSHOT':
       next.snapshot = {
-        queryId: event.snapshot?.queryId,
-        candidates: event.snapshot?.candidates || [],
+        queryId: (event.snapshot as any)?.queryId,
+        candidates: (event.snapshot as any)?.candidates || [],
       };
-      if (event.snapshot?.queryId != null) {
-        next.queryId = event.snapshot.queryId;
+      if ((event.snapshot as any)?.queryId != null) {
+        next.queryId = (event.snapshot as any).queryId;
       }
       break;
     case 'STATE_DELTA':
-      for (const op of event.deltaOps || []) {
+      for (const op of event.delta || []) {
         applyPatch(next, op);
       }
       break;
-    case 'TOOL_CALL_RESULT':
-      next.toolResult = event.content;
+    case 'TOOL_CALL_RESULT': {
+      const raw = event.content;
+      if (typeof raw === 'string') {
+        try {
+          next.toolResult = JSON.parse(raw);
+        } catch {
+          next.toolResult = undefined;
+        }
+      } else {
+        next.toolResult = raw as Record<string, any>;
+      }
       break;
+    }
     case 'CUSTOM':
       if (event.name === 'a2ui' && event.value) {
-        const component = event.value.component;
-        if (component?.type) {
-          next.components = [...next.components, component as A2uiComponent];
-        }
+        next.a2uiMessages = [...next.a2uiMessages, event.value as A2uiMessage];
       }
       break;
     default:
@@ -142,4 +153,34 @@ function applyPatch(state: AgUiRunState, op: { op: string; path: string; value: 
 /** 事件流是否成功走到 RUN_FINISHED */
 export function isRunSuccessful(state: AgUiRunState): boolean {
   return state.finished && !state.error;
+}
+
+/** 从 A2UI 消息序列提取 surface dataModel（updateDataModel / createSurface 内联） */
+export function extractDataModel(messages: A2uiMessage[]): Record<string, any> | undefined {
+  let model: Record<string, any> | undefined;
+  for (const message of messages) {
+    if (message.updateDataModel?.value != null) {
+      const path: string = message.updateDataModel.path || '/';
+      const value = message.updateDataModel.value;
+      if (path === '/') {
+        model = value;
+      } else {
+        model = { ...(model || {}) };
+        const keys = path.split('/').filter(Boolean);
+        let cursor: any = model;
+        keys.forEach((key, index) => {
+          if (index === keys.length - 1) {
+            cursor[key] = value;
+          } else {
+            cursor[key] = cursor[key] || {};
+            cursor = cursor[key];
+          }
+        });
+      }
+    }
+    if (message.createSurface?.dataModel) {
+      model = { ...(model || {}), ...message.createSurface.dataModel };
+    }
+  }
+  return model;
 }

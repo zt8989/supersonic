@@ -84,7 +84,12 @@ test("Q1 哪位用户的消息最多？：答案卡 SUCCESS，命中用户且计
   ).toBeGreaterThanOrEqual(env.q1MinCount);
 
   await waitForAnswerCard(page);
-  // 答案卡在 DOM 中渲染出该用户，保证截图里是结果而不是 loading
+  // 答案卡（A2UI Tabs）默认显示「图表」Tab；切到「数据」Tab 后表格行在 DOM 渲染出该用户，
+  // 保证截图里是结果而不是 loading
+  const dataTabQ1 = page.getByRole("tab", { name: "数据" });
+  if ((await dataTabQ1.count()) > 0) {
+    await dataTabQ1.first().click();
+  }
   await expect(visible(page.getByText(userTextPattern(env.q1User))).first()).toBeVisible({ timeout: 60_000 });
   await screenshot(testInfo, page, "03-q1-answer.png");
 });
