@@ -451,7 +451,8 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             model.put("textSummary", queryResult.getTextSummary());
         }
         int rowCount = rowCount(queryResult);
-        if (rowCount == 1 && isSingleMetric(queryResult)) {
+        // 与组件表同口径：无维度的纯单指标才输出 metric 汇总节点
+        if (rowCount == 1 && isSingleMetric(queryResult) && !hasCategoryColumn(queryResult)) {
             Map<String, Object> metric = new LinkedHashMap<>();
             metric.put("title", metricTitle(queryResult));
             metric.put("value", firstValue(queryResult));
@@ -523,7 +524,10 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         Long queryId = queryResult.getQueryId();
         List<Map<String, Object>> components = new ArrayList<>();
         boolean hasText = StringUtils.isNotBlank(queryResult.getTextSummary());
-        boolean hasMetric = rowCount(queryResult) == 1 && isSingleMetric(queryResult);
+        // #71：单指标「无维度」才折叠成纯数字指标卡；带下钻维度（如「哪位用户的消息最多」→
+        // 用户名+消息数）时维度值是答案的一部分，必须走表格形态把维度列渲染进 DOM
+        boolean hasMetric = rowCount(queryResult) == 1 && isSingleMetric(queryResult)
+                && !hasCategoryColumn(queryResult);
         boolean hasSelector = candidates != null && candidates.size() > 1;
 
         Map<String, Object> root;
@@ -653,26 +657,55 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         return component;
     }
 
-    private boolean isSingleMetric(QueryResult queryResult) {
-        if (queryResult.getQueryColumns() == null
-                || queryResult.getQueryColumns().size() != 2) {
+    /**
+     * 结果是否带下钻维度列。用于阻止「单指标+维度」结果被折叠成只显示数字的指标卡
+     * （#71，PR #40/#47 时期为维度+指标表格）：非数值列即维度；全数值列但语义层标注了
+     * CATEGORY（如数值 ID 作下钻维度）且存在多列时也视为带维度。
+     */
+    private boolean hasCategoryColumn(QueryResult queryResult) {
+        List<QueryColumn> columns = queryResult.getQueryColumns();
+        if (columns == null || columns.isEmpty()) {
             return false;
         }
-        String first = queryResult.getQueryColumns().get(1).getType();
-        return StringUtils.containsIgnoreCase(first, "number")
-                || StringUtils.containsIgnoreCase(first, "int")
-                || StringUtils.containsIgnoreCase(first, "decimal")
-                || StringUtils.containsIgnoreCase(first, "double")
-                || StringUtils.containsIgnoreCase(first, "float");
+        for (QueryColumn column : columns) {
+            if (column != null && StringUtils.isNotBlank(column.getType())
+                    && !isNumericType(column.getType())) {
+                return true;
+            }
+        }
+        boolean hasCategoryMark = columns.stream().anyMatch(column -> column != null
+                && "CATEGORY".equalsIgnoreCase(column.getShowType()));
+        boolean hasNumericColumn = columns.stream().anyMatch(column -> column != null
+                && StringUtils.isNotBlank(column.getType()) && isNumericType(column.getType()));
+        return hasCategoryMark && hasNumericColumn && columns.size() > 1;
+    }
+
+    private boolean isNumericType(String type) {
+        return StringUtils.containsIgnoreCase(type, "number")
+                || StringUtils.containsIgnoreCase(type, "int")
+                || StringUtils.containsIgnoreCase(type, "decimal")
+                || StringUtils.containsIgnoreCase(type, "double")
+                || StringUtils.containsIgnoreCase(type, "float");
+    }
+
+    private boolean isSingleMetric(QueryResult queryResult) {
+        List<QueryColumn> columns = queryResult.getQueryColumns();
+        if (columns == null || columns.isEmpty() || columns.size() > 2) {
+            return false;
+        }
+        // 指标列约定为末列：1 列（纯聚合，如 COUNT(*)）或 2 列（维度+指标）均视为单指标
+        return isNumericType(columns.get(columns.size() - 1).getType());
     }
 
     private String metricTitle(QueryResult queryResult) {
-        return queryResult.getQueryColumns().get(1).getName();
+        List<QueryColumn> columns = queryResult.getQueryColumns();
+        return columns.get(columns.size() - 1).getName();
     }
 
     private Object firstValue(QueryResult queryResult) {
         Map<String, Object> row = queryResult.getQueryResults().get(0);
-        String bizName = queryResult.getQueryColumns().get(1).getBizName();
+        List<QueryColumn> columns = queryResult.getQueryColumns();
+        String bizName = columns.get(columns.size() - 1).getBizName();
         return row.containsKey(bizName) ? row.get(bizName) : row.values().iterator().next();
     }
 
