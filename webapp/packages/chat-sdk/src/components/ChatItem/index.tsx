@@ -118,6 +118,9 @@ const ChatItem: React.FC<Props> = ({
   const [a2uiMessages, setA2uiMessages] = useState<A2uiMessage[]>([]);
   // 流式期间的增量快照：节点逐个出现，RUN_ERROR 时已出现的节点保留
   const liveA2uiRef = useRef<A2uiMessage[]>([]);
+  // 顶部思考过程：流式 TOOL_CALL_ARGS 增量文本与进行中状态
+  const [streamingThinking, setStreamingThinking] = useState<string>();
+  const [thinkingActive, setThinkingActive] = useState(false);
   // 大模型流式阶段（issue #69）：thinking=模型思考中 / message=模型生成中，解析结束后复位
   const [parseStage, setParseStage] = useState<'thinking' | 'message'>();
   // 最新会话 id：会话切换瞬间挂起中的发送以最新会话为准，不再落进旧会话 (issue #27)
@@ -143,6 +146,8 @@ const ChatItem: React.FC<Props> = ({
     setDataCache({});
     setIsParseError(false);
     setA2uiMessages([]);
+    setStreamingThinking(undefined);
+    setThinkingActive(false);
     liveA2uiRef.current = [];
   };
 
@@ -290,6 +295,11 @@ const ChatItem: React.FC<Props> = ({
           liveA2uiRef.current = progress.a2uiMessages;
           setA2uiMessages(progress.a2uiMessages);
           setExecuteMode(true);
+          // 顶部思考过程：流式增量 + 进行中状态（结束后折叠为已完成）
+          if (progress.state.thinkingText) {
+            setStreamingThinking(progress.state.thinkingText);
+          }
+          setThinkingActive(!progress.finished && !progress.error);
         }
       );
       if (conversationIdRef.current !== targetChatId) {
@@ -669,6 +679,11 @@ const ChatItem: React.FC<Props> = ({
           liveA2uiRef.current = progress.a2uiMessages;
           setA2uiMessages(progress.a2uiMessages);
           setExecuteMode(true);
+          // 顶部思考过程：流式增量 + 进行中状态（结束后折叠为已完成）
+          if (progress.state.thinkingText) {
+            setStreamingThinking(progress.state.thinkingText);
+          }
+          setThinkingActive(!progress.finished && !progress.error);
         }
       );
       if (conversationIdRef.current !== targetChatId) {
@@ -888,6 +903,8 @@ const ChatItem: React.FC<Props> = ({
                       onRequery={executeRequery}
                       onNodeAction={handleNodeAction}
                       requeryLoading={executeLoading}
+                      streamingThinking={streamingThinking}
+                      thinkingActive={thinkingActive}
                     />
                   ) : (
                     <ExecuteItem

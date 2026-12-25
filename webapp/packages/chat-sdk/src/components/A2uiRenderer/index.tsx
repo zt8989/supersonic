@@ -11,7 +11,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { A2uiSurface, MarkdownComponentContext } from '@a2ui/react';
 import { MessageProcessor } from '@a2ui/web_core';
 import type { A2uiMessage } from '../../service/agUiStateMachine';
-import { supersonicChatCatalog, CandidateSelectorContext, SqlReexecuteContext, WorkflowActionsContext } from './supersonicCatalog';
+import { supersonicChatCatalog, CandidateSelectorContext, SqlReexecuteContext, WorkflowActionsContext, ThinkingStreamContext } from './supersonicCatalog';
 import MarkDown from '../ChatMsg/MarkDown';
 
 type Props = {
@@ -28,6 +28,9 @@ type Props = {
   /** Workflow 节点按钮动作（导出日志等） */
   onNodeAction?: (action: string, nodeId?: string) => void;
   requeryLoading?: boolean;
+  /** 思考过程流式增量（TOOL_CALL_ARGS 累积，RUN 未结束时展示） */
+  streamingThinking?: string;
+  thinkingActive?: boolean;
 };
 
 /** 项目 Markdown 渲染组件（官方 Text 组件的 Markdown 管线） */
@@ -44,6 +47,8 @@ const A2uiRenderer: React.FC<Props> = ({
   onRequery,
   onNodeAction,
   requeryLoading,
+  streamingThinking,
+  thinkingActive,
 }) => {
   const processor = useMemo(
     () =>
@@ -96,6 +101,9 @@ const A2uiRenderer: React.FC<Props> = ({
         <WorkflowActionsContext.Provider
           value={{ onRequery, onNodeAction, requeryLoading }}
         >
+        <ThinkingStreamContext.Provider
+          value={{ liveText: streamingThinking, active: thinkingActive }}
+        >
         <MarkdownComponentContext.Provider value={ChatMarkdown}>
           <div className="a2ui-renderer">
             {surfaces.map(surface => (
@@ -103,6 +111,7 @@ const A2uiRenderer: React.FC<Props> = ({
             ))}
           </div>
         </MarkdownComponentContext.Provider>
+        </ThinkingStreamContext.Provider>
         </WorkflowActionsContext.Provider>
       </SqlReexecuteContext.Provider>
     </CandidateSelectorContext.Provider>

@@ -59,6 +59,14 @@ export const SqlReexecuteContext = React.createContext<{
   executing?: boolean;
 }>({});
 
+/** 思考过程流式上下文：流式期间的增量文本由状态机经应用注入（优先于 dataModel 绑定） */
+export const ThinkingStreamContext = React.createContext<{
+  /** 进行中的流式思考文本（TOOL_CALL_ARGS 增量累积） */
+  liveText?: string;
+  /** 思考进行中（RUN 未结束） */
+  active?: boolean;
+}>({});
+
 /** Workflow 节点动作回调（应用注入）：重新查询（日期范围）与节点按钮（导出日志等） */
 export const WorkflowActionsContext = React.createContext<{
   onRequery?: (range?: { startDate: string; endDate: string }) => void;
@@ -333,6 +341,98 @@ const NODE_ICONS: Record<string, React.ReactNode> = {
   database: <DatabaseOutlined style={{ color: '#52c41a' }} />,
 };
 
+/** ThinkingProcess：顶部思考过程节点（浅色底 + 左侧细竖线，无虚线边框；流式逐字、完成折叠） */
+export const ThinkingProcessComponent = createComponentImplementation(
+  {
+    name: 'ThinkingProcess',
+    schema: z.object({
+      status: CommonSchemas.DynamicString.optional(),
+      text: CommonSchemas.DynamicString.optional(),
+      costMs: CommonSchemas.DynamicValue.optional(),
+    }),
+  },
+  ({ props }) => {
+    const { liveText, active } = useContext(ThinkingStreamContext);
+    const boundText = typeof props.text === 'string' ? props.text : '';
+    const isActive = active === true || props.status === 'thinking';
+    const displayText = isActive && liveText ? liveText : boundText;
+    const [collapsed, setCollapsed] = useState(false);
+    const [everDone, setEverDone] = useState(!isActive);
+    // 思考结束（有正文且不再 active）自动折叠为「已完成（N 字，耗时）」
+    useEffect(() => {
+      if (!isActive && displayText) {
+        setEverDone(true);
+        setCollapsed(true);
+      }
+    }, [isActive, displayText]);
+    const bodyText = displayText || (isActive ? '' : '暂无推理内容输出');
+    return (
+      <div
+        className="a2ui-thinking"
+        style={{
+          background: '#f7f8fa',
+          borderLeft: '3px solid #c9d4e3',
+          borderRadius: 6,
+          padding: '8px 12px',
+          marginBottom: 4,
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: collapsed ? 0 : 6,
+          }}
+        >
+          <Space size={6}>
+            <Typography.Text strong style={{ fontSize: 13 }}>
+              思考过程
+            </Typography.Text>
+            {isActive ? (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                思考中…
+              </Typography.Text>
+            ) : (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {`已完成（${(displayText || '').length} 字${
+                  props.costMs != null ? `，耗时: ${props.costMs} ms` : ''
+                }）`}
+              </Typography.Text>
+            )}
+          </Space>
+          {everDone && (
+            <Button
+              size="small"
+              type="text"
+              className="a2ui-thinking-toggle"
+              onClick={() => setCollapsed(value => !value)}
+            >
+              {collapsed ? '展开' : '收起'}
+            </Button>
+          )}
+        </div>
+        {!collapsed && (
+          <pre
+            className="a2ui-thinking-text"
+            style={{
+              margin: 0,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              fontSize: 12,
+              lineHeight: '20px',
+              maxHeight: 220,
+              overflow: 'auto',
+            }}
+          >
+            {bodyText}
+          </pre>
+        )}
+      </div>
+    );
+  }
+);
+
 type NodeAction = { label?: string; action?: string };
 
 /** WorkflowNode：workflow 节点卡片（标题图标 + 耗时 + 动作按钮 + 可折叠正文） */
@@ -346,6 +446,7 @@ export const WorkflowNodeComponent = createComponentImplementation(
       collapsible: CommonSchemas.DynamicBoolean.optional(),
       defaultCollapsed: CommonSchemas.DynamicBoolean.optional(),
       actions: z.array(z.object({ label: z.string().optional(), action: z.string().optional() })).optional(),
+      errorText: CommonSchemas.DynamicString.optional(),
       child: z.string().optional(),
     }),
   },
@@ -411,6 +512,15 @@ export const WorkflowNodeComponent = createComponentImplementation(
         }
         styles={{ body: isCollapsed ? { display: 'none' } : {} }}
       >
+        {props.errorText ? (
+          <Typography.Text
+            type="danger"
+            className="a2ui-workflow-node-error"
+            style={{ display: 'block', marginBottom: 8, whiteSpace: 'pre-wrap' }}
+          >
+            {props.errorText}
+          </Typography.Text>
+        ) : null}
         {props.child ? buildChild(props.child) : null}
       </Card>
     );
@@ -602,6 +712,7 @@ export const ResultViewComponent = createComponentImplementation(
       chartType: CommonSchemas.DynamicString.optional(),
       columns: CommonSchemas.DynamicValue.optional(),
       rows: CommonSchemas.DynamicValue.optional(),
+      errorText: CommonSchemas.DynamicString.optional(),
     }),
   },
   ({ props }) => {
@@ -703,8 +814,43 @@ export const ResultViewComponent = createComponentImplementation(
       return <Typography.Text type="secondary">暂无图表数据</Typography.Text>;
     })();
 
+    const errorText = typeof props.errorText === 'string' ? props.errorText : '';
+    const exportButtons = (extra?: React.ReactNode) => (
+      <Space style={{ marginTop: 8 }}>
+        <Button size="small" icon={<DownloadOutlined />} disabled={!!errorText} onClick={exportData}>
+          导出数据
+        </Button>
+        <Button size="small" icon={<DownloadOutlined />} disabled={!!errorText} onClick={exportImage}>
+          导出图片
+        </Button>
+        {extra}
+      </Space>
+    );
     return (
       <div className="a2ui-result-view">
+        {errorText ? (
+          <div
+            className="a2ui-result-view-error"
+            style={{
+              background: '#fff2f0',
+              border: '1px solid #ffccc7',
+              borderRadius: 6,
+              padding: '8px 12px',
+              marginBottom: 8,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+            }}
+          >
+            <Typography.Text type="danger" style={{ whiteSpace: 'pre-wrap' }}>
+              {errorText}
+            </Typography.Text>
+            <Button size="small" className="a2ui-result-retry" onClick={() => onRequery?.()}>
+              再试一次
+            </Button>
+          </div>
+        ) : null}
         <div
           style={{
             display: 'flex',
@@ -728,14 +874,7 @@ export const ResultViewComponent = createComponentImplementation(
         {isTable ? (
           <div>
             <Table data={data} question="" />
-            <Space style={{ marginTop: 8 }}>
-              <Button size="small" icon={<DownloadOutlined />} onClick={exportData}>
-                导出数据
-              </Button>
-              <Button size="small" icon={<DownloadOutlined />} onClick={exportImage}>
-                导出图片
-              </Button>
-            </Space>
+            {exportButtons()}
           </div>
         ) : (
           <div
@@ -780,11 +919,7 @@ export const ResultViewComponent = createComponentImplementation(
               />
             </div>
             {chartBody}
-            <Space style={{ marginTop: 8 }}>
-              <Button size="small" icon={<DownloadOutlined />} onClick={exportImage}>
-                导出图片
-              </Button>
-            </Space>
+            {exportButtons()}
           </div>
         )}
       </div>
@@ -809,6 +944,7 @@ export const supersonicChatCatalog: Catalog<any> = new Catalog(
     RecallInfoComponent,
     SqlViewComponent,
     WorkflowNodeComponent,
+    ThinkingProcessComponent,
     IntentSummaryComponent,
     QueryFilterRowComponent,
     SchemaMapComponent,

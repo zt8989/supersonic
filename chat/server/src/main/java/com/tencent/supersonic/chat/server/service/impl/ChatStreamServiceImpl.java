@@ -439,9 +439,6 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         executeReq.setSaveAnswer(true);
         executeReq.setQueryText("");
 
-        emitToolCallWithRunId(runId, sink, "sql_execute",
-                Map.of("queryId", queryId, "parseId", parseInfo.getId()));
-
         String sqlExecuteToolCallId = emitExecuteToolCallStart(sink,
                 Map.of("queryId", queryId, "parseId", parseInfo.getId()));
 
@@ -559,7 +556,8 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             }
             String bodyId = "intent_body_" + queryId;
             components.add(workflowNode("intent_node_" + queryId, "意图解析", "file-search", costMs,
-                    false, false, null, bodyId));
+                    false, false, null, bodyId,
+                    parseError == null ? null : binding("/parseError")));
             components.add(column(bodyId, List.of("intent_summary_" + queryId,
                     "intent_filter_" + queryId, "intent_tabs_" + queryId)));
 
@@ -916,6 +914,13 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         private Map<String, Object> workflowNode(String id, String title, String icon, Long costMs,
                 boolean collapsible, boolean defaultCollapsed, List<Map<String, Object>> actions,
                 String childId) {
+            return workflowNode(id, title, icon, costMs, collapsible, defaultCollapsed, actions,
+                    childId, null);
+        }
+
+        private Map<String, Object> workflowNode(String id, String title, String icon, Long costMs,
+                boolean collapsible, boolean defaultCollapsed, List<Map<String, Object>> actions,
+                String childId, Object errorText) {
             Map<String, Object> node = a2uiComponent("WorkflowNode", id);
             node.put("title", title);
             node.put("icon", icon);
@@ -928,6 +933,9 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             }
             if (actions != null && !actions.isEmpty()) {
                 node.put("actions", actions);
+            }
+            if (errorText != null) {
+                node.put("errorText", errorText);
             }
             node.put("child", childId);
             return node;
@@ -1115,6 +1123,17 @@ public class ChatStreamServiceImpl implements ChatStreamService {
                 Object parsed = objectMapper.readValue((String) value, Object.class);
                 if (parsed instanceof Map) {
                     return (Map<String, Object>) parsed;
+                }
+            } catch (Exception e) {
+                return null;
+            }
+        }
+        // POJO（如解析内存态的 ParseResult/LLMResp）：经 Jackson 转换后取字段
+        if (value != null) {
+            try {
+                Object converted = objectMapper.convertValue(value, Object.class);
+                if (converted instanceof Map) {
+                    return (Map<String, Object>) converted;
                 }
             } catch (Exception e) {
                 return null;

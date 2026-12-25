@@ -10,6 +10,7 @@ import com.agui.community.core.event.ToolCallResultEvent;
 import com.agui.community.core.event.ToolCallStartEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tencent.supersonic.chat.api.pojo.request.ChatExecuteReq;
+import com.tencent.supersonic.chat.api.pojo.request.ChatParseReq;
 import com.tencent.supersonic.chat.api.pojo.response.ChatParseResp;
 import com.tencent.supersonic.chat.api.pojo.response.QueryResult;
 import com.tencent.supersonic.chat.server.service.ChatManageService;
@@ -291,8 +292,8 @@ class ChatStreamServiceImplTest {
         Map<String, Object> rootComponent = findComponent(components, "root");
         assertNotNull(rootComponent);
         assertEquals("Column", rootComponent.get("component"));
-        assertEquals(List.of("intent_node_100", "sql_node_100", "result_node_100", "selector_100"),
-                rootComponent.get("children"));
+        assertEquals(List.of("thinking_node_100", "intent_node_100", "sql_node_100",
+                "result_node_100", "selector_100"), rootComponent.get("children"));
         // 数据查询节点终态带耗时
         Map<String, Object> resultNodeFinal = findComponent(components, "result_node_100");
         assertNotNull(resultNodeFinal.get("costMs"));
@@ -349,14 +350,9 @@ class ChatStreamServiceImplTest {
         single.setQueryId(100L);
         single.setQueryState(QueryState.SUCCESS);
         single.setQuerySql("SELECT SUM(pv) FROM t");
-        List<QueryColumn> cols = new ArrayList<>();
-        cols.add(new QueryColumn("指标", "varchar", "metric_name"));
-        cols.add(new QueryColumn("访问量", "bigint", "pv"));
-        single.setQueryColumns(cols);
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("metric_name", "访问量");
-        row.put("pv", 1000);
-        single.setQueryResults(List.of(row));
+        // 1 行 × 1 列数值、无维度列（如 COUNT 总数）
+        single.setQueryColumns(new ArrayList<>(List.of(new QueryColumn("访问量", "bigint", "pv"))));
+        single.setQueryResults(List.of(new LinkedHashMap<>(Map.of("pv", 1000))));
         when(chatQueryService.execute(any())).thenReturn(single);
 
         List<Event> events = run(ChatStreamReq.builder().runId("run-single").queryText("访问量是多少")
@@ -384,11 +380,18 @@ class ChatStreamServiceImplTest {
 
         List<Event> events = run(ChatStreamReq.builder().runId("run-2").queryText("随便问问").build());
 
-        assertEquals(2, events.size());
+        // RUN_STARTED + 意图解析错误态 a2ui（createSurface/updateDataModel/updateComponents）+ RUN_ERROR
+        assertEquals(5, events.size());
         assertEquals("RUN_STARTED", type(events.get(0)));
-        assertEquals("RUN_ERROR", type(events.get(1)));
+        assertEquals("RUN_ERROR", type(events.get(4)));
         assertEquals("No semantic entities can be mapped against user question.",
-                ((RunErrorEvent) events.get(1)).message());
+                ((RunErrorEvent) events.get(4)).message());
+        // 意图解析节点带解析失败原因
+        List<Map<String, Object>> errorComponents =
+                (List<Map<String, Object>>) a2uiPayload(a2uiEvents(events), 2).get("components");
+        Map<String, Object> intentNode = findComponent(errorComponents, "intent_node_100");
+        assertNotNull(intentNode);
+        assertEquals(Map.of("@path", "/parseError"), intentNode.get("errorText"));
         verify(chatQueryService, never()).execute(any());
     }
 
@@ -482,9 +485,14 @@ class ChatStreamServiceImplTest {
                 (Map<String, Object>) messages.get(1).get("updateDataModel");
         assertEquals("chat_100", updateDataModel.get("surfaceId"));
         Map<String, Object> dataModel = (Map<String, Object>) updateDataModel.get("value");
-        assertEquals(2, ((List<?>) dataModel.get("rows")).size());
         assertEquals("SELECT department, SUM(pv) FROM t GROUP BY department",
                 ((Map<String, Object>) dataModel.get("parseInfo")).get("parsedS2SQL"));
+        // rows 在执行数据到位后的 updateDataModel（第 8 段，index 7）出现
+        Map<String, Object> dataModelWithRows =
+                (Map<String, Object>) messages.get(7).get("updateDataModel");
+        assertEquals(2,
+                ((List<?>) ((Map<String, Object>) dataModelWithRows.get("value")).get("rows"))
+                        .size());
         Map<String, Object> updateComponents =
                 (Map<String, Object>) messages.get(2).get("updateComponents");
         assertEquals("chat_100", updateComponents.get("surfaceId"));
