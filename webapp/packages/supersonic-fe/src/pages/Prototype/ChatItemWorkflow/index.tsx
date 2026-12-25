@@ -18,6 +18,7 @@ import {
   Input,
   Select,
   Space,
+  Switch,
   Table as AntTable,
   Tabs,
   Tag,
@@ -501,32 +502,55 @@ const LineChart: React.FC<{ columns: ColumnType[]; rows: any[]; animate?: boolea
   return <div ref={ref} style={{ width: '100%', height: 360 }} />;
 };
 
-// ---------- 图表类型下拉（右下角） ----------
-export type ChartType = 'line' | 'bar' | 'pie' | 'table';
+// ---------- 图表类型下拉（图表视图内部右上角，与原版对齐） ----------
+export type ChartType = 'line' | 'bar' | 'pie';
 
 const CHART_TYPE_LABEL: Record<ChartType, string> = {
   line: '折线图',
   bar: '柱状图',
   pie: '饼图',
-  table: '表格',
 };
 
 const ChartTypeSelect: React.FC<{
   value: ChartType;
   onChange: (t: ChartType) => void;
 }> = ({ value, onChange }) => (
-  <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '8px 0' }}>
-    <Select
-      size="small"
-      value={value}
-      onChange={onChange}
-      style={{ width: 110 }}
-      options={(Object.keys(CHART_TYPE_LABEL) as ChartType[]).map(t => ({ value: t, label: CHART_TYPE_LABEL[t] }))}
-    />
-  </div>
+  <Select
+    size="small"
+    variant="borderless"
+    value={value}
+    onChange={onChange}
+    style={{ minWidth: 96, fontWeight: 500 }}
+    popupMatchSelectWidth={false}
+    options={(Object.keys(CHART_TYPE_LABEL) as ChartType[]).map(t => ({ value: t, label: CHART_TYPE_LABEL[t] }))}
+  />
 );
 
-// ---------- 节点 3：数据查询（多行：图表 + 表格同屏 + 图表类型下拉） ----------
+// ---------- 图表/数据 二选一 Switch（右上角，与原版对齐） ----------
+const ChartDataSwitch: React.FC<{ isTable: boolean; onChange: (v: boolean) => void }> = ({ isTable, onChange }) => (
+  <Space size={6}>
+    <Switch size="small" checked={isTable} onChange={onChange} />
+    <Text style={{ fontSize: 13 }}>表格</Text>
+  </Space>
+);
+
+// 日期快捷范围行（与原版对齐的 mock）
+const DATE_SHORTCUTS = ['近7天', '近30天', '近60天', '近90天'];
+const DateShortcutRow: React.FC<{ active?: string; onSelect?: (v: string) => void }> = ({ active = '近7天', onSelect }) => (
+  <Space split={<span style={{ color: '#ddd' }}>|</span>} size={12}>
+    {DATE_SHORTCUTS.map(d => (
+      <a
+        key={d}
+        onClick={() => onSelect?.(d)}
+        style={{ color: d === active ? '#1677ff' : '#333', fontWeight: d === active ? 600 : 400 }}
+      >
+        {d}
+      </a>
+    ))}
+  </Space>
+);
+
+// ---------- 节点 3：数据查询（图表/数据 Switch 二选一，默认图表；图表类型下拉在图表视图右上角） ----------
 const MultiRowResultNode: React.FC<{
   card: string;
   log: (node: string, detail: string) => void;
@@ -536,8 +560,12 @@ const MultiRowResultNode: React.FC<{
   defaultChartType?: ChartType;
   visibleRows?: number; // 动画用：表格已出现行数，undefined=全部
   costMs?: number;
-}> = ({ card, log, columns, rows, question, defaultChartType = 'bar', visibleRows, costMs = 82 }) => {
+  forceIsTable?: boolean; // 动画用：外部控制 图表/数据 Switch
+}> = ({ card, log, columns, rows, question, defaultChartType = 'bar', visibleRows, costMs = 82, forceIsTable }) => {
   const [chartType, setChartType] = useState<ChartType>(defaultChartType);
+  const [isTableState, setIsTable] = useState(false); // false=图表，true=数据
+  const isTable = forceIsTable !== undefined ? forceIsTable : isTableState;
+  const [dateShortcut, setDateShortcut] = useState('近7天');
   const node = '数据查询';
   const shownRows = visibleRows === undefined ? rows : rows.slice(0, visibleRows);
   const chartData = makeMsgData(columns, shownRows);
@@ -549,42 +577,57 @@ const MultiRowResultNode: React.FC<{
     log(node, `图表类型下拉切换为「${CHART_TYPE_LABEL[t]}」`);
   };
 
+  const switchToTable = (v: boolean) => {
+    setIsTable(v);
+    log(node, `Switch 切换到「${v ? '数据' : '图表'}」视图`);
+  };
+
+  const exportButtons = (
+    <Space style={{ marginTop: 8 }}>
+      <Button size="small" icon={<DownloadOutlined />} onClick={() => log(node, '点击「导出数据」（mock）')}>
+        导出数据
+      </Button>
+      <Button size="small" icon={<DownloadOutlined />} onClick={() => log(node, '点击「导出图片」（mock）')}>
+        导出图片
+      </Button>
+    </Space>
+  );
+
   return (
     <Card
       size="small"
       title={
         <Space>
-          <DatabaseOutlined style={{ color: '#52c41a' }} />
+          <span style={{ color: '#52c41a', fontSize: 16 }}>✓</span>
           {`数据查询（耗时: ${costMs}ms）`}
         </Space>
       }
+      extra={<ChartDataSwitch isTable={isTable} onChange={switchToTable} />}
       style={{ marginBottom: 12 }}
     >
-      {chartType !== 'table' && (
+      {isTable ? (
+        // 数据视图：只有表格 + 导出按钮
         <div>
+          <ChatTable data={chartData} question={question} loading={false} />
+          {exportButtons}
+        </div>
+      ) : (
+        // 图表视图：内层灰底卡片，问题标题 + 日期快捷范围 + 右上角图表类型下拉 + 图表
+        <div style={{ background: '#f7f8fa', borderRadius: 8, padding: 16 }}>
+          <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 12 }}>{question}</div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <DateShortcutRow active={dateShortcut} onSelect={v => { setDateShortcut(v); log(node, `日期快捷范围切到「${v}」（mock，数据不变）`); }} />
+            <ChartTypeSelect value={chartType} onChange={changeChartType} />
+          </div>
           {chartType === 'line' && <LineChart columns={columns} rows={shownRows} />}
           {chartType === 'bar' && (
-            <Bar data={chartData} question={question} loading={false} metricField={metricField} />
+            <Bar data={chartData} question="" loading={false} metricField={metricField} />
           )}
           {chartType === 'pie' && (
-            <Pie data={chartData} question={question} loading={false} metricField={metricField} categoryField={categoryField} />
+            <Pie data={chartData} question="" loading={false} metricField={metricField} categoryField={categoryField} />
           )}
         </div>
       )}
-      <ChartTypeSelect value={chartType} onChange={changeChartType} />
-      {chartType === 'table' ? (
-        <ChatTable data={chartData} question={question} loading={false} />
-      ) : (
-        <ChatTable data={chartData} question={question} loading={false} />
-      )}
-      <Space style={{ marginTop: 8 }}>
-        <Button size="small" icon={<DownloadOutlined />} onClick={() => log(node, '点击「导出数据」（mock）')}>
-          导出数据
-        </Button>
-        <Button size="small" icon={<DownloadOutlined />} onClick={() => log(node, '点击「导出图片」（mock）')}>
-          导出图片
-        </Button>
-      </Space>
     </Card>
   );
 };
@@ -602,14 +645,14 @@ const SCENARIOS: { name: string; question: string; info: IntentInfo; note: strin
     name: '场景 B',
     question: '各公司名称的探测金额是多少（多行 7 家公司）',
     info: { dataSet: '探测记录', queryMode: '聚合模式', metrics: ['探测金额'], drillDimensions: ['公司名称'] },
-    note: '说明：场景 B 数据查询为图表+表格同屏，图表右下角下拉可切折线图/柱状图/饼图/表格（mock 驱动）。',
+    note: '说明：场景 B 数据查询为图表/数据 Switch 二选一（默认图表），图表类型下拉在图表视图右上角（mock 驱动）。',
     result: null as any,
   },
   {
     name: '场景 C',
     question: '最近两周探测金额的趋势（时间序列多行）',
     info: { dataSet: 'winbuddy 数据集', queryMode: '聚合模式', metrics: ['会话数'], drillDimensions: ['会话日期'] },
-    note: '说明：场景 C 与场景 B 同结构，默认折线图（原型内临时 echarts 实现）。',
+    note: '说明：场景 C 与场景 B 同结构（图表/数据 Switch 二选一），默认折线图（原型内临时 echarts 实现）。',
     result: null as any,
   },
 ];
@@ -638,7 +681,7 @@ const ScenarioCard: React.FC<{
 );
 
 // ---------- 演示卡（▶ 播放逐节点逐行动画） ----------
-type AnimPhase = 'idle' | 'intentLine1' | 'intentLine2' | 'recall' | 'sqlAppear' | 'sqlTab' | 'resultAppear' | 'done';
+type AnimPhase = 'idle' | 'intentLine1' | 'intentLine2' | 'recall' | 'sqlAppear' | 'sqlTab' | 'resultAppear' | 'tableSwitch' | 'done';
 
 const DEMO_STEPS: { phase: AnimPhase; delay: number; sqlTab?: string; tableRows?: number; event: string; detail: string }[] = [
   { phase: 'intentLine1', delay: 400, event: 'STATE', detail: '意图解析节点出现，首行渲染：数据集 / 查询模式 / 指标 / 下钻维度' },
@@ -651,10 +694,11 @@ const DEMO_STEPS: { phase: AnimPhase; delay: number; sqlTab?: string; tableRows?
   { phase: 'sqlTab', delay: 600, sqlTab: 'llmS2sql', event: 'STATE', detail: 'SQL 生成高亮 Tab「LLM解析S2SQL」' },
   { phase: 'sqlTab', delay: 600, sqlTab: 'correctedS2sql', event: 'STATE', detail: 'SQL 生成高亮 Tab「修正S2SQL」' },
   { phase: 'sqlTab', delay: 600, sqlTab: 'finalSql', event: 'TOOL_CALL', detail: 'tool=executeSql，SQL 生成高亮 Tab「最终执行SQL」' },
-  { phase: 'resultAppear', delay: 800, tableRows: 3, event: 'STATE', detail: '数据查询节点出现（耗时: 82ms），图表自下而上绘制，表格开始逐行出现' },
-  { phase: 'resultAppear', delay: 500, tableRows: 5, event: 'STATE', detail: '表格逐行出现：5/7 行' },
-  { phase: 'resultAppear', delay: 500, tableRows: 7, event: 'STATE', detail: '表格逐行出现：7/7 行' },
-  { phase: 'done', delay: 400, tableRows: undefined, event: 'STATE', detail: '播放完成，全部节点渲染完毕' },
+  { phase: 'resultAppear', delay: 800, event: 'STATE', detail: '数据查询节点出现（耗时: 82ms），默认图表视图，图表自下而上绘制' },
+  { phase: 'tableSwitch', delay: 700, tableRows: 3, event: 'STATE', detail: '右上角 Switch 切到「数据」视图，表格逐行出现：3/7 行' },
+  { phase: 'tableSwitch', delay: 500, tableRows: 5, event: 'STATE', detail: '表格逐行出现：5/7 行' },
+  { phase: 'tableSwitch', delay: 500, tableRows: 7, event: 'STATE', detail: '表格逐行出现：7/7 行' },
+  { phase: 'done', delay: 500, tableRows: undefined, event: 'STATE', detail: '播放完成，切回图表视图，全部节点渲染完毕' },
 ];
 
 const DemoCard: React.FC<{ log: (card: string, node: string, detail: string) => void }> = ({ log }) => {
@@ -692,7 +736,8 @@ const DemoCard: React.FC<{ log: (card: string, node: string, detail: string) => 
   const intentVisible =
     phase === 'idle' ? undefined : phase === 'intentLine1' ? 1 : phase === 'intentLine2' ? 1 : 2;
   const sqlOpen = phase === 'idle' ? undefined : phase === 'sqlAppear' || phase === 'sqlTab';
-  const resultVisible = phase === 'idle' ? undefined : ['resultAppear', 'done'].includes(phase);
+  const resultVisible = phase === 'idle' ? undefined : ['resultAppear', 'tableSwitch', 'done'].includes(phase);
+  const forceIsTable = phase === 'tableSwitch' ? true : phase === 'done' ? false : undefined;
 
   return (
     <Card
@@ -726,7 +771,8 @@ const DemoCard: React.FC<{ log: (card: string, node: string, detail: string) => 
           rows={companyRows}
           question="各公司名称的探测金额"
           defaultChartType="bar"
-          visibleRows={phase === 'done' ? undefined : tableRows}
+          forceIsTable={forceIsTable}
+          visibleRows={phase === 'done' || phase === 'resultAppear' ? undefined : tableRows}
         />
       )}
       <Text type="secondary" style={{ fontSize: 12 }}>
@@ -754,7 +800,7 @@ const ChatItemWorkflowPrototype: React.FC = () => {
         <Text type="secondary">
           一次性原型（分支 prototype/chat-item-workflow，全部 mock 数据）：意图解析首行含数据集/查询模式/指标/下钻维度；
           SQL 生成带耗时、默认折叠、Tab 补全（Schema映射/Few-shot示例/LLM解析S2SQL/修正S2SQL/最终执行SQL）；
-          数据查询图表+表格同屏、图表右下角类型下拉；顶部演示卡支持 ▶ 播放逐节点逐行动画。
+          数据查询为图表/数据 Switch 二选一（默认图表），图表类型下拉在图表视图右上角；顶部演示卡支持 ▶ 播放逐节点逐行动画。
         </Text>
       </div>
 
