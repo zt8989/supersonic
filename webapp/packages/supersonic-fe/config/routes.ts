@@ -187,6 +187,14 @@ const ROUTES = [
   },
 
   {
+    // ⚠️ PROTOTYPE —— 一次性原型路由，仅用于问答卡片布局评审，不要合入主干
+    path: '/prototype/chat-item',
+    name: 'chatItemWorkflowPrototype',
+    layout: false,
+    hideInMenu: true,
+    component: './Prototype/ChatItemWorkflow',
+  },
+  {
     path: '/login',
     name: 'login',
     layout: false,
