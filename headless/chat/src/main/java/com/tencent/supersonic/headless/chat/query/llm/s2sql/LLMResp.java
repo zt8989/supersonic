@@ -21,4 +21,7 @@ public class LLMResp {
     private List<String> fields;
 
     private Map<String, LLMSqlResp> sqlRespMap;
+
+    /** 大模型推理/思考文本（v4 思考过程节点；可能为空） */
+    private String thought;
 }
