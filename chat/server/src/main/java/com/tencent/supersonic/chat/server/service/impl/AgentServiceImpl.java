@@ -152,8 +152,7 @@ public class AgentServiceImpl extends ServiceImpl<AgentDOMapper, AgentDO> implem
     }
 
     /**
-     * 校验思考强度必须在所选模型配置的可选集合内（空值跳过；模型不存在或未配置可选集合时也报错，
-     * 避免保存后静默失效）。
+     * 校验思考强度必须在所选模型配置的可选集合内（空值跳过；模型不存在或未配置可选集合时也报错， 避免保存后静默失效）。
      */
     private void checkThinkingLevel(Agent agent) {
         if (agent.getChatAppConfig() == null) {
@@ -168,12 +167,12 @@ public class AgentServiceImpl extends ServiceImpl<AgentDOMapper, AgentDO> implem
             ChatModel chatModel = chatModelService.getChatModel(chatApp.getChatModelId());
             if (chatModel == null || chatModel.getConfig() == null
                     || chatModel.getConfig().getThinkingLevels() == null) {
-                throw new InvalidArgumentException(String.format(
-                        "模型%d未配置可选思考强度，请先在大模型管理中勾选", chatApp.getChatModelId()));
+                throw new InvalidArgumentException(
+                        String.format("模型%d未配置可选思考强度，请先在大模型管理中勾选", chatApp.getChatModelId()));
             }
             if (!chatModel.getConfig().getThinkingLevels().contains(thinkingLevel)) {
-                throw new InvalidArgumentException(String.format(
-                        "思考强度%s不在模型%d允许的集合%s内", thinkingLevel, chatApp.getChatModelId(),
+                throw new InvalidArgumentException(String.format("思考强度%s不在模型%d允许的集合%s内",
+                        thinkingLevel, chatApp.getChatModelId(),
                         chatModel.getConfig().getThinkingLevels()));
             }
         }

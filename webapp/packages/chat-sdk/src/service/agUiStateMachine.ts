@@ -64,10 +64,21 @@ export interface AgUiRunState {
   toolResult?: Record<string, any>;
   /** 顺序收到的 A2UI v1.0 官方消息（CUSTOM a2ui 的 value） */
   a2uiMessages: A2uiMessage[];
+  /** 思考过程流式文本：TOOL_CALL_ARGS 增量累积（顶部思考过程节点逐字展示） */
+  thinkingText: string;
+  /** 思考/解析进行中（RUN 未结束且无错误） */
+  thinkingActive: boolean;
 }
 
 export function initialAgUiState(): AgUiRunState {
-  return { started: false, finished: false, completedStages: [], a2uiMessages: [] };
+  return {
+    started: false,
+    finished: false,
+    completedStages: [],
+    a2uiMessages: [],
+    thinkingText: '',
+    thinkingActive: true,
+  };
 }
 
 export function applyAgUiEvent(state: AgUiRunState, event: AgUiEvent): AgUiRunState {
@@ -80,13 +91,23 @@ export function applyAgUiEvent(state: AgUiRunState, event: AgUiEvent): AgUiRunSt
       break;
     case 'RUN_FINISHED':
       next.finished = true;
+      next.thinkingActive = false;
       break;
     case 'RUN_ERROR':
       next.error = { code: event.code, message: event.message };
+      next.thinkingActive = false;
       break;
     case 'TOOL_CALL_START':
       next.stage = event.toolCallName as AgUiStage;
       break;
+    case 'TOOL_CALL_ARGS': {
+      // 思考过程流式文本：解析阶段 ARGS 增量原文累积（截断防爆内存）
+      const delta = typeof event.delta === 'string' ? event.delta : '';
+      if (delta) {
+        next.thinkingText = (state.thinkingText + delta).slice(0, 8000);
+      }
+      break;
+    }
     case 'TOOL_CALL_END':
       if (event.toolCallName || state.stage) {
         const stage = (event.toolCallName || state.stage) as AgUiStage;

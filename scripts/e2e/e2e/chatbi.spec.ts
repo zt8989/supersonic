@@ -84,11 +84,10 @@ test("Q1 哪位用户的消息最多？：答案卡 SUCCESS，命中用户且计
   ).toBeGreaterThanOrEqual(env.q1MinCount);
 
   await waitForAnswerCard(page);
-  // 答案卡（A2UI Tabs）默认显示「图表」Tab；切到「数据」Tab 后表格行在 DOM 渲染出该用户，
-  // 保证截图里是结果而不是 loading
-  const dataTabQ1 = page.getByRole("tab", { name: "数据" });
-  if ((await dataTabQ1.count()) > 0) {
-    await dataTabQ1.first().click();
+  // v3 workflow 布局：数据查询节点默认图表视图；切到「表格」视图后表格行在 DOM 渲染出该用户
+  const resultSwitch = page.locator(".a2ui-result-view-switch:visible").last();
+  if ((await resultSwitch.count()) > 0) {
+    await resultSwitch.first().click();
   }
   await expect(visible(page.getByText(userTextPattern(env.q1User))).first()).toBeVisible({ timeout: 60_000 });
   await screenshot(testInfo, page, "03-q1-answer.png");
@@ -111,7 +110,7 @@ test("Q2 最近7天每天有多少会话？：按天聚合多行、每行含日�
   await attachRows(testInfo, "q2-rows.json", rows);
 
   await waitForAnswerCard(page);
-  // 图表：MetricTrend 默认折线图（ECharts canvas），图表类型下拉显示「折线图」
+  // 图表：v3 布局数据查询节点默认图表视图，时间维度序列默认折线图（图表类型下拉显示「折线图」）
   await expect(visible(page.locator("canvas")).first()).toBeVisible({ timeout: 60_000 });
   await expect(visible(page.getByText("折线图")).first()).toBeVisible();
   // 只等 ECharts 入场动画结束，让截图完整；不是正确性等待

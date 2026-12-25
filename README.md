@@ -133,23 +133,30 @@ Stage names are fixed: `schema_mapping` / `intent_parse` / `sql_generate` / `sql
 
 A2UI messages are sent as AG-UI `CUSTOM` events with `name: "a2ui"`, each `value` being an official **A2UI v1.0 wire message** (`{"version":"1.0", ...}`), validated in e2e against the official JSON schemas vendored at `scripts/e2e/e2e/support/a2ui-schemas/`:
 
-1. `createSurface` — `surfaceId: "chat-<queryId>"`, `catalogId: "supersonic:chat"`;
-2. `updateDataModel` — all data lives in the surface dataModel (`path: "/"`): `queryId`, `chartType`, `columns`, `rows`, `textSummary`, `metric`, `candidates`, `parseInfo` (`parsedS2SQL` / `correctedS2SQL` / `finalSql` / `metrics` / `dimensions`);
+1. `createSurface` — `surfaceId: "chat_<queryId>"`, `catalogId: "supersonic:chat"`;
+2. `updateDataModel` — all data lives in the surface dataModel (`path: "/"`): `queryId`, `queryText`, `chartType`, `columns`, `rows`, `textSummary`, `metric`, `candidates`, `parseInfo` (`dataSet` / `queryMode` / `metrics` / `dimensions` / `dateInfo` / `schemaMap` / `fewShots` / `parsedS2SQL` / `correctedS2SQL` / `finalSql`), `thinking` (`status` / `text` / `costMs`, from the LLM `thought` output), `queryCostMs`, `parseError` / `resultError` (real failure reasons);
 3. `updateComponents` — flat component list with mandatory `root` (`Column`); components reference data via `{"@path": "/..."}` bindings (surfaceId / component ids are stable, so future `updateComponents` / `updateDataModel` can refresh a surface in place).
+
+**Result card layout (v3 workflow)**: instead of one flat tab group, the card is a workflow of three node cards rendered in arrival order as AG-UI events stream in — **思考过程 (top, ThinkingProcess; streams LLM reasoning, collapses to “已完成（N 字，耗时）”) → 意图解析 (chips: 数据集/查询模式/指标/下钻维度 + date filter row + 召回信息 tab) → SQL生成 (collapsed by default; tabs Schema映射 / Few-shot示例 / LLM解析S2SQL / 修正S2SQL / 最终执行SQL; header actions LLM解析S2SQL / 导出日志) → 数据查询 (chart/table switch, chart-type dropdown; single-value results render only a MetricCard; errors show the real reason with a retry button)**. History cards are rebuilt with the same deterministic message sequence (`rebuildA2uiMessages`).
 
 **Component mapping table** (catalog `supersonic:chat`, derived from the official v1.0 basic catalog; implementations in chat-sdk `A2uiRenderer/supersonicCatalog.tsx`):
 
 | A2UI component | Kind | Content |
 |---|---|---|
-| `Tabs` / `Column` / `Text` | standard basic-catalog | layout; Text renders markdown via project `MarkDown` |
-| `Chart` | extension | result chart; `chartType` bar/pie (recommended by server), `rows`/`columns` bound to dataModel |
-| `Table` | extension | result data table (project `Table` incl. export) |
-| `MetricCard` | extension | single-metric card |
-| `RecallInfo` | extension | recalled metrics/dimensions (schema mapping) |
-| `SqlView` | extension | SQL info views; `editable: true` on 修正S2SQL adds an edit box + 重新执行 (REST execute, as before) |
+| `Tabs` / `Column` / `Text` | standard basic-catalog | layout; Text renders markdown via project `MarkDown` (Text is used for plain-text conclusions) |
+| `WorkflowNode` | extension | workflow node card: icon + title + 耗时, collapsible body, header actions (`tab:*` expands, custom actions go to `WorkflowActionsContext`), optional `errorText` red banner |
+| `ThinkingProcess` | extension | top thinking-process block (light background + left rule, no dashed border): streams `TOOL_CALL_ARGS` increments while running, collapses to “已完成（N 字，耗时）” when done; data bound to `/thinking/*` |
+| `IntentSummary` | extension | intent chips: 数据集 / 查询模式 / 指标 / 下钻维度 |
+| `QueryFilterRow` | extension | date-range filter + 重新查询 (via `WorkflowActionsContext.onRequery`) |
+| `SchemaMap` | extension | schema-mapping table: 类型 / 名称 / bizName / 来源 |
+| `FewShotList` | extension | few-shot examples (question + SQL) |
+| `ResultView` | extension | result area: 图表/表格 switch (chart default, gray card with question + 近7/30/60/90天 shortcuts + chart-type dropdown line/bar/pie); table view with 导出数据/导出图片; `errorText` renders the real error + 再试一次 and disables exports |
+| `MetricCard` | extension | single-metric card (single-value results: 1 row × 1 numeric metric, no dimension column) |
+| `RecallInfo` | extension | recalled metrics/dimensions (召回信息 tab) |
+| `SqlView` | extension | SQL views; `editable: true` on 修正S2SQL adds an edit box + 重新执行 (REST execute, as before); all SQL tabs have copy |
 | `CandidateSelector` | extension | candidate switch; click starts a "switch candidate" run (parseId only) |
 
-The result card uses one standard `Tabs` with six tabs — **图表 (default) / 数据 / 召回信息 / LLM解析S2SQL / 修正S2SQL / 最终执行SQL** — so chart+table are grouped under 图表/数据 instead of stacking. Rendering is done by the official `@a2ui/react` (`A2uiSurface` + `MessageProcessor`); there is no hand-rolled A2UI parser.
+The result card is the **v3 workflow layout** described above (思考过程 → 意图解析 → SQL生成 → 数据查询), so chart+table are a switch inside 数据查询 instead of stacking. Rendering is done by the official `@a2ui/react` (`A2uiSurface` + `MessageProcessor`); there is no hand-rolled A2UI parser.
 
 ## How to build and deploy
 

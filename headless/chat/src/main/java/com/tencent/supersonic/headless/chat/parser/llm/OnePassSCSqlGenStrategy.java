@@ -125,9 +125,11 @@ public class OnePassSCSqlGenStrategy extends SqlGenStrategy {
 
         // 3.perform multiple self-consistency inferences parallelly
         Map<String, Prompt> output2Prompt = new ConcurrentHashMap<>();
+        Map<String, String> output2Thought = new ConcurrentHashMap<>();
         prompt2Exemplar.keySet().parallelStream().forEach(prompt -> {
             SemanticSql s2Sql = extractor.generateSemanticSql(prompt.toUserMessage().singleText());
             output2Prompt.put(s2Sql.getSql(), prompt);
+            output2Thought.put(s2Sql.getSql(), s2Sql.getThought());
             keyPipelineLog.info("OnePassSCSqlGenStrategy modelReq:\n{} \nmodelResp:\n{}",
                     prompt.text(), s2Sql);
         });
@@ -136,6 +138,8 @@ public class OnePassSCSqlGenStrategy extends SqlGenStrategy {
         Pair<String, Map<String, Double>> sqlMapPair =
                 ResponseHelper.selfConsistencyVote(Lists.newArrayList(output2Prompt.keySet()));
         llmResp.setSqlOutput(sqlMapPair.getLeft());
+        // v4 思考过程节点：记录胜出 SQL 的大模型 thought（可能为空，契约预留）
+        llmResp.setThought(output2Thought.get(sqlMapPair.getLeft()));
         List<Text2SQLExemplar> usedExemplars =
                 prompt2Exemplar.get(output2Prompt.get(sqlMapPair.getLeft()));
         llmResp.setSqlRespMap(ResponseHelper.buildSqlRespMap(usedExemplars, sqlMapPair.getRight()));

@@ -17,18 +17,19 @@ import java.util.Map;
 /**
  * AG-UI 官方社区 Java SDK（com.agui.community:java-core）的 Serializer 接口的 Jackson 实现。
  *
- * <p>序列化目标与官方 TS 侧 @ag-ui/encoder 输出对齐：事件 record 的 JSON 含
- * {@code type}（EventType 枚举名）与各具名字段，忽略 rawEvent() 与 null 字段；
- * 反序列化支持 RunAgentInput 等 record。</p>
+ * <p>
+ * 序列化目标与官方 TS 侧 @ag-ui/encoder 输出对齐：事件 record 的 JSON 含 {@code type}（EventType 枚举名）与各具名字段，忽略
+ * rawEvent() 与 null 字段； 反序列化支持 RunAgentInput 等 record。
+ * </p>
  */
 public class AgUiSerializer implements Serializer {
 
     /** CUSTOM 事件名：A2UI 渲染消息固定用 "a2ui" */
     public static final String A2UI_CUSTOM_NAME = "a2ui";
 
-    private static final ObjectMapper MAPPER = new ObjectMapper()
-            .setSerializationInclusion(JsonInclude.Include.NON_NULL)
-            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    private static final ObjectMapper MAPPER =
+            new ObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_NULL)
+                    .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
     static {
         MAPPER.addMixIn(Event.class, EventMixIn.class);
@@ -110,8 +111,8 @@ public class AgUiSerializer implements Serializer {
             // 按 type 字段分发到具体 record
             if (type == Event.class) {
                 JsonNode node = MAPPER.readTree(json);
-                Class<? extends Event> impl = EVENT_CLASSES.getOrDefault(
-                        node.path("type").asText(), null);
+                Class<? extends Event> impl =
+                        EVENT_CLASSES.getOrDefault(node.path("type").asText(), null);
                 if (impl != null) {
                     return type.cast(MAPPER.treeToValue(node, impl));
                 }

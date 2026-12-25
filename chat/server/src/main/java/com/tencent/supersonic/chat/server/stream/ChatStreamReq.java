@@ -10,8 +10,8 @@ import lombok.Data;
  * POST /api/chat/query/stream 入参：前端只发问句与上下文，SQL 永远不经过前端。
  *
  * <p>
- * queryText 非空走完整 run（解析 → 服务端自动执行 top-1 候选）；queryId + parseId 非空且
- * queryText 为空走「切换候选」run（只带 parseId，服务端取回已落库的解析再执行）。
+ * queryText 非空走完整 run（解析 → 服务端自动执行 top-1 候选）；queryId + parseId 非空且 queryText 为空走「切换候选」run（只带
+ * parseId，服务端取回已落库的解析再执行）。
  * </p>
  */
 @Data
@@ -46,8 +46,8 @@ public class ChatStreamReq {
     private java.util.Map<String, Object> forwardedProps;
 
     /**
-     * 官方 @ag-ui/client 发送的是 AG-UI RunAgentInput 信封，应用参数在 forwardedProps；
-     * 直接 HTTP 调用（e2e/脚本）仍可传顶层字段。此方法把 forwardedProps 展平到顶层字段。
+     * 官方 @ag-ui/client 发送的是 AG-UI RunAgentInput 信封，应用参数在 forwardedProps； 直接 HTTP
+     * 调用（e2e/脚本）仍可传顶层字段。此方法把 forwardedProps 展平到顶层字段。
      */
     @SuppressWarnings("unchecked")
     public void applyForwardedProps() {
@@ -68,8 +68,8 @@ public class ChatStreamReq {
             dataSetId = mapper.convertValue(forwardedProps.get("dataSetId"), Long.class);
         }
         if (queryFilters == null && forwardedProps.get("queryFilters") != null) {
-            queryFilters = mapper.convertValue(forwardedProps.get("queryFilters"),
-                    QueryFilters.class);
+            queryFilters =
+                    mapper.convertValue(forwardedProps.get("queryFilters"), QueryFilters.class);
         }
         if (queryId == null && forwardedProps.get("queryId") != null) {
             queryId = mapper.convertValue(forwardedProps.get("queryId"), Long.class);

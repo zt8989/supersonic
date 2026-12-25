@@ -1,12 +1,12 @@
 package com.tencent.supersonic.chat.server.service.impl;
 
-import com.agui.community.core.event.CustomEvent;
-import com.agui.community.core.event.Event;
 import com.agui.community.client.HttpAgent;
 import com.agui.community.core.agent.RunAgentInput;
+import com.agui.community.core.event.CustomEvent;
+import com.agui.community.core.event.Event;
 import com.agui.community.core.serialization.Serializer;
-import com.tencent.supersonic.chat.server.stream.AgUiSerializer;
 import com.agui.community.core.tool.Tool;
+import com.tencent.supersonic.chat.server.stream.AgUiSerializer;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -21,12 +21,14 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
- * AG-UI 一致性集成测试（java-client HttpAgent 订阅真实端点）：
- * 用官方 java-client 的 HttpAgent 以 Flow.Publisher&lt;Event&gt; 消费真实 /api/chat/query/stream，
- * 断言事件序列与载荷与官方 SDK 完全兼容（与 TS 侧 @ag-ui/client e2e 形成双侧验收）。
+ * AG-UI 一致性集成测试（java-client HttpAgent 订阅真实端点）： 用官方 java-client 的 HttpAgent 以
+ * Flow.Publisher&lt;Event&gt; 消费真实 /api/chat/query/stream， 断言事件序列与载荷与官方 SDK 完全兼容（与 TS
+ * 侧 @ag-ui/client e2e 形成双侧验收）。
  *
- * <p>需要真实实例：{@code mvn test -Dtest=ChatStreamAgUiConformanceIT -Dagui.it.url=http://localhost:9080
- * -Dagui.it.user=e2e_bot -Dagui.it.password=... -Dagui.it.agentId=6}；未提供 agui.it.url 时跳过。</p>
+ * <p>
+ * 需要真实实例：{@code mvn test -Dtest=ChatStreamAgUiConformanceIT -Dagui.it.url=http://localhost:9080
+ * -Dagui.it.user=e2e_bot -Dagui.it.password=... -Dagui.it.agentId=6}；未提供 agui.it.url 时跳过。
+ * </p>
  */
 class ChatStreamAgUiConformanceIT {
 
@@ -34,8 +36,7 @@ class ChatStreamAgUiConformanceIT {
     private static final String USER = System.getProperty("agui.it.user", "e2e_bot");
     private static final String PASSWORD = System.getProperty("agui.it.password", "123456");
     private static final String AGENT_ID = System.getProperty("agui.it.agentId", "6");
-    private static final String QUESTION =
-            System.getProperty("agui.it.question", "各公司名称的探测金额是多少");
+    private static final String QUESTION = System.getProperty("agui.it.question", "各公司名称的探测金额是多少");
 
     private final Serializer serializer = new AgUiSerializer();
 
@@ -47,12 +48,12 @@ class ChatStreamAgUiConformanceIT {
                 System.getProperty("agui.it.password", PASSWORD));
         String body = serializer.serialize(Map.of("name", USER, "password", passwordEnc));
         java.net.http.HttpClient client = java.net.http.HttpClient.newHttpClient();
-        java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
-                .uri(URI.create(URL + "/api/auth/user/login"))
-                .header("Content-Type", "application/json")
-                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body))
-                .build();
-        String resp = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString()).body();
+        java.net.http.HttpRequest request =
+                java.net.http.HttpRequest.newBuilder().uri(URI.create(URL + "/api/auth/user/login"))
+                        .header("Content-Type", "application/json")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body)).build();
+        String resp =
+                client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString()).body();
         Map<String, Object> payload = serializer.deserialize(resp, Map.class);
         Assertions.assertEquals(200, ((Number) payload.get("code")).intValue(), "登录失败：" + resp);
         return String.valueOf(payload.get("data"));
@@ -60,21 +61,20 @@ class ChatStreamAgUiConformanceIT {
 
     @Test
     void consumeRealStreamWithJavaClientHttpAgent() throws Exception {
-        Assumptions.assumeTrue(URL != null && !URL.isBlank(),
-                "agui.it.url 未提供，跳过真实端点一致性测试");
+        Assumptions.assumeTrue(URL != null && !URL.isBlank(), "agui.it.url 未提供，跳过真实端点一致性测试");
         String token = login();
 
         java.net.URI streamUri = java.net.URI.create(URL + "/api/chat/query/stream?access_token="
                 + java.net.URLEncoder.encode(token, java.nio.charset.StandardCharsets.UTF_8));
-        HttpAgent agent = new HttpAgent(streamUri, serializer,
-                java.net.http.HttpClient.newHttpClient(), Runnable::run,
-                java.time.Duration.ofSeconds(120));
+        HttpAgent agent =
+                new HttpAgent(streamUri, serializer, java.net.http.HttpClient.newHttpClient(),
+                        Runnable::run, java.time.Duration.ofSeconds(120));
         Map<String, Object> forwardedProps = new LinkedHashMap<>();
         forwardedProps.put("queryText", QUESTION);
         forwardedProps.put("chatId", 1);
         forwardedProps.put("agentId", Integer.valueOf(AGENT_ID));
-        RunAgentInput input = new RunAgentInput("1", "it-" + System.currentTimeMillis(),
-                null, List.of(), List.<Tool>of(), List.of(), forwardedProps);
+        RunAgentInput input = new RunAgentInput("1", "it-" + System.currentTimeMillis(), null,
+                List.of(), List.<Tool>of(), List.of(), forwardedProps);
 
         List<Event> events = new ArrayList<>();
         List<Throwable> errors = new ArrayList<>();

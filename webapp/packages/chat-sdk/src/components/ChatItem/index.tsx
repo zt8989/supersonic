@@ -20,6 +20,7 @@ import {
 } from '../../service';
 import { chatQueryViaAgUiStream } from '../../service/agUiChat';
 import type { A2uiMessage } from '../../service/agUiStateMachine';
+import { extractDataModel } from '../../service/agUiStateMachine';
 import A2uiRenderer from '../A2uiRenderer';
 import { PARSE_ERROR_TIP, PREFIX_CLS, SEARCH_EXCEPTION_TIP } from '../../common/constants';
 import { parseRequestErrorTip } from '../../utils/utils';
@@ -35,7 +36,7 @@ import SqlItem from './SqlItem';
 import SimilarQuestionItem from './SimilarQuestionItem';
 import { AgentType } from '../../Chat/type';
 import dayjs, { Dayjs } from 'dayjs';
-import { exportCsvFile } from '../../utils/utils';
+import { exportCsvFile, exportTextFile } from '../../utils/utils';
 import { useMethodRegister } from '../../hooks';
 
 type Props = {
@@ -115,6 +116,11 @@ const ChatItem: React.FC<Props> = ({
   const [isParserError, setIsParseError] = useState<boolean>(false);
   // AG-UI 全链路流：服务端推送的 A2UI v1.0 官方消息（createSurface/updateDataModel/updateComponents）
   const [a2uiMessages, setA2uiMessages] = useState<A2uiMessage[]>([]);
+  // 流式期间的增量快照：节点逐个出现，RUN_ERROR 时已出现的节点保留
+  const liveA2uiRef = useRef<A2uiMessage[]>([]);
+  // 顶部思考过程：流式 TOOL_CALL_ARGS 增量文本与进行中状态
+  const [streamingThinking, setStreamingThinking] = useState<string>();
+  const [thinkingActive, setThinkingActive] = useState(false);
   // 大模型流式阶段（issue #69）：thinking=模型思考中 / message=模型生成中，解析结束后复位
   const [parseStage, setParseStage] = useState<'thinking' | 'message'>();
   // 最新会话 id：会话切换瞬间挂起中的发送以最新会话为准，不再落进旧会话 (issue #27)
@@ -140,6 +146,9 @@ const ChatItem: React.FC<Props> = ({
     setDataCache({});
     setIsParseError(false);
     setA2uiMessages([]);
+    setStreamingThinking(undefined);
+    setThinkingActive(false);
+    liveA2uiRef.current = [];
   };
 
   const prefixCls = `${PREFIX_CLS}-item`;
@@ -273,6 +282,24 @@ const ChatItem: React.FC<Props> = ({
           }
           // 复用现有等待文案：解析阶段→模型思考中，执行阶段→模型生成中
           setParseStage(stage === 'sql_execute' ? 'message' : 'thinking');
+        },
+        undefined,
+        progress => {
+          // 逐节点逐行出现：A2UI 消息到达即渲染（TOOL_CALL → 节点出现）
+          if (
+            conversationIdRef.current !== targetChatId ||
+            progress.a2uiMessages.length === 0
+          ) {
+            return;
+          }
+          liveA2uiRef.current = progress.a2uiMessages;
+          setA2uiMessages(progress.a2uiMessages);
+          setExecuteMode(true);
+          // 顶部思考过程：流式增量 + 进行中状态（结束后折叠为已完成）
+          if (progress.state.thinkingText) {
+            setStreamingThinking(progress.state.thinkingText);
+          }
+          setThinkingActive(!progress.finished && !progress.error);
         }
       );
       if (conversationIdRef.current !== targetChatId) {
@@ -316,7 +343,19 @@ const ChatItem: React.FC<Props> = ({
         setParseStage(undefined);
         return;
       }
-      // 流不可用（isAgUiUnavailable）或 RUN_ERROR（isAgUiRunError）：回退 REST
+      // RUN_ERROR：已出现的节点保留并显示错误，不再回退 REST 重复解析
+      if (e?.isAgUiRunError && liveA2uiRef.current.length > 0) {
+        if (conversationIdRef.current !== targetChatId) {
+          return;
+        }
+        setA2uiMessages(liveA2uiRef.current);
+        setExecuteMode(true);
+        setExecuteTip(e.message || '查询失败');
+        setParseLoading(false);
+        setParseStage(undefined);
+        return;
+      }
+      // 流不可用（isAgUiUnavailable）：回退 REST
     }
     await sendMsgRest();
   };
@@ -524,6 +563,63 @@ const ChatItem: React.FC<Props> = ({
     }
   };
 
+  /** 重新查询（意图解析节点筛选行/日期快捷范围）：按新日期范围重查当前解析 */
+  const executeRequery = async (range?: { startDate: string; endDate: string }) => {
+    const { dimensions, metrics, id, queryId } = parseInfo || {};
+    const nextDateInfo = range
+      ? {
+          ...(dateInfo || {}),
+          startDate: range.startDate,
+          endDate: range.endDate,
+          dateMode: 'BETWEEN',
+          unit: 0,
+        }
+      : dateInfo;
+    setDateInfo(nextDateInfo as DateInfoType);
+    const chatContextValue = {
+      dimensions,
+      metrics,
+      dateInfo: nextDateInfo,
+      dimensionFilters,
+      parseId: id,
+      queryId,
+    };
+    setExecuteLoading(true);
+    try {
+      const res: any = await queryData(chatContextValue);
+      if (res.code === 200) {
+        const dataValue = {
+          ...res.data,
+          parseInfos: parseInfoOptions,
+          queryId,
+        };
+        onMsgDataLoaded?.(dataValue, true, true);
+      }
+    } finally {
+      setExecuteLoading(false);
+    }
+  };
+
+  /** 节点按钮动作（导出日志等） */
+  const handleNodeAction = (action: string) => {
+    if (action !== 'export_log') {
+      return;
+    }
+    const dataModel = extractDataModel(a2uiMessages) || {};
+    const logContent = JSON.stringify(
+      {
+        queryId: dataModel.queryId,
+        queryText: dataModel.queryText,
+        parseInfo: dataModel.parseInfo,
+        exportedAt: dayjs().format('YYYY-MM-DD HH:mm:ss'),
+      },
+      null,
+      2
+    );
+    exportTextFile(logContent, `supersonic-workflow-${dataModel.queryId ?? ''}.log`,
+      'application/json');
+  };
+
   const deleteQueryInfo = async (queryId: number) => {
     const { code }: any = await deleteQuery(queryId);
     if (code === 200) {
@@ -571,6 +667,23 @@ const ChatItem: React.FC<Props> = ({
           if (conversationIdRef.current === targetChatId) {
             setParseStage(stage === 'sql_execute' ? 'message' : 'thinking');
           }
+        },
+        undefined,
+        progress => {
+          if (
+            conversationIdRef.current !== targetChatId ||
+            progress.a2uiMessages.length === 0
+          ) {
+            return;
+          }
+          liveA2uiRef.current = progress.a2uiMessages;
+          setA2uiMessages(progress.a2uiMessages);
+          setExecuteMode(true);
+          // 顶部思考过程：流式增量 + 进行中状态（结束后折叠为已完成）
+          if (progress.state.thinkingText) {
+            setStreamingThinking(progress.state.thinkingText);
+          }
+          setThinkingActive(!progress.finished && !progress.error);
         }
       );
       if (conversationIdRef.current !== targetChatId) {
@@ -724,7 +837,8 @@ const ChatItem: React.FC<Props> = ({
                 </div>
               )}
 
-              {!preParseMode && (
+              {/* a2ui workflow 布局已渲染意图解析/SQL 生成节点时不再重复渲染 ParseTip */}
+              {!preParseMode && a2uiMessages.length === 0 && (
                 <ParseTip
                   isSimpleMode={isSimpleMode}
                   parseLoading={parseLoading}
@@ -772,22 +886,7 @@ const ChatItem: React.FC<Props> = ({
                         executeErrorMsg={executeErrorMsg}
                       />
                     )}
-                  <ExecuteItem
-                    isSimpleMode={isSimpleMode}
-                    queryId={parseInfo?.queryId}
-                    question={actualQueryText}
-                    queryMode={parseInfo?.queryMode}
-                    executeLoading={executeLoading}
-                    executeTip={executeTip}
-                    executeErrorMsg={executeErrorMsg}
-                    chartIndex={0}
-                    data={data}
-                    triggerResize={triggerResize}
-                    executeItemNode={executeItemNode}
-                    isDeveloper={isDeveloper}
-                    renderCustomExecuteNode={renderCustomExecuteNode}
-                  />
-                  {a2uiMessages.length > 0 && (
+                  {a2uiMessages.length > 0 ? (
                     <A2uiRenderer
                       messages={a2uiMessages}
                       activeParseId={parseInfo?.id}
@@ -801,6 +900,27 @@ const ChatItem: React.FC<Props> = ({
                           } as ChatContextType);
                         }
                       }}
+                      onRequery={executeRequery}
+                      onNodeAction={handleNodeAction}
+                      requeryLoading={executeLoading}
+                      streamingThinking={streamingThinking}
+                      thinkingActive={thinkingActive}
+                    />
+                  ) : (
+                    <ExecuteItem
+                      isSimpleMode={isSimpleMode}
+                      queryId={parseInfo?.queryId}
+                      question={actualQueryText}
+                      queryMode={parseInfo?.queryMode}
+                      executeLoading={executeLoading}
+                      executeTip={executeTip}
+                      executeErrorMsg={executeErrorMsg}
+                      chartIndex={0}
+                      data={data}
+                      triggerResize={triggerResize}
+                      executeItemNode={executeItemNode}
+                      isDeveloper={isDeveloper}
+                      renderCustomExecuteNode={renderCustomExecuteNode}
                     />
                   )}
                 </div>

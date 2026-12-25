@@ -161,10 +161,8 @@ public class ChatQueryRepositoryImpl implements ChatQueryRepository {
             // config.update 下对应方言的 sql-update 迁移脚本）是典型触发场景，向上传播带根因的错误。
             log.error("create chat query insert failed, chatId:{}, queryText:{}",
                     chatParseReq.getChatId(), chatParseReq.getQueryText(), e);
-            throw new RuntimeException(String.format(
-                    "s2_chat_query 插入失败，无法创建会话记录：%s。若在版本升级后出现，"
-                            + "请检查存量库是否执行了 config.update 下对应方言的 sql-update 迁移脚本",
-                    e.getMessage()), e);
+            throw new RuntimeException(String.format("s2_chat_query 插入失败，无法创建会话记录：%s。若在版本升级后出现，"
+                    + "请检查存量库是否执行了 config.update 下对应方言的 sql-update 迁移脚本", e.getMessage()), e);
         }
         return chatQueryDO.getQuestionId();
     }

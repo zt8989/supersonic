@@ -165,9 +165,9 @@ test("HTTP：LLM 路径完整事件链（阶段 TOOL_CALL → STATE → RESULT �
   expect(String(patch["/finalSql"])).toContain("SELECT");
   expect(patch["/executeState"]).toBe("SUCCESS");
 
-  // a2ui：官方 A2UI v1.0 消息 createSurface → updateDataModel → updateComponents
+  // a2ui：官方 A2UI v1.0 消息分期下发（三节点 workflow：意图解析 → SQL 生成 → 数据查询）
   const a2ui = extractA2uiMessages(events as any);
-  expect(a2ui.length).toBe(3);
+  expect(a2ui.length).toBe(11);
   for (const message of a2ui) {
     expect(message.version).toBe("1.0");
   }
@@ -177,39 +177,77 @@ test("HTTP：LLM 路径完整事件链（阶段 TOOL_CALL → STATE → RESULT �
     `chat_${snapshotPayload.queryId}`
   );
   expect(a2ui[0].createSurface?.catalogId).toBe("supersonic:chat");
+
+  const componentsOf = (index: number) =>
+    (a2ui[index].updateComponents?.components as any[]) ?? [];
+  const dataModelOf = (index: number) =>
+    (a2ui[index].updateDataModel?.value as Record<string, any>) ?? {};
+  const byId = (components: any[], id: string) =>
+    components.find((c) => c.id === id);
+
+  // 第一批：意图解析节点先出现（root 只含 intent_node）
+  const intentComponents = componentsOf(2);
+  const intentNode = byId(intentComponents, `intent_node_${snapshotPayload.queryId}`);
+  expect(intentNode?.component).toBe("WorkflowNode");
+  expect(intentNode?.title).toBe("意图解析");
+  expect(byId(intentComponents, `sql_node_${snapshotPayload.queryId}`)).toBeUndefined();
+
+  // 第二批：SQL 生成节点出现（默认折叠 + 五个 SQL Tab + 动作按钮）
+  const sqlComponents = componentsOf(4);
+  const sqlNode = byId(sqlComponents, `sql_node_${snapshotPayload.queryId}`);
+  expect(sqlNode?.collapsible).toBe(true);
+  expect(sqlNode?.defaultCollapsed).toBe(true);
+  const sqlTabTitles = (
+    byId(sqlComponents, `sql_tabs_${snapshotPayload.queryId}`)?.tabs as any[]
+  ).map((tab) => tab.title);
+  expect(sqlTabTitles).toEqual([
+    "Schema映射",
+    "Few-shot示例",
+    "LLM解析S2SQL",
+    "修正S2SQL",
+    "最终执行SQL",
+  ]);
+
+  // 第三批：数据查询节点骨架先出现（无耗时），数据到位后补耗时
+  const skeletonComponents = componentsOf(6);
+  const skeletonNode = byId(skeletonComponents, `result_node_${snapshotPayload.queryId}`);
+  expect(skeletonNode?.title).toBe("数据查询");
+  expect(skeletonNode?.costMs).toBeUndefined();
+
+  // 终态组件表 + 数据模型
+  const finalComponents = componentsOf(10);
+  const dataModel = dataModelOf(9);
+  const root = byId(finalComponents, "root");
+  expect(root?.component).toBe("Column");
+  const rootChildren = (root?.children as string[]).map((id) =>
+    id.replace(/_\d+$/, "")
+  );
+  // 顶部思考过程节点（v4）+ 三节点
+  expect(rootChildren).toEqual(["thinking_node", "intent_node", "sql_node", "result_node"]);
+  const thinkingNode = byId(finalComponents, `thinking_node_${snapshotPayload.queryId}`);
+  expect(thinkingNode?.component).toBe("ThinkingProcess");
+  expect(dataModel.thinking?.text).toBeTruthy();
+  expect(dataModel.thinking?.status).toBe("done");
+  const resultNode = byId(finalComponents, `result_node_${snapshotPayload.queryId}`);
+  expect(Number(resultNode?.costMs)).toBeGreaterThan(0);
   // updateDataModel：数据与列结构在 dataModel（rows/columns/chartType/parseInfo）
-  const dataModel = a2ui[1].updateDataModel?.value as Record<string, any>;
   expect(dataModel.queryId).toBe(snapshotPayload.queryId);
   expect(dataModel.chartType).toBeTruthy();
   expect(dataModel.rows.length).toBeGreaterThan(0);
   expect(dataModel.parseInfo?.finalSql).toContain("SELECT");
   expect(Array.isArray(dataModel.parseInfo?.metrics)).toBe(true);
-  // updateComponents：root 必填；标准 Tabs 承载 图表/数据/召回信息/SQL 信息 Tab
-  const components = a2ui[2].updateComponents?.components as any[];
-  const root = components.find((c) => c.id === "root");
-  const tabsComp = components.find((c) => c.component === "Tabs");
-  expect(root?.component).toBe("Column");
-  expect(tabsComp).toBeTruthy();
-  const tabTitles = (tabsComp?.tabs as any[]).map((tab) => tab.title);
-  expect(tabTitles).toEqual([
-    "图表",
-    "数据",
-    "召回信息",
-    "LLM解析S2SQL",
-    "修正S2SQL",
-    "最终执行SQL",
-  ]);
-  const ids = components.map((c) => c.id);
-  for (const id of ["chart_", "table_", "recall_", "parsed_sql_", "corrected_sql_", "final_sql_"]) {
+  expect(Array.isArray(dataModel.parseInfo?.schemaMap)).toBe(true);
+  // 组件 id 稳定（召回信息 + 三个 SQL Tab 的 SqlView/RecallInfo/SchemaMap/FewShotList）
+  const ids = finalComponents.map((c) => c.id);
+  for (const id of ["recall_", "parsed_sql_", "corrected_sql_", "final_sql_", "schema_map_", "fewshot_"]) {
     expect(ids.some((compId) => String(compId).startsWith(id))).toBe(true);
   }
-  const correctedSqlView = components.find((c) => c.id === "corrected_sql_100") ??
-    components.find((c) => String(c.id).startsWith("corrected_sql_"));
+  const correctedSqlView = finalComponents.find((c) => String(c.id).startsWith("corrected_sql_"));
   expect(correctedSqlView?.editable).toBe(true);
   // 组件数据通过 @path 绑定 dataModel（为后续 updateComponents 原地刷新预留）
-  const chartComp = components.find((c) => c.component === "Chart");
-  expect(chartComp?.chartType).toEqual({ "@path": "/chartType" });
-  expect(chartComp?.rows).toEqual({ "@path": "/rows" });
+  const resultView = finalComponents.find((c) => c.component === "ResultView");
+  expect(resultView?.chartType).toEqual({ "@path": "/chartType" });
+  expect(resultView?.rows).toEqual({ "@path": "/rows" });
   // 官方 A2UI v1.0 JSON schema（vendored）逐条校验
   const validateA2ui = makeA2uiMessageValidator();
   for (const message of a2ui) {
@@ -281,7 +319,7 @@ test.beforeAll(async ({ browser }) => {
   page = await browser.newPage();
 });
 
-test("浏览器：问答出图走 AG-UI 流，A2UI Tabs（图表默认 + 数据/召回信息/SQL 信息）可切换", async ({}, testInfo) => {
+test("浏览器：v3 workflow 三节点布局（意图解析/SQL生成/数据查询）逐节点渲染可切换", async ({}, testInfo) => {
   const streamCalls: string[] = [];
   const restCalls: string[] = [];
   page.on("request", (request) => {
@@ -308,29 +346,31 @@ test("浏览器：问答出图走 AG-UI 流，A2UI Tabs（图表默认 + 数据/
     timeout: 90_000,
   });
 
-  // A2UI Tabs：六个信息 Tab（图表默认选中 + 数据 + 召回信息 + 三个 SQL Tab）
-  for (const title of ["数据", "召回信息", "LLM解析S2SQL", "修正S2SQL", "最终执行SQL"]) {
-    await expect(page.getByRole("tab", { name: title })).toBeVisible({ timeout: 60_000 });
-  }
-  // 默认 Tab = 图表：ECharts 实例容器渲染（_echarts_instance_ 挂在容器 div 上）
+  // 意图解析节点：召回信息 Tab 可见（命中指标/维度；历史消息也有同名 Tab，取第一个）
+  await expect(page.getByRole("tab", { name: "召回信息" }).first()).toBeVisible({ timeout: 60_000 });
+  // 默认图表视图：ECharts 实例容器渲染（_echarts_instance_ 挂在容器 div 上）
   await expect(
     page.locator("[_echarts_instance_]").first()
   ).toBeVisible({ timeout: 60_000 });
-
-  // 切到「数据」Tab：表格行渲染
-  const dataTab = page.getByRole("tab", { name: "数据" });
-  await dataTab.click();
-  await expect(page.locator(".ant-table-tbody tr").first()).toBeVisible({
+  // 图表/表格 Switch 二选一：切到「表格」视图后表格行渲染
+  await page.locator(".a2ui-result-view-switch:visible").last().click();
+  await expect(page.locator(".a2ui-result-view .ant-table-tbody tr").first()).toBeVisible({
     timeout: 60_000,
   });
 
+  // SQL 生成节点默认折叠：展开后五个 SQL Tab 齐全
+  await page.locator(".a2ui-workflow-node-toggle:visible").last().click();
+  for (const title of ["Schema映射", "Few-shot示例", "LLM解析S2SQL", "修正S2SQL", "最终执行SQL"]) {
+    await expect(page.getByRole("tab", { name: title }).first()).toBeVisible({ timeout: 60_000 });
+  }
+
   // 切到「最终执行SQL」Tab：SQL 内容渲染
-  const sqlTab = page.getByRole("tab", { name: "最终执行SQL" });
+  const sqlTab = page.getByRole("tab", { name: "最终执行SQL" }).last();
   await sqlTab.click();
-  await expect(page.locator(".a2ui-sql-view-code, .a2ui-sql-view-editable").first())
+  await expect(page.locator(".a2ui-sql-view-code, .a2ui-sql-view-editable").last())
     .toBeVisible({ timeout: 60_000 });
   await expect(
-    page.locator(".a2ui-sql-view-code, .a2ui-sql-view-editable").first()
+    page.locator(".a2ui-sql-view-code, .a2ui-sql-view-editable").last()
   ).toContainText(/SELECT/i, { timeout: 30_000 });
 
   // 前端只走 AG-UI 流，SQL 不经过前端（无 REST parse/execute 请求）
@@ -338,4 +378,55 @@ test("浏览器：问答出图走 AG-UI 流，A2UI Tabs（图表默认 + 数据/
   expect(restCalls).toHaveLength(0);
 
   await screenshot(testInfo, page, "agui-answer-card.png");
+});
+
+test("浏览器：单值结果只渲染指标卡（无图表/表格 Switch，不出 ECharts）", async ({}, testInfo) => {
+  await openChatPage(page, AGENT_ID);
+  await startNewConversation(page);
+  const input = chatInput(page);
+  await input.fill("超音数总数是多少");
+  await input.press("Enter");
+
+  // 数据查询节点出现：只渲染指标卡
+  await expect(visible(page.getByText(/^数据查询/)).first()).toBeVisible({ timeout: 90_000 });
+  await expect(page.locator(".a2ui-metric-card")).toBeVisible({ timeout: 60_000 });
+  // 无图表/表格 Switch、无 ECharts（范围限定到含指标卡的这条消息，历史消息不受影响）
+  const metricItem = page.locator(".ss-chat-item:has(.a2ui-metric-card)").last();
+  await expect(metricItem.locator(".a2ui-result-view-switch")).toHaveCount(0);
+  await expect(metricItem.locator("[_echarts_instance_]")).toHaveCount(0);
+
+  await screenshot(testInfo, page, "agui-single-value-metric.png");
+});
+
+test("浏览器：三节点按序逐个出现（意图解析 → SQL生成 → 数据查询）", async ({}, testInfo) => {
+  await openChatPage(page, AGENT_ID);
+  await startNewConversation(page);
+  const input = chatInput(page);
+  // Node 侧 40ms 轮询 DOM，记录节点标题首次出现时间（逐节点出现，不做假动画）
+  const seen: Record<string, number> = {};
+  const askPromise = (async () => {
+    await input.fill("各公司名称的探测金额是多少");
+    await input.press("Enter");
+  })();
+  const t0 = Date.now();
+  askPromise.catch(() => {});
+  while (Date.now() - t0 < 120_000 && !seen["数据查询"]) {
+    const text = await page.evaluate(() => document.body?.innerText || "");
+    for (const name of ["意图解析", "SQL生成", "数据查询"]) {
+      if (!seen[name] && text.includes(name)) {
+        seen[name] = Date.now() - t0;
+      }
+    }
+    await page.waitForTimeout(15);
+  }
+  await expect(visible(page.getByText(/^数据查询/)).first()).toBeVisible({ timeout: 60_000 });
+  // 三个节点全部出现，且严格按序：意图解析 → SQL生成 → 数据查询
+  expect(seen["意图解析"]).toBeDefined();
+  expect(seen["SQL生成"]).toBeDefined();
+  expect(seen["数据查询"]).toBeDefined();
+  expect(seen["意图解析"], `首见耗时：${JSON.stringify(seen)}`).toBeLessThan(seen["SQL生成"]!);
+  // SQL 生成节点与服务端自动执行的数据查询骨架几乎同时出现（execute 紧随解析），允许同一轮询拍到
+  expect(seen["SQL生成"], `首见耗时：${JSON.stringify(seen)}`).toBeLessThanOrEqual(seen["数据查询"]!);
+
+  await screenshot(testInfo, page, "agui-node-order.png");
 });
