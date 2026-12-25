@@ -1,11 +1,5 @@
 package com.tencent.supersonic.chat.server.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.tencent.supersonic.chat.api.pojo.request.ChatExecuteReq;
-import com.tencent.supersonic.chat.api.pojo.response.ChatParseResp;
-import com.tencent.supersonic.chat.api.pojo.response.QueryResult;
-import com.tencent.supersonic.chat.server.service.ChatManageService;
-import com.tencent.supersonic.chat.server.service.ChatQueryService;
 import com.agui.community.core.event.CustomEvent;
 import com.agui.community.core.event.Event;
 import com.agui.community.core.event.RunErrorEvent;
@@ -14,14 +8,21 @@ import com.agui.community.core.event.StateDeltaEvent;
 import com.agui.community.core.event.StateSnapshotEvent;
 import com.agui.community.core.event.ToolCallResultEvent;
 import com.agui.community.core.event.ToolCallStartEvent;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tencent.supersonic.chat.api.pojo.request.ChatExecuteReq;
+import com.tencent.supersonic.chat.api.pojo.request.ChatParseReq;
+import com.tencent.supersonic.chat.api.pojo.response.ChatParseResp;
+import com.tencent.supersonic.chat.api.pojo.response.QueryResult;
+import com.tencent.supersonic.chat.server.service.ChatManageService;
+import com.tencent.supersonic.chat.server.service.ChatQueryService;
 import com.tencent.supersonic.chat.server.stream.ChatStreamReq;
 import com.tencent.supersonic.common.pojo.QueryColumn;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.QueryType;
 import com.tencent.supersonic.headless.api.pojo.SchemaElement;
-import com.tencent.supersonic.headless.api.pojo.SemanticParseInfo;
 import com.tencent.supersonic.headless.api.pojo.SchemaElementMatch;
 import com.tencent.supersonic.headless.api.pojo.SchemaElementType;
+import com.tencent.supersonic.headless.api.pojo.SemanticParseInfo;
 import com.tencent.supersonic.headless.api.pojo.SqlInfo;
 import com.tencent.supersonic.headless.api.pojo.request.QueryFilters;
 import com.tencent.supersonic.headless.api.pojo.response.ParseResp;
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -40,8 +42,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import java.lang.reflect.Field;
-
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -49,8 +49,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * AG-UI 全链路流式编排单测：事件顺序、STATE 载荷字段、服务端执行不信任前端 SQL、
- * 失败路径 RUN_ERROR、runId 幂等。
+ * AG-UI 全链路流式编排单测：事件顺序、STATE 载荷字段、服务端执行不信任前端 SQL、 失败路径 RUN_ERROR、runId 幂等。
  */
 class ChatStreamServiceImplTest {
 
@@ -178,16 +177,15 @@ class ChatStreamServiceImplTest {
                 toolNames.add(toolStart.toolCallName());
             }
         }
-        assertEquals(Arrays.asList("schema_mapping", "intent_parse", "sql_generate",
-                "sql_correct", "sql_translate", "sql_execute"), toolNames);
+        assertEquals(Arrays.asList("schema_mapping", "intent_parse", "sql_generate", "sql_correct",
+                "sql_translate", "sql_execute"), toolNames);
 
         // STATE_SNAPSHOT 载荷：候选列表 parseId/S2SQL/数据集/置信度
-        StateSnapshotEvent snapshot = events.stream()
-                .filter(e -> e instanceof StateSnapshotEvent).map(e -> (StateSnapshotEvent) e)
-                .findFirst().orElseThrow();
+        StateSnapshotEvent snapshot = events.stream().filter(e -> e instanceof StateSnapshotEvent)
+                .map(e -> (StateSnapshotEvent) e).findFirst().orElseThrow();
         List<Map<String, Object>> candidates =
                 (List<Map<String, Object>>) ((Map<String, Object>) snapshot.snapshot())
-                .get("candidates");
+                        .get("candidates");
         assertEquals(2, candidates.size());
         assertEquals(1, candidates.get(0).get("parseId"));
         assertTrue(((String) candidates.get(0).get("s2sql")).contains("SUM(pv)"));
@@ -195,11 +193,11 @@ class ChatStreamServiceImplTest {
         assertEquals(0.9, candidates.get(0).get("confidence"));
 
         // TOOL_CALL_RESULT：queryId、行数、列结构（AG-UI content 为 JSON 字符串）
-        ToolCallResultEvent toolResult = events.stream()
-                .filter(e -> e instanceof ToolCallResultEvent).map(e -> (ToolCallResultEvent) e)
-                .findFirst().orElseThrow();
-        Map<String, Object> resultContent = new ObjectMapper().readValue(
-                toolResult.content(), Map.class);
+        ToolCallResultEvent toolResult =
+                events.stream().filter(e -> e instanceof ToolCallResultEvent)
+                        .map(e -> (ToolCallResultEvent) e).findFirst().orElseThrow();
+        Map<String, Object> resultContent =
+                new ObjectMapper().readValue(toolResult.content(), Map.class);
         assertEquals(100, ((Number) resultContent.get("queryId")).intValue());
         assertEquals(2, resultContent.get("rowCount"));
         List<Map<String, Object>> columns =
@@ -207,9 +205,8 @@ class ChatStreamServiceImplTest {
         assertEquals("部门", columns.get(0).get("name"));
 
         // STATE_DELTA：最终 SQL、queryId、执行状态
-        StateDeltaEvent delta = events.stream()
-                .filter(e -> e instanceof StateDeltaEvent).map(e -> (StateDeltaEvent) e)
-                .findFirst().orElseThrow();
+        StateDeltaEvent delta = events.stream().filter(e -> e instanceof StateDeltaEvent)
+                .map(e -> (StateDeltaEvent) e).findFirst().orElseThrow();
         Map<String, Object> patchMap = new LinkedHashMap<>();
         for (com.agui.community.core.event.JsonPatchOperation op : delta.delta()) {
             patchMap.put(op.path(), op.value());
@@ -230,13 +227,15 @@ class ChatStreamServiceImplTest {
 
         // createSurface：声明扩展目录 supersonic:chat
         Map<String, Object> createSurface =
-                (Map<String, Object>) ((Map<String, Object>) a2uiEvents.get(0).value()).get("createSurface");
+                (Map<String, Object>) ((Map<String, Object>) a2uiEvents.get(0).value())
+                        .get("createSurface");
         assertEquals("chat_100", createSurface.get("surfaceId"));
         assertEquals("supersonic:chat", createSurface.get("catalogId"));
 
         // updateDataModel：数据与列结构在 dataModel（rows/columns/chartType）
         Map<String, Object> updateDataModel =
-                (Map<String, Object>) ((Map<String, Object>) a2uiEvents.get(1).value()).get("updateDataModel");
+                (Map<String, Object>) ((Map<String, Object>) a2uiEvents.get(1).value())
+                        .get("updateDataModel");
         Map<String, Object> dataModel = (Map<String, Object>) updateDataModel.get("value");
         assertEquals(100L, dataModel.get("queryId"));
         assertEquals("bar", dataModel.get("chartType"));
@@ -245,7 +244,8 @@ class ChatStreamServiceImplTest {
 
         // updateComponents：扁平组件表，root 必填；chart+table 用标准 Tabs 表达「图表 / 数据」
         Map<String, Object> updateComponents =
-                (Map<String, Object>) ((Map<String, Object>) a2uiEvents.get(2).value()).get("updateComponents");
+                (Map<String, Object>) ((Map<String, Object>) a2uiEvents.get(2).value())
+                        .get("updateComponents");
         List<Map<String, Object>> components =
                 (List<Map<String, Object>>) updateComponents.get("components");
         Map<String, Object> rootComponent = null;
@@ -306,8 +306,7 @@ class ChatStreamServiceImplTest {
         failed.setErrorMsg("No semantic entities can be mapped against user question.");
         when(chatQueryService.parse(any())).thenReturn(failed);
 
-        List<Event> events = run(ChatStreamReq.builder().runId("run-2")
-                .queryText("随便问问").build());
+        List<Event> events = run(ChatStreamReq.builder().runId("run-2").queryText("随便问问").build());
 
         assertEquals(2, events.size());
         assertEquals("RUN_STARTED", type(events.get(0)));
@@ -322,8 +321,8 @@ class ChatStreamServiceImplTest {
         when(chatQueryService.parse(any())).thenReturn(completedParseResp());
         when(chatQueryService.execute(any())).thenThrow(new RuntimeException("db down"));
 
-        List<Event> events = run(ChatStreamReq.builder().runId("run-3")
-                .queryText("各部门访问量").build());
+        List<Event> events =
+                run(ChatStreamReq.builder().runId("run-3").queryText("各部门访问量").build());
 
         RunErrorEvent last = (RunErrorEvent) events.get(events.size() - 1);
         assertEquals("RUN_ERROR", last.type().name());
@@ -336,8 +335,8 @@ class ChatStreamServiceImplTest {
         when(chatManageService.getParseInfo(100L, 2)).thenReturn(stored);
         when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
 
-        List<Event> events = run(ChatStreamReq.builder().runId("run-4")
-                .queryId(100L).parseId(2).build());
+        List<Event> events =
+                run(ChatStreamReq.builder().runId("run-4").queryId(100L).parseId(2).build());
 
         // 切换候选 run 不触发解析：入参只有 queryId+parseId
         verify(chatQueryService, never()).parse(any());
@@ -375,12 +374,77 @@ class ChatStreamServiceImplTest {
         when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
 
         QueryFilters filters = new QueryFilters();
-        run(ChatStreamReq.builder().runId("run-5").queryText("各部门访问量")
-                .chatId(3).agentId(1).dataSetId(7L).queryFilters(filters).build());
+        run(ChatStreamReq.builder().runId("run-5").queryText("各部门访问量").chatId(3).agentId(1)
+                .dataSetId(7L).queryFilters(filters).build());
 
         // ChatStreamReq 没有 SQL 字段：前端只发问句与上下文，SQL 永远不经过前端
-        assertFalse(java.util.Arrays.stream(ChatStreamReq.class.getDeclaredFields()).anyMatch(
-                f -> f.getName().toLowerCase().contains("sql")));
+        assertFalse(java.util.Arrays.stream(ChatStreamReq.class.getDeclaredFields())
+                .anyMatch(f -> f.getName().toLowerCase().contains("sql")));
+    }
+
+    /** 历史重建：由持久化 QueryResult + 候选确定性重建同一 surface 的 A2UI 消息 */
+    @Test
+    void rebuildA2uiMessagesShouldReuseSameSurfaceAndComponentIds() {
+        QueryResult queryResult = executedQueryResult();
+        SemanticParseInfo top = new SemanticParseInfo();
+        top.setId(1);
+        top.setQueryMode("METRIC_AGGREGATE");
+        SqlInfo sqlInfo = new SqlInfo();
+        sqlInfo.setParsedS2SQL("SELECT department, SUM(pv) FROM t GROUP BY department");
+        sqlInfo.setCorrectedS2SQL("SELECT department, SUM(pv) FROM t GROUP BY department");
+        top.setSqlInfo(sqlInfo);
+
+        List<Map<String, Object>> messages =
+                service.rebuildA2uiMessages(queryResult, new ArrayList<>(List.of(top)));
+
+        assertEquals(3, messages.size());
+        Map<String, Object> createSurface =
+                (Map<String, Object>) messages.get(0).get("createSurface");
+        assertEquals("chat_100", createSurface.get("surfaceId"));
+        assertEquals("supersonic:chat", createSurface.get("catalogId"));
+        Map<String, Object> updateDataModel =
+                (Map<String, Object>) messages.get(1).get("updateDataModel");
+        assertEquals("chat_100", updateDataModel.get("surfaceId"));
+        Map<String, Object> dataModel = (Map<String, Object>) updateDataModel.get("value");
+        assertEquals(2, ((List<?>) dataModel.get("rows")).size());
+        assertEquals("SELECT department, SUM(pv) FROM t GROUP BY department",
+                ((Map<String, Object>) dataModel.get("parseInfo")).get("parsedS2SQL"));
+        Map<String, Object> updateComponents =
+                (Map<String, Object>) messages.get(2).get("updateComponents");
+        assertEquals("chat_100", updateComponents.get("surfaceId"));
+        assertNotNull(((List<?>) updateComponents.get("components")));
+    }
+
+    /** 流式解析请求必须带 autoExecute=true：解析候选落库后再执行（内网 Oracle 执行 NPE 根因） */
+    @Test
+    void streamParseShouldMarkAutoExecute() throws Exception {
+        when(chatQueryService.parse(any())).thenReturn(completedParseResp());
+        when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
+
+        run(ChatStreamReq.builder().runId("run-auto").queryText("各部门访问量").chatId(3).agentId(1)
+                .build());
+
+        ArgumentCaptor<ChatParseReq> captor = ArgumentCaptor.forClass(ChatParseReq.class);
+        org.mockito.Mockito.verify(chatQueryService).parse(captor.capture());
+        assertTrue(captor.getValue().isAutoExecute(),
+                "stream parse must set autoExecute so candidates persist before execute");
+    }
+
+    /** 执行失败：RUN_ERROR 之外同步落 FAILED 终态 + 真实原因（历史刷新后显示真实原因） */
+    @Test
+    void executeFailureShouldPersistFailedStateWithRealReason() throws Exception {
+        when(chatQueryService.parse(any())).thenReturn(completedParseResp());
+        when(chatQueryService.execute(any())).thenThrow(new RuntimeException(
+                "Cannot invoke ... because ExecuteContext.getParseInfo() is null"));
+
+        List<Event> events = run(ChatStreamReq.builder().runId("run-fail").queryText("各部门访问量")
+                .chatId(3).agentId(1).build());
+
+        assertTrue(events.stream().anyMatch(e -> e instanceof RunErrorEvent));
+        ArgumentCaptor<ChatParseResp> captor = ArgumentCaptor.forClass(ChatParseResp.class);
+        verify(chatManageService).updateParseResult(captor.capture());
+        assertEquals(ParseResp.ParseState.FAILED, captor.getValue().getState());
+        assertTrue(captor.getValue().getErrorMsg().contains("服务端执行失败"));
     }
 
     @Test

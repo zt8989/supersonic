@@ -168,17 +168,16 @@ public class ChatQueryServiceImpl implements ChatQueryService {
     }
 
     /**
-     * 会话记录（s2_chat_query）创建失败时的 FAILED 终态短路（issue #63）：复用 #58 的 FAILED +
-     * errorMsg 机制给前端明确失败提示。此时 s2_chat_query 无对应行，s2_chat_parse 不会产生
-     * 孤儿解析行；后续 updateParseResult 因查不到行自行跳过，无需在此重复调用。
+     * 会话记录（s2_chat_query）创建失败时的 FAILED 终态短路（issue #63）：复用 #58 的 FAILED + errorMsg 机制给前端明确失败提示。此时
+     * s2_chat_query 无对应行，s2_chat_parse 不会产生 孤儿解析行；后续 updateParseResult 因查不到行自行跳过，无需在此重复调用。
      */
     private static ChatParseResp buildCreateFailedResp(Exception e) {
         ChatParseResp response = new ChatParseResp(null);
         response.getSelectedParses().clear();
         response.setState(ParseResp.ParseState.FAILED);
-        response.setErrorMsg(String.format("会话创建失败，解析已终止：%s。若在版本升级后出现，"
-                + "请检查存量库是否执行了 config.update 下对应方言的 sql-update 迁移脚本"
-                + "（如 s2_chat_query 缺 parse_state/parse_error_msg 列）",
+        response.setErrorMsg(String.format(
+                "会话创建失败，解析已终止：%s。若在版本升级后出现，" + "请检查存量库是否执行了 config.update 下对应方言的 sql-update 迁移脚本"
+                        + "（如 s2_chat_query 缺 parse_state/parse_error_msg 列）",
                 describeException(e)));
         return response;
     }
@@ -260,6 +259,13 @@ public class ChatQueryServiceImpl implements ChatQueryService {
         ExecuteContext executeContext = new ExecuteContext(chatExecuteReq);
         SemanticParseInfo parseInfo = chatManageService.getParseInfo(chatExecuteReq.getQueryId(),
                 chatExecuteReq.getParseId());
+        // 解析信息缺失时明确报错而不是下游 NPE：AG-UI 流式路径已通过 autoExecute 保证候选落库，
+        // 这里兜底给出可定位的错误（如存量库 s2_chat_parse 缺行）
+        if (parseInfo == null) {
+            throw new IllegalStateException(
+                    String.format("解析信息不存在，无法执行：queryId=%s parseId=%s（解析候选未落库或已被清理）",
+                            chatExecuteReq.getQueryId(), chatExecuteReq.getParseId()));
+        }
         Agent agent = agentService.getAgent(chatExecuteReq.getAgentId());
         executeContext.setAgent(agent);
         executeContext.setParseInfo(parseInfo);

@@ -210,4 +210,35 @@ class OracleSqlRewriteUtilTest {
         }
         return count;
     }
+
+
+
+    /** ORA-32034 回归：WITH 查询包裹 ROWNUM top-N 时，WITH 必须提升到语句顶层，不能留在子查询里 */
+    @Test
+    void withQueryShouldHoistBeforeRownumWrap() {
+        String sql = "WITH t_5 AS (SELECT create_time, company_name FROM company_detail) "
+                + "SELECT create_time, COUNT(1) AS cnt FROM t_5 "
+                + "GROUP BY create_time LIMIT 200 OFFSET 0";
+        String rewritten = OracleSqlRewriteUtil.rewriteRowLimit(sql, 0);
+        String u = upper(rewritten);
+        assertTrue(u.startsWith("WITH T_5 AS"), rewritten);
+        // WITH 只出现在顶层，不进 ROWNUM 子查询
+        assertFalse(u.contains("FROM (WITH"), rewritten);
+        assertTrue(u.contains("SELECT * FROM (SELECT CREATE_TIME"), rewritten);
+        assertTrue(u.contains("ROWNUM <= 200"), rewritten);
+    }
+
+    /** ORA-32034 回归：WITH 查询 + OFFSET 分页走 ROW_NUMBER 包裹时，WITH 同样提升到顶层 */
+    @Test
+    void withQueryShouldHoistBeforeRowNumberWrap() {
+        String sql = "WITH t_5 AS (SELECT create_time, company_name FROM company_detail) "
+                + "SELECT create_time FROM t_5 ORDER BY create_time " + "LIMIT 10 OFFSET 20";
+        String rewritten = OracleSqlRewriteUtil.rewriteRowLimit(sql, 0);
+        String u = upper(rewritten);
+        assertTrue(u.startsWith("WITH T_5 AS"), rewritten);
+        assertFalse(u.contains("(WITH"), rewritten);
+        assertTrue(rewritten.contains("ROW_NUMBER() OVER (ORDER BY"), rewritten);
+        assertTrue(u.contains("RN > 20"), rewritten);
+        assertTrue(u.contains("RN <= 30"), rewritten);
+    }
 }
