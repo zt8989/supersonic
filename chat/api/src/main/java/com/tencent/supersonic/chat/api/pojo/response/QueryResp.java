@@ -6,6 +6,7 @@ import lombok.Data;
 
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 
 @Data
 public class QueryResp {
@@ -24,4 +25,9 @@ public class QueryResp {
     /** 解析终态 COMPLETED / FAILED / PENDING（历史记录用，FAILED 时配合 parseErrorMsg 展示失败原因） */
     private String parseState;
     private String parseErrorMsg;
+    /**
+     * 历史 AG-UI 卡片确定性重建的 A2UI v1.0 消息（createSurface/updateDataModel/updateComponents envelope）； 非
+     * AG-UI 历史记录（或 FAILED 记录）为空，前端走原渲染路径
+     */
+    private List<Map<String, Object>> a2uiMessages;
 }

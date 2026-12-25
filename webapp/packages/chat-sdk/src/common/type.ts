@@ -1,5 +1,6 @@
 import { Dayjs } from 'dayjs';
 import { ChatContextTypeQueryTypeEnum } from './constants';
+import type { A2uiMessage } from '../service/agUiStateMachine';
 
 export type SearchRecommendItem = {
   complete: boolean;
@@ -241,6 +242,8 @@ export type HistoryMsgItemType = {
   /** 后端持久化的解析终态（issue #53） */
   parseState?: ParseStateEnum;
   parseErrorMsg?: string;
+  /** 历史 AG-UI 卡片重建：后端由持久化数据确定性重建的 A2UI v1.0 消息（无则为空，走原渲染路径） */
+  a2uiMessages?: A2uiMessage[];
 };
 
 export type HistoryType = {

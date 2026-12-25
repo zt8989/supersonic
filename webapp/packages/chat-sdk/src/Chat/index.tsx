@@ -214,6 +214,8 @@ const Chat: ForwardRefRenderFunction<any, Props> = (
         // 解析终态与失败原因：FAILED 历史项直接展示失败原因，不再误报“数据库繁忙”（issue #53）
         parseState: item.parseState,
         parseErrorMsg: item.parseErrorMsg,
+        // 历史 AG-UI 卡片重建：后端由持久化数据确定性重建的 A2UI 消息，还原同一个 surface
+        a2uiMessages: item.a2uiMessages,
       },
       score: item.score,
       agentId: currentAgent?.id,

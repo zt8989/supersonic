@@ -28,8 +28,11 @@ public class ParseContext {
     }
 
     public boolean needFeedback() {
-        return agent.enableFeedback() && (Objects.isNull(request.getSelectedParse())
-                && response.getSelectedParses().size() > 1);
+        // AG-UI 流式路径（autoExecute）自动执行 top-1：必须跳过反馈交互并把解析候选落库，
+        // 否则 s2_chat_parse 无行、服务端执行 buildExecuteContext 取不到解析信息而 NPE
+        return !request.isAutoExecute() && agent.enableFeedback()
+                && (Objects.isNull(request.getSelectedParse())
+                        && response.getSelectedParses().size() > 1);
     }
 
     public boolean needLLMParse() {

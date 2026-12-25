@@ -29,11 +29,14 @@ import net.sf.jsqlparser.statement.select.PlainSelect;
 import net.sf.jsqlparser.statement.select.Select;
 import net.sf.jsqlparser.statement.select.SelectItem;
 import net.sf.jsqlparser.statement.select.SetOperationList;
+import net.sf.jsqlparser.statement.select.WithItem;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Oracle SQL rewrites that cannot be expressed by the Calcite dialect layer alone.
@@ -124,15 +127,34 @@ public class OracleSqlRewriteUtil {
             plainSelect.setLimit(null);
             plainSelect.setOffset(null);
             plainSelect.setFetch(null);
+            // Oracle 不允许 WITH 子句出现在子查询里（ORA-32034）：包裹前把 WITH 提升到语句顶层，
+            // 必须在生成 inner 之前摘除 WITH
+            String withPrefix = hoistWithItems(select);
             String inner = plainSelect.toString();
             if (offsetValue > 0) {
-                return wrapWithRowNumber(inner, plainSelect, offsetValue, rowCount);
+                return withPrefix + wrapWithRowNumber(inner, plainSelect, offsetValue, rowCount);
             }
-            return String.format("SELECT * FROM (%s) WHERE ROWNUM <= %d", inner, rowCount);
+            return withPrefix
+                    + String.format("SELECT * FROM (%s) WHERE ROWNUM <= %d", inner, rowCount);
         } catch (Exception e) {
             log.warn("failed to rewrite row limit for Oracle, keep the original SQL: {}", sql, e);
             return sql;
         }
+    }
+
+    /**
+     * Oracle 不允许 WITH 子句出现在子查询里（ORA-32034）：包裹 ROWNUM / ROW_NUMBER 分页前， 把顶层 WITH 子句摘出来并返回其文本（如
+     * {@code WITH t_1 AS (...), t_2 AS (...)}）， 由调用方拼在包裹后语句的最前面。无 WITH 时返回空串。
+     */
+    private static String hoistWithItems(Select select) {
+        List<WithItem> withItems = select.getWithItemsList();
+        if (CollectionUtils.isEmpty(withItems)) {
+            return "";
+        }
+        String prefix =
+                withItems.stream().map(WithItem::toString).collect(Collectors.joining(", "));
+        select.setWithItemsList(null);
+        return "WITH " + prefix + " ";
     }
 
     private static String shrinkExistingRownumCap(String sql, long cap) {
