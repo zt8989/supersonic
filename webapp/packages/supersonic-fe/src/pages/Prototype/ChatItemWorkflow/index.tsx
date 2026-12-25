@@ -1,23 +1,24 @@
 /**
- * ⚠️ PROTOTYPE —— 一次性原型，仅用于 owner 评审问答卡片布局，禁止合入主干业务逻辑。
+ * ⚠️ PROTOTYPE v2 —— 一次性原型，仅用于 owner 评审问答卡片布局，禁止合入主干业务逻辑。
  *
- * 原型目标：沿用原版 ChatBI 的 workflow 节点顺序（意图解析 → SQL 生成 → 数据查询），
- * 每个节点底部用「Tab + 卡片」呈现；单值结果只出指标卡不出图表。
+ * v2 变化（owner 反馈）：
+ * - 意图解析首行：数据集 / 查询模式 / 指标 / 下钻维度 chip + 筛选条件行
+ * - SQL 生成：标题带耗时，默认折叠，Tab = Schema映射 / Few-shot示例 / LLM解析S2SQL / 修正S2SQL / 最终执行SQL + 导出日志
+ * - 数据查询：标题带耗时；多行场景图表+表格同屏，图表右下角图表类型下拉（折线/柱状/饼图/表格）
+ * - ▶ 播放：演示卡按节点逐行流式动画（模拟 AG-UI TOOL_CALL/STATE 事件），状态面板同步打印
+ *
+ * 复用现有组件（chat-sdk 源码直引）：Bar / Pie / Table / MetricCard；折线图为原型内临时 echarts 实现。
  * 全部 mock 数据，不连后端、无持久化。
- *
- * 复用的现有组件（来自 chat-sdk 源码，umi alias 直指源码）：
- * - ChatMsg/Bar        柱状图
- * - ChatMsg/Table      数据表格
- * - ChatMsg/MetricCard 指标卡
- * 场景 C 的折线图为原型内临时 echarts 实现（原版 MetricTrend 耦合较多，原型从简）。
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Card,
   DatePicker,
   Input,
+  Select,
   Space,
+  Table as AntTable,
   Tabs,
   Tag,
   Typography,
@@ -28,11 +29,13 @@ import {
   DatabaseOutlined,
   DownloadOutlined,
   FileSearchOutlined,
+  PlayCircleOutlined,
   SearchOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
 // ⚠️ PROTOTYPE：直接相对引用 chat-sdk 源码（umi alias 亦把 supersonic-chat-sdk 指到该目录）
 import Bar from '../../../../../chat-sdk/src/components/ChatMsg/Bar';
+import Pie from '../../../../../chat-sdk/src/components/ChatMsg/Pie';
 import ChatTable from '../../../../../chat-sdk/src/components/ChatMsg/Table';
 import MetricCard from '../../../../../chat-sdk/src/components/ChatMsg/MetricCard';
 import * as echarts from 'echarts';
@@ -43,38 +46,27 @@ const { RangePicker } = DatePicker;
 const { TextArea } = Input;
 const { Text, Title } = Typography;
 
-// ---------- 状态面板（原型专用：实时打印 Tab / 折叠状态） ----------
+// ---------- 状态面板（原型专用：实时打印节点/行/Tab 与模拟事件） ----------
 type StateLog = { time: string; card: string; node: string; detail: string };
-
-const useStatusPanel = () => {
-  const [logs, setLogs] = useState<StateLog[]>([]);
-  const log = (card: string, node: string, detail: string) => {
-    setLogs(prev =>
-      [
-        { time: moment().format('HH:mm:ss'), card, node, detail },
-        ...prev,
-      ].slice(0, 40)
-    );
-  };
-  return { logs, log };
-};
 
 const StatusPanel: React.FC<{ logs: StateLog[] }> = ({ logs }) => (
   <Card
     size="small"
-    title="状态面板（PROTOTYPE）"
+    title="状态面板（模拟 AG-UI TOOL_CALL / STATE 事件）"
     style={{
       position: 'fixed',
       top: 16,
       right: 16,
-      width: 420,
+      width: 460,
       maxHeight: 420,
       overflow: 'auto',
       zIndex: 1000,
       boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
     }}
   >
-    {logs.length === 0 && <Text type="secondary">切换 Tab / 展开折叠节点后，这里会实时打印状态。</Text>}
+    {logs.length === 0 && (
+      <Text type="secondary">点击「▶ 播放」或切换 Tab / 折叠节点后，这里会实时打印状态。</Text>
+    )}
     {logs.map((item, index) => (
       <div key={index} style={{ fontSize: 12, lineHeight: '20px' }}>
         <Text type="secondary">[{item.time}]</Text> <Tag>{item.card}</Tag>
@@ -83,6 +75,14 @@ const StatusPanel: React.FC<{ logs: StateLog[] }> = ({ logs }) => (
     ))}
   </Card>
 );
+
+const useStatusPanel = () => {
+  const [logs, setLogs] = useState<StateLog[]>([]);
+  const log = (card: string, node: string, detail: string) => {
+    setLogs(prev => [{ time: moment().format('HH:mm:ss.SSS'), card, node, detail }, ...prev].slice(0, 60));
+  };
+  return { logs, log };
+};
 
 // ---------- mock 数据 ----------
 const makeColumns = (...cols: { name: string; bizName: string; showType: string; type?: string }[]) =>
@@ -118,8 +118,6 @@ const companyRows = [
   { company: '拼多多', probe_amount: 2100 },
   { company: '百度', probe_amount: 1000 },
 ];
-const multiData = makeMsgData(companyColumns, companyRows);
-
 // 场景 C：时间序列
 const trendColumns = makeColumns(
   { name: '日期', bizName: 'date', showType: 'DATE', type: 'DATE' },
@@ -129,9 +127,28 @@ const trendRows = Array.from({ length: 14 }).map((_, i) => ({
   date: moment('2025-01-01').add(i, 'days').format('YYYY-MM-DD'),
   probe_amount: 800 + Math.round(Math.sin(i / 2) * 300) + i * 30,
 }));
-const trendData = makeMsgData(trendColumns, trendRows);
 
-// SQL 文案 mock
+// ---------- SQL / Schema / Few-shot 文案 mock ----------
+const SCHEMA_ROWS = [
+  { key: 1, type: '数据集', name: '探测记录', bizName: 'probe_record', source: '语义层模型（mock）' },
+  { key: 2, type: '指标', name: '探测金额', bizName: 'probe_amount', source: '模型「探测记录」度量（mock）' },
+  { key: 3, type: '维度', name: '公司名称', bizName: 'company', source: '模型「探测记录」维度（mock）' },
+  { key: 4, type: '维度', name: '日期', bizName: 'date', source: '模型「探测记录」时间维度（mock）' },
+];
+
+const FEWSHOT_ROWS = [
+  {
+    key: 1,
+    question: '各公司名称的探测金额是多少（mock 示例）',
+    sql: "SELECT company, SUM(probe_amount) FROM probe_record GROUP BY company",
+  },
+  {
+    key: 2,
+    question: '最近一周每天的探测金额趋势（mock 示例）',
+    sql: "SELECT date, SUM(probe_amount) FROM probe_record WHERE date >= '2025-01-01' GROUP BY date ORDER BY date",
+  },
+];
+
 const LLM_S2SQL = `#LLM 解析 S2SQL（mock）
 数据中心 = 数据集「探测记录」
 指标: 探测金额(probe_amount)
@@ -154,54 +171,85 @@ WHERE date BETWEEN '2025-01-01' AND '2025-01-31'
 GROUP BY company
 ORDER BY probe_amount DESC`;
 
+const SQL_TAB_META: Record<string, string> = {
+  schema: 'Schema映射',
+  fewshot: 'Few-shot示例',
+  llmS2sql: 'LLM解析S2SQL',
+  correctedS2sql: '修正S2SQL',
+  finalSql: '最终执行SQL',
+};
+
 const RECALL_METRICS = ['探测金额 (probe_amount)'];
 const RECALL_DIMENSIONS = ['公司名称 (company)', '日期 (date)'];
 
 // ---------- 通用小组件 ----------
-const CodeBlock: React.FC<{ text: string; card: string; node: string; tab: string; onCopy?: () => void }> = ({
-  text,
-  card,
-  node,
-  tab,
-  onCopy,
-}) => {
-  const handleCopy = () => {
-    navigator.clipboard?.writeText(text).catch(() => {});
-    message.success(`已复制${tab}内容`);
-    onCopy?.();
-  };
-  return (
-    <div>
-      <div style={{ textAlign: 'right', marginBottom: 8 }}>
-        <Button size="small" icon={<CopyOutlined />} onClick={handleCopy}>
-          复制
-        </Button>
-      </div>
-      <pre
-        style={{
-          background: '#f6f6f6',
-          padding: 12,
-          borderRadius: 6,
-          fontSize: 12,
-          whiteSpace: 'pre-wrap',
-          maxHeight: 300,
-          overflow: 'auto',
-        }}
-      >
-        {text}
-      </pre>
+const InfoChip: React.FC<{ label: string; value: string; color?: string }> = ({ label, value, color }) => (
+  <Space size={4}>
+    <Text type="secondary">{label}：</Text>
+    <Tag color={color || 'geekblue'} style={{ marginRight: 0 }}>
+      {value}
+    </Tag>
+  </Space>
+);
+
+const CopyButton: React.FC<{ text: string; name: string; onCopied?: () => void }> = ({ text, name, onCopied }) => (
+  <Button
+    size="small"
+    icon={<CopyOutlined />}
+    onClick={() => {
+      navigator.clipboard?.writeText(text).catch(() => {});
+      message.success(`已复制${name}`);
+      onCopied?.();
+    }}
+  >
+    复制
+  </Button>
+);
+
+const CodeBlock: React.FC<{ text: string; name: string; onCopied?: () => void }> = ({ text, name, onCopied }) => (
+  <div>
+    <div style={{ textAlign: 'right', marginBottom: 8 }}>
+      <CopyButton text={text} name={name} onCopied={onCopied} />
     </div>
-  );
-};
+    <pre
+      style={{
+        background: '#f6f6f6',
+        padding: 12,
+        borderRadius: 6,
+        fontSize: 12,
+        whiteSpace: 'pre-wrap',
+        maxHeight: 300,
+        overflow: 'auto',
+      }}
+    >
+      {text}
+    </pre>
+  </div>
+);
 
 // ---------- 节点 1：意图解析 ----------
-const IntentNode: React.FC<{ card: string; log: (node: string, detail: string) => void; dataSet: string; dateRange: [string, string] }> = ({
-  card,
-  log,
-  dataSet,
-  dateRange,
-}) => {
-  const [range, setRange] = useState<any>([moment(dateRange[0]), moment(dateRange[1])]);
+export type IntentInfo = {
+  dataSet: string;
+  queryMode: string;
+  metrics: string[];
+  drillDimensions: string[];
+};
+
+const IntentNode: React.FC<{
+  card: string;
+  log: (node: string, detail: string) => void;
+  info: IntentInfo;
+  visibleLines?: number; // 动画用：1=只显示首行，2=全部，undefined=静态全显
+  highlightLine?: number;
+}> = ({ card, log, info, visibleLines, highlightLine }) => {
+  const [range, setRange] = useState<any>([moment('2025-01-01'), moment('2025-01-31')]);
+  const lineStyle = (line: number) => ({
+    display: visibleLines === undefined || visibleLines >= line ? undefined : 'none',
+    background: highlightLine === line ? '#e6f4ff' : undefined,
+    padding: highlightLine === line ? '2px 4px' : undefined,
+    borderRadius: 4,
+    transition: 'background 0.3s',
+  });
   return (
     <Card
       size="small"
@@ -213,16 +261,29 @@ const IntentNode: React.FC<{ card: string; log: (node: string, detail: string) =
       }
       style={{ marginBottom: 12 }}
     >
-      <Space wrap style={{ marginBottom: 12 }}>
+      <Space wrap size={12} style={{ ...lineStyle(1), marginBottom: 12 }}>
         <DatabaseOutlined />
-        <Text>数据集：</Text>
-        <Tag color="geekblue">{dataSet}</Tag>
+        <InfoChip label="数据集" value={info.dataSet} />
+        <InfoChip label="查询模式" value={info.queryMode} color="cyan" />
+        {info.metrics.map(m => (
+          <InfoChip key={m} label="指标" value={m} color="green" />
+        ))}
+        {info.drillDimensions.map(d => (
+          <InfoChip key={d} label="下钻维度" value={d} color="purple" />
+        ))}
+      </Space>
+      <Space wrap style={{ ...lineStyle(2), marginBottom: 12 }}>
         <Text>筛选条件：</Text>
         <RangePicker value={range} onChange={v => setRange(v)} />
         <Button
           size="small"
           icon={<SearchOutlined />}
-          onClick={() => log('意图解析', `点击「重新查询」，日期范围 ${range?.[0]?.format('YYYY-MM-DD')} ~ ${range?.[1]?.format('YYYY-MM-DD')}`)}
+          onClick={() =>
+            log(
+              '意图解析',
+              `点击「重新查询」，日期范围 ${range?.[0]?.format('YYYY-MM-DD')} ~ ${range?.[1]?.format('YYYY-MM-DD')}`
+            )
+          }
         >
           重新查询
         </Button>
@@ -255,22 +316,111 @@ const IntentNode: React.FC<{ card: string; log: (node: string, detail: string) =
             ),
           },
         ]}
-        onChange={key => log('意图解析', `切换到 Tab「${key === 'recall' ? '召回信息' : key}」`)}
+        onChange={key => log('意图解析', `切换到 Tab「召回信息」`)}
       />
     </Card>
   );
 };
 
-// ---------- 节点 2：SQL 生成（默认折叠） ----------
-const SqlNode: React.FC<{ card: string; log: (node: string, detail: string) => void }> = ({ card, log }) => {
+// ---------- 节点 2：SQL 生成（默认折叠，带耗时） ----------
+const SqlNode: React.FC<{
+  card: string;
+  log: (node: string, detail: string) => void;
+  costMs?: number;
+  forceOpen?: boolean;
+  activeTab?: string; // 动画用：外部控制高亮的 Tab
+}> = ({ card, log, costMs = 71, forceOpen, activeTab }) => {
   const [open, setOpen] = useState(false);
   const [corrected, setCorrected] = useState(CORRECTED_S2SQL);
+  const [tab, setTab] = useState('schema');
   const node = 'SQL 生成';
+  const isOpen = forceOpen !== undefined ? forceOpen : open;
+  const currentTab = activeTab || tab;
 
   const toggle = (next: boolean) => {
     setOpen(next);
     log(node, next ? '展开 SQL 生成节点' : '折叠 SQL 生成节点');
   };
+
+  const sqlTabs = [
+    {
+      key: 'schema',
+      label: 'Schema映射',
+      children: (
+        <AntTable
+          size="small"
+          pagination={false}
+          dataSource={SCHEMA_ROWS}
+          columns={[
+            { title: '类型', dataIndex: 'type', width: 80 },
+            { title: '名称', dataIndex: 'name', width: 120 },
+            { title: 'bizName', dataIndex: 'bizName', width: 140 },
+            { title: '来源', dataIndex: 'source' },
+          ]}
+        />
+      ),
+    },
+    {
+      key: 'fewshot',
+      label: 'Few-shot示例',
+      children: (
+        <div>
+          {FEWSHOT_ROWS.map(row => (
+            <div key={row.key} style={{ marginBottom: 12 }}>
+              <Text strong>示例问题：</Text>
+              {row.question}
+              <pre
+                style={{
+                  background: '#f6f6f6',
+                  padding: 8,
+                  borderRadius: 6,
+                  fontSize: 12,
+                  whiteSpace: 'pre-wrap',
+                  margin: '4px 0 0',
+                }}
+              >
+                {row.sql}
+              </pre>
+            </div>
+          ))}
+        </div>
+      ),
+    },
+    {
+      key: 'llmS2sql',
+      label: 'LLM解析S2SQL',
+      children: <CodeBlock text={LLM_S2SQL} name="LLM解析S2SQL" onCopied={() => log(node, '复制 LLM解析S2SQL')} />,
+    },
+    {
+      key: 'correctedS2sql',
+      label: '修正S2SQL',
+      children: (
+        <div>
+          <TextArea
+            rows={8}
+            value={corrected}
+            onChange={e => setCorrected(e.target.value)}
+            style={{ marginBottom: 8, fontFamily: 'monospace', fontSize: 12 }}
+          />
+          <Space>
+            <Button
+              size="small"
+              type="primary"
+              onClick={() => log(node, '点击「重新执行」，修正S2SQL 已编辑（mock，无实际执行）')}
+            >
+              重新执行
+            </Button>
+            <CopyButton text={corrected} name="修正S2SQL" onCopied={() => log(node, '复制 修正S2SQL')} />
+          </Space>
+        </div>
+      ),
+    },
+    {
+      key: 'finalSql',
+      label: '最终执行SQL',
+      children: <CodeBlock text={FINAL_SQL} name="最终执行SQL" onCopied={() => log(node, '复制 最终执行SQL')} />,
+    },
+  ];
 
   return (
     <Card
@@ -278,7 +428,7 @@ const SqlNode: React.FC<{ card: string; log: (node: string, detail: string) => v
       title={
         <Space>
           <ThunderboltOutlined style={{ color: '#faad14' }} />
-          SQL 生成
+          {`SQL生成（耗时: ${costMs}ms）`}
         </Space>
       }
       extra={
@@ -286,172 +436,118 @@ const SqlNode: React.FC<{ card: string; log: (node: string, detail: string) => v
           <Button
             size="small"
             type="link"
-            onClick={() => log(node, '点击「LLM 解析 S2SQL」按钮（mock，无实际动作）')}
-          >
-            LLM 解析 S2SQL
-          </Button>
-          <Button
-            size="small"
-            type="link"
-            icon={<DownloadOutlined />}
             onClick={() => log(node, '点击「导出日志」按钮（mock，无实际动作）')}
           >
             导出日志
           </Button>
-          <Button size="small" onClick={() => toggle(!open)}>
-            {open ? '收起' : '展开'}
-          </Button>
+          {forceOpen === undefined && (
+            <Button size="small" onClick={() => toggle(!open)}>
+              {open ? '收起' : '展开'}
+            </Button>
+          )}
         </Space>
       }
       style={{ marginBottom: 12 }}
-      styles={{ body: open ? {} : { display: 'none' } }}
+      styles={{ body: isOpen ? {} : { display: 'none' } }}
     >
       <Tabs
         size="small"
-        items={[
-          {
-            key: 'llmS2sql',
-            label: 'LLM解析S2SQL',
-            children: (
-              <CodeBlock
-                text={LLM_S2SQL}
-                card={card}
-                node={node}
-                tab="LLM解析S2SQL"
-                onCopy={() => log(node, '复制 LLM解析S2SQL')}
-              />
-            ),
-          },
-          {
-            key: 'correctedS2sql',
-            label: '修正S2SQL',
-            children: (
-              <div>
-                <TextArea
-                  rows={8}
-                  value={corrected}
-                  onChange={e => setCorrected(e.target.value)}
-                  style={{ marginBottom: 8, fontFamily: 'monospace', fontSize: 12 }}
-                />
-                <Space>
-                  <Button
-                    size="small"
-                    type="primary"
-                    onClick={() => log(node, '点击「重新执行」，修正S2SQL 已编辑（mock，无实际执行）')}
-                  >
-                    重新执行
-                  </Button>
-                  <Button
-                    size="small"
-                    icon={<CopyOutlined />}
-                    onClick={() => {
-                      navigator.clipboard?.writeText(corrected).catch(() => {});
-                      message.success('已复制修正S2SQL');
-                      log(node, '复制 修正S2SQL');
-                    }}
-                  >
-                    复制
-                  </Button>
-                </Space>
-              </div>
-            ),
-          },
-          {
-            key: 'finalSql',
-            label: '最终执行SQL',
-            children: (
-              <CodeBlock
-                text={FINAL_SQL}
-                card={card}
-                node={node}
-                tab="最终执行SQL"
-                onCopy={() => log(node, '复制 最终执行SQL')}
-              />
-            ),
-          },
-        ]}
-        onChange={key =>
-          log(node, `切换到 Tab「${{ llmS2sql: 'LLM解析S2SQL', correctedS2sql: '修正S2SQL', finalSql: '最终执行SQL' }[key] || key}」`)
-        }
+        activeKey={currentTab}
+        items={sqlTabs}
+        onChange={key => {
+          setTab(key);
+          log(node, `切换到 Tab「${SQL_TAB_META[key] || key}」`);
+        }}
       />
     </Card>
   );
 };
 
-// ---------- 节点 3：数据查询 ----------
-// 场景 B：图表 / 数据 Tab（柱状图）
-const MultiRowNode: React.FC<{ card: string; log: (node: string, detail: string) => void }> = ({ card, log }) => (
-  <Card
-    size="small"
-    title={
-      <Space>
-        <DatabaseOutlined style={{ color: '#52c41a' }} />
-        数据查询
-      </Space>
-    }
-    style={{ marginBottom: 12 }}
-  >
-    <Tabs
-      size="small"
-      defaultActiveKey="chart"
-      items={[
-        {
-          key: 'chart',
-          label: '图表',
-          children: (
-            <div>
-              <Bar data={multiData} question="各公司名称的探测金额" loading={false} metricField={companyColumns[1]} />
-              <Space style={{ marginTop: 8 }}>
-                <Button size="small" icon={<DownloadOutlined />} onClick={() => log('数据查询', '点击「导出数据」（mock）')}>
-                  导出数据
-                </Button>
-                <Button size="small" icon={<DownloadOutlined />} onClick={() => log('数据查询', '点击「导出图片」（mock）')}>
-                  导出图片
-                </Button>
-              </Space>
-            </div>
-          ),
-        },
-        {
-          key: 'data',
-          label: '数据',
-          children: (
-            <div>
-              <ChatTable data={multiData} question="各公司名称的探测金额" loading={false} />
-              <Space style={{ marginTop: 8 }}>
-                <Button size="small" icon={<DownloadOutlined />} onClick={() => log('数据查询', '点击「导出数据」（mock）')}>
-                  导出数据
-                </Button>
-                <Button size="small" icon={<DownloadOutlined />} onClick={() => log('数据查询', '点击「导出图片」（mock）')}>
-                  导出图片
-                </Button>
-              </Space>
-            </div>
-          ),
-        },
-      ]}
-      onChange={key => log(card + ' 数据查询', `切换到 Tab「${key === 'chart' ? '图表' : '数据'}」`)}
-    />
-  </Card>
-);
-
-// 场景 C：折线图 / 数据 Tab
-const TrendNode: React.FC<{ card: string; log: (node: string, detail: string) => void }> = ({ card, log }) => {
-  const chartRef = React.useRef<HTMLDivElement>(null);
-  const [activeTab, setActiveTab] = useState('chart');
-
-  React.useEffect(() => {
-    if (activeTab !== 'chart' || !chartRef.current) return;
-    const chart = echarts.init(chartRef.current);
+// ---------- 折线图（原型内临时 echarts 实现） ----------
+const LineChart: React.FC<{ columns: ColumnType[]; rows: any[]; animate?: boolean }> = ({
+  columns,
+  rows,
+  animate,
+}) => {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!ref.current) return;
+    const dateCol = columns.find(c => c.showType === 'DATE' || c.showType === 'CATEGORY');
+    const metricCol = columns.find(c => c.showType === 'NUMBER');
+    const chart = echarts.init(ref.current);
     chart.setOption({
       tooltip: { trigger: 'axis' },
-      xAxis: { type: 'category', data: trendRows.map(r => r.date) },
+      xAxis: { type: 'category', data: rows.map(r => r[dateCol!.bizName]) },
       yAxis: { type: 'value' },
-      series: [{ type: 'line', name: '探测金额', data: trendRows.map(r => r.probe_amount), smooth: true }],
+      series: [
+        {
+          type: 'line',
+          name: metricCol?.name,
+          data: rows.map(r => r[metricCol!.bizName]),
+          smooth: true,
+          animationDuration: animate ? 1200 : 300,
+          animationDurationUpdate: 300,
+        },
+      ],
       grid: { left: 60, right: 20, top: 30, bottom: 40 },
     });
-    return () => chart.dispose();
-  }, [activeTab]);
+    const onResize = () => chart.resize();
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      chart.dispose();
+    };
+  }, [columns, rows, animate]);
+  return <div ref={ref} style={{ width: '100%', height: 360 }} />;
+};
+
+// ---------- 图表类型下拉（右下角） ----------
+export type ChartType = 'line' | 'bar' | 'pie' | 'table';
+
+const CHART_TYPE_LABEL: Record<ChartType, string> = {
+  line: '折线图',
+  bar: '柱状图',
+  pie: '饼图',
+  table: '表格',
+};
+
+const ChartTypeSelect: React.FC<{
+  value: ChartType;
+  onChange: (t: ChartType) => void;
+}> = ({ value, onChange }) => (
+  <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '8px 0' }}>
+    <Select
+      size="small"
+      value={value}
+      onChange={onChange}
+      style={{ width: 110 }}
+      options={(Object.keys(CHART_TYPE_LABEL) as ChartType[]).map(t => ({ value: t, label: CHART_TYPE_LABEL[t] }))}
+    />
+  </div>
+);
+
+// ---------- 节点 3：数据查询（多行：图表 + 表格同屏 + 图表类型下拉） ----------
+const MultiRowResultNode: React.FC<{
+  card: string;
+  log: (node: string, detail: string) => void;
+  columns: ColumnType[];
+  rows: any[];
+  question: string;
+  defaultChartType?: ChartType;
+  visibleRows?: number; // 动画用：表格已出现行数，undefined=全部
+  costMs?: number;
+}> = ({ card, log, columns, rows, question, defaultChartType = 'bar', visibleRows, costMs = 82 }) => {
+  const [chartType, setChartType] = useState<ChartType>(defaultChartType);
+  const node = '数据查询';
+  const shownRows = visibleRows === undefined ? rows : rows.slice(0, visibleRows);
+  const chartData = makeMsgData(columns, shownRows);
+  const metricField = columns.find(c => c.showType === 'NUMBER')!;
+  const categoryField = columns.find(c => c.showType === 'CATEGORY')!;
+
+  const changeChartType = (t: ChartType) => {
+    setChartType(t);
+    log(node, `图表类型下拉切换为「${CHART_TYPE_LABEL[t]}」`);
+  };
 
   return (
     <Card
@@ -459,77 +555,186 @@ const TrendNode: React.FC<{ card: string; log: (node: string, detail: string) =>
       title={
         <Space>
           <DatabaseOutlined style={{ color: '#52c41a' }} />
-          数据查询
+          {`数据查询（耗时: ${costMs}ms）`}
         </Space>
       }
       style={{ marginBottom: 12 }}
     >
-      <Tabs
-        size="small"
-        defaultActiveKey="chart"
-        items={[
-          {
-            key: 'chart',
-            label: '图表',
-            children: (
-              <div>
-                <div ref={chartRef} style={{ width: '100%', height: 360 }} />
-                <Space style={{ marginTop: 8 }}>
-                  <Button size="small" icon={<DownloadOutlined />} onClick={() => log('数据查询', '点击「导出数据」（mock）')}>
-                    导出数据
-                  </Button>
-                  <Button size="small" icon={<DownloadOutlined />} onClick={() => log('数据查询', '点击「导出图片」（mock）')}>
-                    导出图片
-                  </Button>
-                </Space>
-              </div>
-            ),
-          },
-          {
-            key: 'data',
-            label: '数据',
-            children: (
-              <div>
-                <ChatTable data={trendData} question="探测金额趋势" loading={false} />
-                <Space style={{ marginTop: 8 }}>
-                  <Button size="small" icon={<DownloadOutlined />} onClick={() => log('数据查询', '点击「导出数据」（mock）')}>
-                    导出数据
-                  </Button>
-                  <Button size="small" icon={<DownloadOutlined />} onClick={() => log('数据查询', '点击「导出图片」（mock）')}>
-                    导出图片
-                  </Button>
-                </Space>
-              </div>
-            ),
-          },
-        ]}
-        onChange={key => {
-          setActiveTab(key);
-          log(card + ' 数据查询', `切换到 Tab「${key === 'chart' ? '图表(折线)' : '数据'}」`);
-        }}
-      />
+      {chartType !== 'table' && (
+        <div>
+          {chartType === 'line' && <LineChart columns={columns} rows={shownRows} />}
+          {chartType === 'bar' && (
+            <Bar data={chartData} question={question} loading={false} metricField={metricField} />
+          )}
+          {chartType === 'pie' && (
+            <Pie data={chartData} question={question} loading={false} metricField={metricField} categoryField={categoryField} />
+          )}
+        </div>
+      )}
+      <ChartTypeSelect value={chartType} onChange={changeChartType} />
+      {chartType === 'table' ? (
+        <ChatTable data={chartData} question={question} loading={false} />
+      ) : (
+        <ChatTable data={chartData} question={question} loading={false} />
+      )}
+      <Space style={{ marginTop: 8 }}>
+        <Button size="small" icon={<DownloadOutlined />} onClick={() => log(node, '点击「导出数据」（mock）')}>
+          导出数据
+        </Button>
+        <Button size="small" icon={<DownloadOutlined />} onClick={() => log(node, '点击「导出图片」（mock）')}>
+          导出图片
+        </Button>
+      </Space>
     </Card>
   );
 };
 
-// ---------- 单个场景卡片 ----------
+// ---------- 场景配置 ----------
+const SCENARIOS: { name: string; question: string; info: IntentInfo; note: string; result: React.ReactNode }[] = [
+  {
+    name: '场景 A',
+    question: '探测金额是多少（单值结果 1000）',
+    info: { dataSet: '探测记录', queryMode: '聚合模式', metrics: ['探测金额'], drillDimensions: ['日期'] },
+    note: '说明：场景 A 数据查询只渲染指标卡（chat-sdk MetricCard），按 owner 意见不出图表/数据 Tab。',
+    result: null as any, // 见下方渲染
+  },
+  {
+    name: '场景 B',
+    question: '各公司名称的探测金额是多少（多行 7 家公司）',
+    info: { dataSet: '探测记录', queryMode: '聚合模式', metrics: ['探测金额'], drillDimensions: ['公司名称'] },
+    note: '说明：场景 B 数据查询为图表+表格同屏，图表右下角下拉可切折线图/柱状图/饼图/表格（mock 驱动）。',
+    result: null as any,
+  },
+  {
+    name: '场景 C',
+    question: '最近两周探测金额的趋势（时间序列多行）',
+    info: { dataSet: 'winbuddy 数据集', queryMode: '聚合模式', metrics: ['会话数'], drillDimensions: ['会话日期'] },
+    note: '说明：场景 C 与场景 B 同结构，默认折线图（原型内临时 echarts 实现）。',
+    result: null as any,
+  },
+];
+
 const ScenarioCard: React.FC<{
   name: string;
   question: string;
+  info: IntentInfo;
+  note: string;
   log: (card: string, node: string, detail: string) => void;
-  result: React.ReactNode;
-  sqlCollapsedNote: string;
-}> = ({ name, question, log, result, sqlCollapsedNote }) => (
+  children: React.ReactNode; // 数据查询节点
+}> = ({ name, question, info, note, log, children }) => (
   <Card
-    title={<Title level={4} style={{ margin: 0 }}>{name}：<Text type="secondary" style={{ fontSize: 14 }}>「{question}」</Text></Title>}
+    title={
+      <Title level={4} style={{ margin: 0 }}>
+        {name}：<Text type="secondary" style={{ fontSize: 14 }}>「{question}」</Text>
+      </Title>
+    }
     style={{ marginBottom: 32 }}
   >
-    <IntentNode card={name} log={(n, d) => log(name, n, d)} dataSet="探测记录" dateRange={['2025-01-01', '2025-01-31']} />
+    <IntentNode card={name} log={(n, d) => log(name, n, d)} info={info} />
     <SqlNode card={name} log={(n, d) => log(name, n, d)} />
-    {result}
-    <Text type="secondary" style={{ fontSize: 12 }}>{sqlCollapsedNote}</Text>
+    {children}
+    <Text type="secondary" style={{ fontSize: 12 }}>{note}</Text>
   </Card>
 );
+
+// ---------- 演示卡（▶ 播放逐节点逐行动画） ----------
+type AnimPhase = 'idle' | 'intentLine1' | 'intentLine2' | 'recall' | 'sqlAppear' | 'sqlTab' | 'resultAppear' | 'done';
+
+const DEMO_STEPS: { phase: AnimPhase; delay: number; sqlTab?: string; tableRows?: number; event: string; detail: string }[] = [
+  { phase: 'intentLine1', delay: 400, event: 'STATE', detail: '意图解析节点出现，首行渲染：数据集 / 查询模式 / 指标 / 下钻维度' },
+  { phase: 'intentLine1', delay: 600, event: 'STATE', detail: 'chip 逐个点亮：数据集「探测记录」→ 查询模式「聚合模式」→ 指标「探测金额」→ 下钻维度「公司名称」' },
+  { phase: 'intentLine2', delay: 700, event: 'STATE', detail: '意图解析第二行渲染：筛选条件（日期范围）+ 重新查询按钮' },
+  { phase: 'recall', delay: 700, event: 'TOOL_CALL', detail: 'tool=schemaRecall，召回信息 Tab：命中指标/维度列表' },
+  { phase: 'sqlAppear', delay: 800, event: 'TOOL_CALL', detail: 'tool=generateSql，SQL 生成节点出现（耗时: 71ms），自动展开' },
+  { phase: 'sqlTab', delay: 500, sqlTab: 'schema', event: 'STATE', detail: 'SQL 生成高亮 Tab「Schema映射」' },
+  { phase: 'sqlTab', delay: 600, sqlTab: 'fewshot', event: 'STATE', detail: 'SQL 生成高亮 Tab「Few-shot示例」' },
+  { phase: 'sqlTab', delay: 600, sqlTab: 'llmS2sql', event: 'STATE', detail: 'SQL 生成高亮 Tab「LLM解析S2SQL」' },
+  { phase: 'sqlTab', delay: 600, sqlTab: 'correctedS2sql', event: 'STATE', detail: 'SQL 生成高亮 Tab「修正S2SQL」' },
+  { phase: 'sqlTab', delay: 600, sqlTab: 'finalSql', event: 'TOOL_CALL', detail: 'tool=executeSql，SQL 生成高亮 Tab「最终执行SQL」' },
+  { phase: 'resultAppear', delay: 800, tableRows: 3, event: 'STATE', detail: '数据查询节点出现（耗时: 82ms），图表自下而上绘制，表格开始逐行出现' },
+  { phase: 'resultAppear', delay: 500, tableRows: 5, event: 'STATE', detail: '表格逐行出现：5/7 行' },
+  { phase: 'resultAppear', delay: 500, tableRows: 7, event: 'STATE', detail: '表格逐行出现：7/7 行' },
+  { phase: 'done', delay: 400, tableRows: undefined, event: 'STATE', detail: '播放完成，全部节点渲染完毕' },
+];
+
+const DemoCard: React.FC<{ log: (card: string, node: string, detail: string) => void }> = ({ log }) => {
+  const [phase, setPhase] = useState<AnimPhase>('idle');
+  const [sqlTab, setSqlTab] = useState<string>();
+  const [tableRows, setTableRows] = useState<number>();
+  const timers = useRef<any[]>([]);
+  const clearTimers = () => {
+    timers.current.forEach(clearTimeout);
+    timers.current = [];
+  };
+  useEffect(() => clearTimers, []);
+
+  const play = () => {
+    clearTimers();
+    setPhase('idle');
+    setSqlTab(undefined);
+    setTableRows(undefined);
+    log('演示卡', '播放', '▶ 开始播放：按真实流式顺序演示（模拟 AG-UI 事件流）');
+    let acc = 300;
+    DEMO_STEPS.forEach(step => {
+      acc += step.delay;
+      timers.current.push(
+        setTimeout(() => {
+          setPhase(step.phase);
+          if (step.sqlTab) setSqlTab(step.sqlTab);
+          if (step.tableRows !== undefined) setTableRows(step.tableRows);
+          if (step.phase === 'done') setTableRows(undefined);
+          log('演示卡', step.phase === 'sqlTab' || step.phase === 'sqlAppear' ? 'SQL 生成' : step.phase.startsWith('intent') || step.phase === 'recall' ? '意图解析' : '数据查询', `[${step.event}] ${step.detail}`);
+        }, acc)
+      );
+    });
+  };
+
+  const intentVisible =
+    phase === 'idle' ? undefined : phase === 'intentLine1' ? 1 : phase === 'intentLine2' ? 1 : 2;
+  const sqlOpen = phase === 'idle' ? undefined : phase === 'sqlAppear' || phase === 'sqlTab';
+  const resultVisible = phase === 'idle' ? undefined : ['resultAppear', 'done'].includes(phase);
+
+  return (
+    <Card
+      title={
+        <Space>
+          <Title level={4} style={{ margin: 0 }}>
+            演示卡：
+          </Title>
+          <Text type="secondary" style={{ fontSize: 14 }}>点击播放，按真实流式顺序逐节点逐行渲染（各公司探测金额）</Text>
+          <Button type="primary" icon={<PlayCircleOutlined />} onClick={play} style={{ marginLeft: 16 }}>
+            播放
+          </Button>
+        </Space>
+      }
+      style={{ marginBottom: 32 }}
+    >
+      <IntentNode
+        card="演示卡"
+        log={(n, d) => log('演示卡', n, d)}
+        info={{ dataSet: '探测记录', queryMode: '聚合模式', metrics: ['探测金额'], drillDimensions: ['公司名称'] }}
+        visibleLines={intentVisible}
+      />
+      {phase !== 'idle' && phase !== 'intentLine1' && phase !== 'intentLine2' && phase !== 'recall' && (
+        <SqlNode card="演示卡" log={(n, d) => log('演示卡', n, d)} forceOpen={sqlOpen} activeTab={sqlTab} />
+      )}
+      {resultVisible && (
+        <MultiRowResultNode
+          card="演示卡"
+          log={(n, d) => log('演示卡', n, d)}
+          columns={companyColumns}
+          rows={companyRows}
+          question="各公司名称的探测金额"
+          defaultChartType="bar"
+          visibleRows={phase === 'done' ? undefined : tableRows}
+        />
+      )}
+      <Text type="secondary" style={{ fontSize: 12 }}>
+        说明：演示卡与场景卡组件相同，仅增加播放时序（状态面板打印模拟的 TOOL_CALL/STATE 事件）。
+      </Text>
+    </Card>
+  );
+};
 
 // ---------- 页面 ----------
 const ChatItemWorkflowPrototype: React.FC = () => {
@@ -544,53 +749,42 @@ const ChatItemWorkflowPrototype: React.FC = () => {
       <StatusPanel logs={logs} />
       <div style={{ marginBottom: 24 }}>
         <Title level={3} style={{ marginBottom: 4 }}>
-          PROTOTYPE · 问答卡片 Workflow 布局原型
+          PROTOTYPE v2 · 问答卡片 Workflow 布局原型
         </Title>
         <Text type="secondary">
-          一次性原型（分支 prototype/chat-item-workflow，全部 mock 数据）：沿用原版节点顺序
-          意图解析 → SQL 生成（默认折叠）→ 数据查询；单值结果只出指标卡。
+          一次性原型（分支 prototype/chat-item-workflow，全部 mock 数据）：意图解析首行含数据集/查询模式/指标/下钻维度；
+          SQL 生成带耗时、默认折叠、Tab 补全（Schema映射/Few-shot示例/LLM解析S2SQL/修正S2SQL/最终执行SQL）；
+          数据查询图表+表格同屏、图表右下角类型下拉；顶部演示卡支持 ▶ 播放逐节点逐行动画。
         </Text>
       </div>
 
-      <ScenarioCard
-        name="场景 A"
-        question="探测金额是多少（单值结果 1000）"
-        log={wrapper('场景 A')}
-        result={
-          <Card
-            size="small"
-            title={
-              <Space>
-                <DatabaseOutlined style={{ color: '#52c41a' }} />
-                数据查询
-              </Space>
-            }
-            extra={<Tag color="orange">单值结果：仅指标卡，无图表/数据 Tab</Tag>}
-            style={{ marginBottom: 12 }}
-          >
-            <div style={{ maxWidth: 420 }}>
-              <MetricCard data={singleData} question="探测金额" loading={false} />
-            </div>
-          </Card>
-        }
-        sqlCollapsedNote="说明：场景 A 数据查询只渲染指标卡（chat-sdk MetricCard），按 owner 意见不出图表/数据 Tab。"
-      />
+      <DemoCard log={log} />
 
-      <ScenarioCard
-        name="场景 B"
-        question="各公司名称的探测金额是多少（多行 7 家公司）"
-        log={wrapper('场景 B')}
-        result={<MultiRowNode card="场景 B" log={wrapper('场景 B')} />}
-        sqlCollapsedNote="说明：场景 B 数据查询为「图表/数据」双 Tab（柱状图 + 表格），默认图表；图表/数据 Tab 均带导出按钮（mock）。"
-      />
-
-      <ScenarioCard
-        name="场景 C"
-        question="最近两周探测金额的趋势（时间序列多行）"
-        log={wrapper('场景 C')}
-        result={<TrendNode card="场景 C" log={wrapper('场景 C')} />}
-        sqlCollapsedNote="说明：场景 C 数据查询与场景 B 同结构，图表 Tab 为折线图（原型内临时 echarts 实现）。"
-      />
+      {SCENARIOS.map(s => (
+        <ScenarioCard key={s.name} name={s.name} question={s.question} info={s.info} note={s.note} log={log}>
+          {s.name === '场景 A' ? (
+            <Card
+              size="small"
+              title={
+                <Space>
+                  <DatabaseOutlined style={{ color: '#52c41a' }} />
+                  {'数据查询（耗时: 82ms）'}
+                </Space>
+              }
+              extra={<Tag color="orange">单值结果：仅指标卡，无图表/数据 Tab</Tag>}
+              style={{ marginBottom: 12 }}
+            >
+              <div style={{ maxWidth: 420 }}>
+                <MetricCard data={singleData} question="探测金额" loading={false} />
+              </div>
+            </Card>
+          ) : s.name === '场景 B' ? (
+            <MultiRowResultNode card="场景 B" log={wrapper('场景 B')} columns={companyColumns} rows={companyRows} question="各公司名称的探测金额" defaultChartType="bar" />
+          ) : (
+            <MultiRowResultNode card="场景 C" log={wrapper('场景 C')} columns={trendColumns} rows={trendRows} question="探测金额趋势" defaultChartType="line" />
+          )}
+        </ScenarioCard>
+      ))}
     </div>
   );
 };
