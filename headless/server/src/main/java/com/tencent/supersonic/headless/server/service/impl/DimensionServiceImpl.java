@@ -400,8 +400,7 @@ public class DimensionServiceImpl extends ServiceImpl<DimensionDOMapper, Dimensi
         String oldBizName = dimensionDO.getBizName();
         String oldExpr = dimensionDO.getExpr();
         // 行状态快照：内嵌 modelDetail 更新失败时回滚维度行，保证两处表示一致（issue #32 子项②）
-        DimensionDO snapshot =
-                JSON.parseObject(JSON.toJSONString(dimensionDO), DimensionDO.class);
+        DimensionDO snapshot = JSON.parseObject(JSON.toJSONString(dimensionDO), DimensionDO.class);
         DimensionConverter.convert(dimensionDO, dimensionReq);
         dimensionRepository.updateDimension(dimensionDO);
         try {
@@ -411,9 +410,9 @@ public class DimensionServiceImpl extends ServiceImpl<DimensionDOMapper, Dimensi
                     oldBizName, oldName, oldExpr, user);
         } catch (Exception e) {
             rollbackDimensionRow(snapshot);
-            throw new InvalidArgumentException(String.format(
-                    "维度行已更新但模型内嵌配置(modelDetail)更新失败，已回滚维度行，请重试或联系管理员: %s",
-                    e.getMessage() == null ? e.toString() : e.getMessage()));
+            throw new InvalidArgumentException(
+                    String.format("维度行已更新但模型内嵌配置(modelDetail)更新失败，已回滚维度行，请重试或联系管理员: %s",
+                            e.getMessage() == null ? e.toString() : e.getMessage()));
         }
 
         if (!oldName.equals(dimensionDO.getName())) {

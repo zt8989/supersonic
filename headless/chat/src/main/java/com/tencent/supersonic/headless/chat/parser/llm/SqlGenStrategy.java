@@ -46,8 +46,8 @@ public abstract class SqlGenStrategy implements InitializingBean {
                     ModelProvider.getChatStreamingModelIfSupported(modelConfig);
             if (streamingModel != null) {
                 long idleTimeoutMs = resolveIdleTimeoutMs();
-                return new StreamingChatModelAdapter(streamingModel, idleTimeoutMs,
-                        idleTimeoutMs, streamCallbackFor(queryId));
+                return new StreamingChatModelAdapter(streamingModel, idleTimeoutMs, idleTimeoutMs,
+                        streamCallbackFor(queryId));
             }
         }
         return ModelProvider.getChatModel(modelConfig);

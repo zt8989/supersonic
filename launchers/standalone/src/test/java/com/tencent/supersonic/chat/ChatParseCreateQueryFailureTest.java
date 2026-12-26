@@ -23,14 +23,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Issue #63：会话记录（s2_chat_query）插入失败时解析必须短路落 FAILED，绝不把 question_id=null
- * 的解析行写进 s2_chat_parse 撞 NOT NULL。
+ * Issue #63：会话记录（s2_chat_query）插入失败时解析必须短路落 FAILED，绝不把 question_id=null 的解析行写进 s2_chat_parse 撞 NOT
+ * NULL。
  *
  * <p>
- * 用 H2 模拟存量库未迁移场景：先 DROP 掉 #58 新增的 parse_state / parse_error_msg 两列，
- * 让 createChatQuery 的 insert 必败（等价内网 PG 缺列报 column does not exist）。修复前该异常
- * 被吞掉并返回 null questionId，解析继续走，最终在 batchSaveParseInfo 撞 NOT NULL 冒泡 500；
- * 修复后 parse 返回 FAILED + 提示 schema 迁移缺失的 errorMsg，且 s2_chat_parse 无孤儿解析行。
+ * 用 H2 模拟存量库未迁移场景：先 DROP 掉 #58 新增的 parse_state / parse_error_msg 两列， 让 createChatQuery 的 insert
+ * 必败（等价内网 PG 缺列报 column does not exist）。修复前该异常 被吞掉并返回 null questionId，解析继续走，最终在 batchSaveParseInfo
+ * 撞 NOT NULL 冒泡 500； 修复后 parse 返回 FAILED + 提示 schema 迁移缺失的 errorMsg，且 s2_chat_parse 无孤儿解析行。
  * </p>
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -66,18 +65,17 @@ public class ChatParseCreateQueryFailureTest extends BaseApplication {
     // ---------------- 场景 1：存量库缺列（未迁移）→ FAILED 短路，无孤儿行 ----------------
 
     /**
-     * DROP 掉 s2_chat_query 的 parse_state/parse_error_msg 两列模拟存量库未跑 20261223 迁移：
-     * parse 必须返回 FAILED + 明确 errorMsg（含迁移提示），不再把 NOT NULL 违反冒泡成 500；
-     * s2_chat_query 无本次问题行、s2_chat_parse 无孤儿行。
+     * DROP 掉 s2_chat_query 的 parse_state/parse_error_msg 两列模拟存量库未跑 20261223 迁移： parse 必须返回 FAILED +
+     * 明确 errorMsg（含迁移提示），不再把 NOT NULL 违反冒泡成 500； s2_chat_query 无本次问题行、s2_chat_parse 无孤儿行。
      */
     @Test
     public void createQueryInsertFailureShortCircuitsFailedWithoutOrphanParseRows() {
         Integer agentId = demoAgentId();
-        Long chatId = chatManageService.addChat(DataUtils.getUser(),
-                "create-fail-test-chat", agentId);
+        Long chatId =
+                chatManageService.addChat(DataUtils.getUser(), "create-fail-test-chat", agentId);
         String queryText = "create-fail-test-query-" + System.currentTimeMillis();
-        ChatParseReq chatParseReq = DataUtils.getChatParseReq(chatId.intValue(), agentId,
-                queryText, false);
+        ChatParseReq chatParseReq =
+                DataUtils.getChatParseReq(chatId.intValue(), agentId, queryText, false);
         assertNull(chatParseReq.getQueryId(), "新会话首轮 queryId 必须为空，走 createChatQuery 路径");
 
         jdbcTemplate.execute("ALTER TABLE s2_chat_query DROP COLUMN parse_state");
@@ -87,8 +85,7 @@ public class ChatParseCreateQueryFailureTest extends BaseApplication {
 
             assertEquals(ParseResp.ParseState.FAILED, resp.getState(), String.valueOf(resp));
             assertNotNull(resp.getErrorMsg(), "FAILED 必须带明确原因");
-            assertTrue(resp.getErrorMsg().contains("会话创建失败"),
-                    "应说明会话创建失败: " + resp.getErrorMsg());
+            assertTrue(resp.getErrorMsg().contains("会话创建失败"), "应说明会话创建失败: " + resp.getErrorMsg());
             assertTrue(resp.getErrorMsg().contains("迁移"),
                     "应提示检查 schema 迁移脚本: " + resp.getErrorMsg());
             assertNull(resp.getQueryId(), "短路 FAILED 时不应伪造 queryId");
@@ -112,21 +109,21 @@ public class ChatParseCreateQueryFailureTest extends BaseApplication {
     // ---------------- 场景 2：正常解析回归锚点 → 无孤儿行 ----------------
 
     /**
-     * 正常路径（规则解析，不依赖大模型）解析出候选并落库后，s2_chat_parse 所有行的
-     * question_id 必须都能在 s2_chat_query 找到对应行（等价 PG NOT NULL + 外键语义的回归锚点）。
+     * 正常路径（规则解析，不依赖大模型）解析出候选并落库后，s2_chat_parse 所有行的 question_id 必须都能在 s2_chat_query 找到对应行（等价 PG NOT
+     * NULL + 外键语义的回归锚点）。
      */
     @Test
     public void normalParseLeavesNoOrphanParseRows() {
         Integer agentId = demoAgentId();
-        Long chatId = chatManageService.addChat(DataUtils.getUser(),
-                "no-orphan-test-chat", agentId);
-        ChatParseResp resp = chatQueryService.parse(
-                DataUtils.getChatParseReq(chatId.intValue(), agentId, "超音数访问次数", false));
+        Long chatId =
+                chatManageService.addChat(DataUtils.getUser(), "no-orphan-test-chat", agentId);
+        ChatParseResp resp = chatQueryService
+                .parse(DataUtils.getChatParseReq(chatId.intValue(), agentId, "超音数访问次数", false));
 
         assertNotNull(resp.getQueryId(), "正常解析必须返回 queryId");
         Long parseRowCount = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM s2_chat_parse WHERE question_id = ?",
-                Long.class, resp.getQueryId());
+                "SELECT COUNT(*) FROM s2_chat_parse WHERE question_id = ?", Long.class,
+                resp.getQueryId());
         // 本次会话的解析行必须落在库里（有候选才有行）；若本环境规则解析无候选则跳过该断言
         if (parseRowCount != null && parseRowCount > 0) {
             Long matchedRows = jdbcTemplate.queryForObject(

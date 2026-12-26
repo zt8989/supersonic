@@ -248,7 +248,13 @@ test.describe.serial("思考强度 E2E", () => {
     await screenshot("08-agent-saved.png");
 
     // 重新打开：回显 xhigh（点菜单里的「助理管理」做 SPA 内导航，硬刷新会被路由守卫重定向）
-    await visible(page.getByRole("link", { name: "助理管理" })).click();
+    // 本构建在 /agent 页面时激活菜单项渲染为 menuitem（无 link role），兼容两种形态
+    const agentMenuEntry = page.getByRole("link", { name: "助理管理" });
+    if ((await agentMenuEntry.count()) > 0) {
+      await visible(agentMenuEntry).click();
+    } else {
+      await visible(page.getByRole("menuitem", { name: "助理管理" })).click();
+    }
     await expect(visible(page.getByText(agentName, { exact: true })).first()).toBeVisible({ timeout: 30_000 });
     await visible(page.getByText(agentName, { exact: true })).first().click();
     await visible(page.getByText("大模型配置", { exact: true })).click();

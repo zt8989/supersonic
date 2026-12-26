@@ -32,3 +32,6 @@ scripts/e2e/test-results/
 scripts/e2e/playwright-report/
 scripts/e2e/node_modules/
 scripts/e2e/package-lock.json
+# podman 环境本地产物（JWT/env 属实例配置，不入库）
+scripts/e2e/fixtures/podman/compose.env
+scripts/e2e/fixtures/podman/*.log
