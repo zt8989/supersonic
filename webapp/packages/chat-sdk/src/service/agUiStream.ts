@@ -34,6 +34,10 @@ export interface AgUiRunArgs {
   /** 切换候选 run：只带 parseId */
   queryId?: number;
   parseId?: number;
+  /** 重新查询 run：覆盖解析的日期范围 / 维度筛选 / 修正 S2SQL 重新执行 */
+  dateInfo?: any;
+  dimensionFilters?: any[];
+  editedStatement?: string;
   runId?: string;
 }
 

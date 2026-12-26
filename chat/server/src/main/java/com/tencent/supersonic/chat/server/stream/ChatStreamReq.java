@@ -42,6 +42,15 @@ public class ChatStreamReq {
     /** 跳过大模型解析（规则路径，供 e2e/回退场景） */
     private boolean disableLLM = false;
 
+    /** 重新查询 run：覆盖解析的日期范围（聊天 UI 只走流式后的同步重查入口） */
+    private com.tencent.supersonic.common.pojo.DateConf dateInfo;
+
+    /** 重新查询 run：覆盖解析的维度筛选 */
+    private java.util.Set<com.tencent.supersonic.headless.api.pojo.request.QueryFilter> dimensionFilters;
+
+    /** 重新查询 run：修正 S2SQL 重新执行（服务端重查已落库解析，SQL 不经前端下发） */
+    private String editedStatement;
+
     /** AG-UI RunAgentInput.forwardedProps：官方 SDK 客户端把应用参数放在这里 */
     private java.util.Map<String, Object> forwardedProps;
 
@@ -76,6 +85,17 @@ public class ChatStreamReq {
         }
         if (parseId == null && forwardedProps.get("parseId") != null) {
             parseId = mapper.convertValue(forwardedProps.get("parseId"), Integer.class);
+        }
+        if (dateInfo == null && forwardedProps.get("dateInfo") != null) {
+            dateInfo = mapper.convertValue(forwardedProps.get("dateInfo"),
+                    com.tencent.supersonic.common.pojo.DateConf.class);
+        }
+        if (dimensionFilters == null && forwardedProps.get("dimensionFilters") != null) {
+            dimensionFilters = mapper.convertValue(forwardedProps.get("dimensionFilters"),
+                    new com.fasterxml.jackson.core.type.TypeReference<java.util.Set<com.tencent.supersonic.headless.api.pojo.request.QueryFilter>>() {});
+        }
+        if (editedStatement == null && forwardedProps.get("editedStatement") != null) {
+            editedStatement = str(forwardedProps.get("editedStatement"));
         }
     }
 

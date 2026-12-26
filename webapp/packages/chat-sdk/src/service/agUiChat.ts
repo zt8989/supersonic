@@ -26,6 +26,12 @@ export interface AgUiChatArgs {
   /** 切换候选 run：只带 parseId */
   queryId?: number;
   parseId?: number;
+  /** 重新查询 run：覆盖解析的日期范围 */
+  dateInfo?: any;
+  /** 重新查询 run：覆盖解析的维度筛选 */
+  dimensionFilters?: any[];
+  /** 重新查询 run：修正 S2SQL 重新执行（服务端重查已落库解析） */
+  editedStatement?: string;
 }
 
 export interface AgUiChatResult {

@@ -448,6 +448,30 @@ class ChatStreamServiceImplTest {
     }
 
     @Test
+    void requeryRunAppliesServerSideOverrideWithoutRestFallback() throws Exception {
+        SemanticParseInfo parseInfo = new SemanticParseInfo();
+        parseInfo.setId(2);
+        parseInfo.setQueryMode("METRIC_AGGREGATE");
+        SqlInfo sqlInfo = new SqlInfo();
+        sqlInfo.setParsedS2SQL("SELECT department, SUM(pv) FROM t GROUP BY department");
+        sqlInfo.setCorrectedS2SQL("SELECT department, SUM(pv) FROM t GROUP BY department");
+        parseInfo.setSqlInfo(sqlInfo);
+        when(chatManageService.getParseInfo(100L, 2)).thenReturn(parseInfo);
+        when(chatQueryService.queryData(any(), any())).thenReturn(executedQueryResult());
+
+        List<Event> events = run(ChatStreamReq.builder().runId("run-requery").queryId(100L)
+                .parseId(2).chatId(3).agentId(1)
+                .dateInfo(new com.tencent.supersonic.common.pojo.DateConf()).build());
+
+        // 重新查询 run：服务端覆盖日期后重查（queryData），不走 execute / parse 同步链路
+        verify(chatQueryService).queryData(any(), any());
+        verify(chatQueryService, never()).execute(any());
+        verify(chatQueryService, never()).parse(any());
+        assertEquals("RUN_FINISHED", events.get(events.size() - 1).type().name());
+        assertTrue(events.stream().noneMatch(event -> "RUN_ERROR".equals(event.type().name())));
+    }
+
+    @Test
     void streamRequestCarriesOnlyQueryTextAndContext() throws Exception {
         when(chatQueryService.parse(any())).thenReturn(completedParseResp());
         when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
