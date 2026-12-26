@@ -1,0 +1,64 @@
+# podman 1:1 环境（复刻 docker/docker-compose.yml，端口重映射避开宿主机 9080 实例）
+# 启动：powershell 由 fixtures/podman/up.ps1 或手动
+#   export SUPERSONIC_JWT_SECRET=$(cat compose.env | cut -d= -f2)
+#   podman-compose -f podman-compose.yml up -d
+services:
+  supersonic_postgres:
+    image: registry.cn-hangzhou.aliyuncs.com/fastgpt/pgvector:0.8.0-pg15
+    privileged: true
+    container_name: e2e_podman_postgres
+    environment:
+      LANG: 'C.UTF-8'
+      POSTGRES_ROOT_PASSWORD: root_password
+      POSTGRES_DATABASE: postgres
+      POSTGRES_USER: supersonic_user
+      POSTGRES_PASSWORD: supersonic_password
+    ports:
+      - "15432:5432"
+    networks:
+      - supersonic_network
+    healthcheck:
+      test: ["CMD-SHELL", "sh -c 'pg_isready -U supersonic_user -d postgres'"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  supersonic_standalone:
+    image: supersonicbi/supersonic:${SUPERSONIC_VERSION:-latest}
+    privileged: true
+    container_name: e2e_podman_standalone
+    environment:
+      S2_DB_TYPE: postgres
+      SUPERSONIC_JWT_SECRET: ${SUPERSONIC_JWT_SECRET:?Set SUPERSONIC_JWT_SECRET}
+      S2_DB_HOST: supersonic_postgres
+      S2_DB_PORT: 5432
+      S2_DB_DATABASE: postgres
+      S2_DB_USER: supersonic_user
+      S2_DB_PASSWORD: supersonic_password
+    ports:
+      - "19081:9080"
+    volumes:
+      # 容器内跑主线程最新构建：本地 release 直接 bind-mount（long 语法避开 Windows 盘符冒号）
+      - type: bind
+        source: "C:/Users/1/Documents/workspace/supersonic_deploy/release/supersonic-standalone-1.0.0-SNAPSHOT"
+        target: /usr/src/app/supersonic-standalone-1.0.0-SNAPSHOT
+    command: >-
+      bash -c "cd /usr/src/app/supersonic-standalone-1.0.0-SNAPSHOT &&
+      bash bin/supersonic-daemon.sh restart standalone $${S2_DB_TYPE} &&
+      tail -f /dev/null"
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 3072M
+    depends_on:
+      supersonic_postgres:
+        condition: service_healthy
+    networks:
+      - supersonic_network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+
+networks:
+  supersonic_network:

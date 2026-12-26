@@ -58,11 +58,31 @@ export function controlByLabel(scope: Scope, label: string): Locator {
 export async function openDropdown(page: Page, select: Locator): Promise<Locator> {
   const dropdownCount = await page.locator(".ant-select-dropdown").count();
   await select.click();
-  const dropdown = page.locator(".ant-select-dropdown").filter({ visible: true }).last();
+  // 排除处于关闭动画（slide-up-leave）的下拉节点：动画期间节点仍满足 visible，
+  // 但选项 DOM 已被 AntD 清空，会被误读为空下拉（表现为 [] 不匹配）
+  const dropdown = page
+    .locator(
+      ".ant-select-dropdown:not(.ant-slide-up-leave):not(.ant-slide-up-leave-start):not(.ant-slide-up-leave-active)",
+    )
+    .filter({ visible: true })
+    .last();
   await dropdown.waitFor({ state: "visible" });
-  // 首次打开才有新建浮层；已有隐藏浮层时 count 增加，等待新浮层挂载完成
-  if ((await page.locator(".ant-select-dropdown").count()) > dropdownCount) {
-    await page.waitForTimeout(150);
+  // 等待选项节点真正挂载：切换模型会触发表单重渲染，可能在下拉刚打开时把它瞬间关闭，
+  // 只等 visible 会在选项渲染前一帧读到 []。等不到就重新点开（最多 3 次）。
+  for (let i = 0; i < 3; i++) {
+    try {
+      await dropdown
+        .locator(".ant-select-item-option")
+        .first()
+        .waitFor({ state: "attached", timeout: 1500 });
+      return dropdown;
+    } catch {
+      const anyVisible = await page.locator(".ant-select-dropdown").filter({ visible: true }).count();
+      if (!anyVisible) {
+        await select.click();
+        await dropdown.waitFor({ state: "visible" });
+      }
+    }
   }
   return dropdown;
 }
@@ -126,7 +146,7 @@ export async function readEffortsAfter(tag: string, modelName: string): Promise<
     .filter((line) => line.includes(`"model": "${modelName}"`) || line.includes(`"model":"${modelName}"`))
     .map((line) => {
       const m = line.match(/"reasoning_effort":\s*"?([^",}]*)"?/);
-      return m ? m[1] : "<unparsed>";
+      return m ? m[1] : "<absent>";
     });
 }
 
