@@ -71,10 +71,8 @@ public class LLMPhysicalSqlCorrector extends BaseSemanticCorrector {
             return;
         }
 
-        ChatModel chatLanguageModel =
-                ModelProvider.getChatModel(
-                        ModelProvider.applyThinkingLevel(chatApp.getChatModelConfig(),
-                                chatApp.getThinkingLevel()));
+        ChatModel chatLanguageModel = ModelProvider.getChatModel(ModelProvider
+                .applyThinkingLevel(chatApp.getChatModelConfig(), chatApp.getThinkingLevel()));
         PhysicalSqlExtractor extractor =
                 AiServices.create(PhysicalSqlExtractor.class, chatLanguageModel);
         Prompt prompt = generatePrompt(chatQueryContext.getRequest().getQueryText(),

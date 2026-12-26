@@ -14,9 +14,9 @@ import com.tencent.supersonic.headless.api.pojo.ModelSchema;
 import com.tencent.supersonic.headless.api.pojo.QueryConfig;
 import com.tencent.supersonic.headless.api.pojo.SemanticColumn;
 import com.tencent.supersonic.headless.api.pojo.request.DataSetReq;
+import com.tencent.supersonic.headless.api.pojo.request.DatasourceTableSchemaSyncReq;
 import com.tencent.supersonic.headless.api.pojo.request.DomainReq;
 import com.tencent.supersonic.headless.api.pojo.request.DomainUpdateReq;
-import com.tencent.supersonic.headless.api.pojo.request.DatasourceTableSchemaSyncReq;
 import com.tencent.supersonic.headless.api.pojo.response.DataSetResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatabaseResp;
 import com.tencent.supersonic.headless.api.pojo.response.DatasourceMetadataResp;
@@ -261,14 +261,14 @@ public class McpToolExecutor {
             perTablePayload.remove("description");
             perTablePayload.put("table", table);
             try {
-                ModelResp model = datasourceMetadataService.createModel(databaseId,
-                        perTablePayload, mcpUser(context));
+                ModelResp model = datasourceMetadataService.createModel(databaseId, perTablePayload,
+                        mcpUser(context));
                 item.put("modelId", model.getId());
                 item.put("name", model.getName());
             } catch (Exception e) {
                 RuntimeException runtime = asRuntime(withTableSyncHint(perTablePayload, e));
-                item.put("error", runtime.getMessage() == null ? e.toString()
-                        : runtime.getMessage());
+                item.put("error",
+                        runtime.getMessage() == null ? e.toString() : runtime.getMessage());
             }
             results.add(item);
         }
@@ -604,8 +604,8 @@ public class McpToolExecutor {
                 tableSchemaService.findScoped(context.getDatabaseIds(), databaseId, db, table);
         if (schema == null) {
             throw new InvalidArgumentException(String.format(
-                    "表结构尚未同步，请先调用 sync_table_schemas 同步该表结构（tables 传 [\"%s\"]）: %s.%s",
-                    table, db, table));
+                    "表结构尚未同步，请先调用 sync_table_schemas 同步该表结构（tables 传 [\"%s\"]）: %s.%s", table, db,
+                    table));
         }
         return schema;
     }
@@ -657,7 +657,8 @@ public class McpToolExecutor {
         for (String table : requestedTables) {
             if (!attemptedTables.contains(table)) {
                 Map<String, Object> item = new LinkedHashMap<>();
-                item.put("db", StringUtils.isBlank(dbArg) ? StringUtils.join(dbs, ",") : dbArg.trim());
+                item.put("db",
+                        StringUtils.isBlank(dbArg) ? StringUtils.join(dbs, ",") : dbArg.trim());
                 item.put("table", table);
                 item.put("status", "failed");
                 item.put("error", "在数据源的所有库中都未找到该表");
@@ -702,8 +703,7 @@ public class McpToolExecutor {
         req.setDb(db);
         req.setTables(List.of(table));
         try {
-            List<DatasourceTableSchemaResp> synced = tableSchemaService.sync(req,
-                    mcpUser(context));
+            List<DatasourceTableSchemaResp> synced = tableSchemaService.sync(req, mcpUser(context));
             item.put("status", "synced");
             if (!CollectionUtils.isEmpty(synced)) {
                 item.put("id", synced.get(0).getId());

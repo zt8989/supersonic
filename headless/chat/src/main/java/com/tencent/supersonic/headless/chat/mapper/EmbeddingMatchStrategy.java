@@ -3,6 +3,7 @@ package com.tencent.supersonic.headless.chat.mapper;
 import com.alibaba.fastjson.JSONObject;
 import com.google.common.collect.Lists;
 import com.hankcs.hanlp.seg.common.Term;
+import com.tencent.supersonic.common.pojo.ChatApp;
 import com.tencent.supersonic.common.pojo.ChatModelConfig;
 import com.tencent.supersonic.headless.api.pojo.response.S2Term;
 import com.tencent.supersonic.headless.chat.ChatQueryContext;
@@ -12,7 +13,6 @@ import com.tencent.supersonic.headless.chat.knowledge.helper.HanlpHelper;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.input.Prompt;
 import dev.langchain4j.model.input.PromptTemplate;
-import com.tencent.supersonic.common.pojo.ChatApp;
 import dev.langchain4j.provider.ModelProvider;
 import dev.langchain4j.store.embedding.Retrieval;
 import dev.langchain4j.store.embedding.RetrieveQuery;
@@ -169,10 +169,10 @@ public class EmbeddingMatchStrategy extends BatchMatchStrategy<EmbeddingResult> 
             ChatModelConfig chatModelConfig = null;
             if (chatQueryContext.getRequest().getChatAppConfig() != null && chatQueryContext
                     .getRequest().getChatAppConfig().containsKey("REWRITE_MULTI_TURN")) {
-                ChatApp chatApp = chatQueryContext.getRequest().getChatAppConfig()
-                        .get("REWRITE_MULTI_TURN");
-                chatModelConfig = ModelProvider.applyThinkingLevel(
-                        chatApp.getChatModelConfig(), chatApp.getThinkingLevel());
+                ChatApp chatApp =
+                        chatQueryContext.getRequest().getChatAppConfig().get("REWRITE_MULTI_TURN");
+                chatModelConfig = ModelProvider.applyThinkingLevel(chatApp.getChatModelConfig(),
+                        chatApp.getThinkingLevel());
             }
             ChatModel chatLanguageModel = ModelProvider.getChatModel(chatModelConfig);
             String response = chatLanguageModel.chat(prompt.toUserMessage().singleText());

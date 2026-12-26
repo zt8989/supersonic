@@ -613,14 +613,14 @@ public class ModelServiceImpl implements ModelService {
     }
 
     /**
-     * 把维度同步进模型内嵌 modelDetail（issue #32 子项②）。匹配顺序：新 bizName → 旧 bizName → 新 name →
-     * 旧 name → 新 expr → 旧 expr；命中即原位更新（含 bizName，消除“改名后内嵌残留旧条目/追加重复条目”
-     * 导致的两处表示不一致，以及后续 update_model 从残留旧条目回写旧行）；未命中才追加新条目。
+     * 把维度同步进模型内嵌 modelDetail（issue #32 子项②）。匹配顺序：新 bizName → 旧 bizName → 新 name → 旧 name → 新 expr →
+     * 旧 expr；命中即原位更新（含 bizName，消除“改名后内嵌残留旧条目/追加重复条目” 导致的两处表示不一致，以及后续 update_model
+     * 从残留旧条目回写旧行）；未命中才追加新条目。
      */
     private void syncDimensionIntoModelDetail(ModelDetail modelDetail, DimensionReq dimensionReq,
             String oldBizName, String oldName, String oldExpr) {
-        Dimension dimension = findEmbeddedDimension(modelDetail, dimensionReq, oldBizName, oldName,
-                oldExpr);
+        Dimension dimension =
+                findEmbeddedDimension(modelDetail, dimensionReq, oldBizName, oldName, oldExpr);
         String dateFormat = null;
         if (dimensionReq.getExt() != null
                 && dimensionReq.getExt().containsKey(DIMENSION_TIME_FORMAT)) {

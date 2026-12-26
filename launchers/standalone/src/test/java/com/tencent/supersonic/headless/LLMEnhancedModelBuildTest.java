@@ -70,7 +70,8 @@ public class LLMEnhancedModelBuildTest extends BaseApplication {
     public void setUp() {
         ModelProvider.add(TEST_PROVIDER, new ModelFactory() {
             @Override
-            public dev.langchain4j.model.chat.ChatModel createChatModel(ChatModelConfig modelConfig) {
+            public dev.langchain4j.model.chat.ChatModel createChatModel(
+                    ChatModelConfig modelConfig) {
                 return new dev.langchain4j.model.chat.ChatModel() {
                     @Override
                     public dev.langchain4j.model.chat.response.ChatResponse chat(
@@ -174,7 +175,8 @@ public class LLMEnhancedModelBuildTest extends BaseApplication {
     }
 
     private void recreateChatModel(com.tencent.supersonic.common.config.ChatModel existing) {
-        com.tencent.supersonic.common.config.ChatModel restored = new com.tencent.supersonic.common.config.ChatModel();
+        com.tencent.supersonic.common.config.ChatModel restored =
+                new com.tencent.supersonic.common.config.ChatModel();
         restored.setName(existing.getName());
         restored.setDescription(existing.getDescription());
         restored.setConfig(existing.getConfig());

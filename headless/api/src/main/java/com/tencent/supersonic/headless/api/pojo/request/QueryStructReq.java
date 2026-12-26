@@ -222,8 +222,7 @@ public class QueryStructReq extends SemanticQueryReq {
             return new SelectItem(function);
         }
         function.setName(func.getOperator());
-        if (AggOperatorEnum.COUNT_DISTINCT.equals(func)
-                || AggOperatorEnum.DISTINCT.equals(func)) {
+        if (AggOperatorEnum.COUNT_DISTINCT.equals(func) || AggOperatorEnum.DISTINCT.equals(func)) {
             function.setName("count");
             function.setDistinct(true);
         }
