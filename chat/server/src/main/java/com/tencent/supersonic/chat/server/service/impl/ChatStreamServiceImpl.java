@@ -16,6 +16,7 @@ import com.agui.community.core.event.ToolCallStartEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tencent.supersonic.chat.api.pojo.request.ChatExecuteReq;
 import com.tencent.supersonic.chat.api.pojo.request.ChatParseReq;
+import com.tencent.supersonic.chat.api.pojo.request.ChatQueryDataReq;
 import com.tencent.supersonic.chat.api.pojo.response.ChatParseResp;
 import com.tencent.supersonic.chat.api.pojo.response.QueryResult;
 import com.tencent.supersonic.chat.server.service.ChatManageService;
@@ -42,6 +43,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -180,6 +182,11 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             guarded.send(new RunStartedEvent(String.valueOf(chatId), runId));
 
             if (req.getParseId() != null && req.getQueryId() != null
+                    && (req.getDateInfo() != null || isNotEmpty(req.getDimensionFilters())
+                            || StringUtils.isNotBlank(req.getEditedStatement()))) {
+                // 重新查询 run（聊天 UI 同步重查唯一入口）：已落库解析 + 服务端覆盖日期/筛选后重查
+                runRequery(req, user, guarded, queryIdRef);
+            } else if (req.getParseId() != null && req.getQueryId() != null
                     && StringUtils.isBlank(req.getQueryText())) {
                 // 切换候选 run：入参只带 parseId，服务端取回已落库解析再执行
                 runCandidateSwitch(req, user, guarded, queryIdRef);
@@ -285,6 +292,71 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             composer.emitResultError(describeRootCause(e), sink);
             throw e;
         }
+    }
+
+    /** 重新查询 run：已落库解析 + 服务端覆盖日期/维度筛选后重查（聊天 UI 不再走同步 queryData） */
+    private void runRequery(ChatStreamReq req, User user, AgUiEventSink sink,
+            AtomicReference<Long> queryIdRef) {
+        SemanticParseInfo parseInfo =
+                chatManageService.getParseInfo(req.getQueryId(), req.getParseId());
+        if (parseInfo == null) {
+            sink.send(runError(req.getRunId(), "parse_not_found", String
+                    .format("queryId=%s parseId=%s 的解析不存在", req.getQueryId(), req.getParseId())));
+            return;
+        }
+        queryIdRef.set(req.getQueryId());
+        ChatQueryDataReq dataReq = new ChatQueryDataReq();
+        dataReq.setQueryId(req.getQueryId());
+        dataReq.setParseId(req.getParseId());
+        dataReq.setUser(user);
+        if (req.getDateInfo() != null) {
+            dataReq.setDateInfo(req.getDateInfo());
+        }
+        if (isNotEmpty(req.getDimensionFilters())) {
+            dataReq.setDimensionFilters(new HashSet<>(req.getDimensionFilters()));
+        }
+        String toolCallId = emitExecuteToolCallStart(sink,
+                Map.of("queryId", req.getQueryId(), "parseId", req.getParseId(), "requery", true));
+        A2uiComposer composer =
+                new A2uiComposer(req.getQueryId(), new LinkedHashMap<>(), req.getRunId());
+        composer.emitIntentNode(parseInfo, null, sink);
+        composer.emitSqlNode(parseInfo, null, sink);
+        composer.emitResultNodeSkeleton(parseInfo, sink);
+        long start = System.nanoTime();
+        QueryResult queryResult;
+        try {
+            Object res = chatQueryService.queryData(dataReq, user);
+            queryResult = res instanceof QueryResult ? (QueryResult) res : null;
+        } catch (Exception e) {
+            composer.emitResultError(describeRootCause(e), sink);
+            throw new RuntimeException(String.format("重新查询失败：%s", describeRootCause(e)), e);
+        }
+        long queryCostMs = (System.nanoTime() - start) / 1_000_000L;
+        if (queryResult == null) {
+            sink.send(runError(req.getRunId(), "requery_failed", "重新查询失败：无执行结果"));
+            return;
+        }
+        queryResult.setQueryId(req.getQueryId());
+        sink.send(new ToolCallEndEvent(toolCallId));
+        Map<String, Object> content = new LinkedHashMap<>();
+        content.put("queryId", req.getQueryId());
+        content.put("rowCount",
+                queryResult.getQueryResults() == null ? 0 : queryResult.getQueryResults().size());
+        sink.send(new ToolCallResultEvent("result-" + req.getRunId(), "sql_execute",
+                toJson(content)));
+        composer.mergeResultData(queryResult, null, queryCostMs);
+        composer.emitDataModel(sink);
+        List<JsonPatchOperation> ops = new ArrayList<>();
+        ops.add(new JsonPatchOperation("add", "/finalSql", queryResult.getQuerySql()));
+        ops.add(new JsonPatchOperation("add", "/queryId", req.getQueryId()));
+        ops.add(new JsonPatchOperation("add", "/executeState",
+                queryResult.getQueryState() == null ? null : queryResult.getQueryState().name()));
+        sink.send(new StateDeltaEvent(ops));
+        composer.emitFinalComponents(queryResult, sink);
+    }
+
+    private boolean isNotEmpty(java.util.Collection<?> collection) {
+        return collection != null && !collection.isEmpty();
     }
 
     /** 切换候选 run：只信任服务端落库的解析（同样按 思考/意图解析 → SQL 生成 → 数据查询 逐节点下发） */
@@ -713,9 +785,17 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             }
             resultEmitted = true;
             boolean singleMetric = dataModel.get("metric") != null;
+            // 图表/数据 Switch 在节点标题行右侧（原型 v6 ChartDataSwitch 对齐）；单值结果无 Switch
+            Map<String, Object> viewSwitchProps = singleMetric ? null
+                    : new LinkedHashMap<>(
+                            Map.of("viewSwitch", true, "viewSwitchKey", String.valueOf(queryId)));
             String bodyId = singleMetric ? "metric_" + queryId : "result_view_" + queryId;
-            components.add(workflowNode("result_node_" + queryId, "数据查询", "database", null, false,
-                    false, null, bodyId));
+            Map<String, Object> resultNode = workflowNode("result_node_" + queryId, "数据查询",
+                    "database", null, false, false, null, bodyId);
+            if (viewSwitchProps != null) {
+                resultNode.putAll(viewSwitchProps);
+            }
+            components.add(resultNode);
             if (singleMetric) {
                 Map<String, Object> metric = a2uiComponent("MetricCard", "metric_" + queryId);
                 metric.put("queryId", queryId);
@@ -729,6 +809,7 @@ public class ChatStreamServiceImpl implements ChatStreamService {
                 view.put("chartType", binding("/chartType"));
                 view.put("columns", binding("/columns"));
                 view.put("rows", binding("/rows"));
+                view.put("viewSwitchKey", String.valueOf(queryId));
                 components.add(view);
             }
             refreshRoot();
@@ -808,6 +889,9 @@ public class ChatStreamServiceImpl implements ChatStreamService {
                 if (("result_node_" + queryId).equals(component.get("id"))) {
                     Map<String, Object> updated = new LinkedHashMap<>(component);
                     updated.put("child", "metric_" + queryId);
+                    // 单值结果无图表/数据 Switch：标题行 Switch 一并移除（原型 v6 对齐）
+                    updated.remove("viewSwitch");
+                    updated.remove("viewSwitchKey");
                     components.set(i, updated);
                 }
             }

@@ -248,6 +248,8 @@ test("HTTP：LLM 路径完整事件链（阶段 TOOL_CALL → STATE → RESULT �
   const resultView = finalComponents.find((c) => c.component === "ResultView");
   expect(resultView?.chartType).toEqual({ "@path": "/chartType" });
   expect(resultView?.rows).toEqual({ "@path": "/rows" });
+  // 图表/数据 Switch 状态与正文共享（key = queryId）
+  expect(resultView?.viewSwitchKey).toBe(String(snapshotPayload.queryId));
   // 官方 A2UI v1.0 JSON schema（vendored）逐条校验
   const validateA2ui = makeA2uiMessageValidator();
   for (const message of a2ui) {
@@ -328,7 +330,7 @@ test("浏览器：v3 workflow 三节点布局（意图解析/SQL生成/数据查
       streamCalls.push(url);
     }
     if (
-      /\/chat\/query\/(parse|execute)(\?|$)/.test(url) &&
+      /\/chat\/query\/(parse|execute|queryData)(\?|$)/.test(url) &&
       request.method() === "POST"
     ) {
       restCalls.push(url);
@@ -352,11 +354,36 @@ test("浏览器：v3 workflow 三节点布局（意图解析/SQL生成/数据查
   await expect(
     page.locator("[_echarts_instance_]").first()
   ).toBeVisible({ timeout: 60_000 });
-  // 图表/表格 Switch 二选一：切到「表格」视图后表格行渲染
-  await page.locator(".a2ui-result-view-switch:visible").last().click();
+  // Switch 在数据查询节点标题行右侧（原型 v6 对齐），默认图表视图：无表格
+  const switchLocator = page.locator(".a2ui-result-view-switch:visible").last();
+  await expect(switchLocator).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator(".a2ui-result-view .ant-table-tbody tr").first()).toHaveCount(0);
+
+  // 图表类型下拉在图表视图右上角：折线图 → 柱状图 → 饼图实时切换（echarts 重建）
+  const chartTypeSelect = page.locator(".a2ui-result-view-charttype:visible").last();
+  await expect(chartTypeSelect).toBeVisible({ timeout: 60_000 });
+  // 消息列表可能存在隐藏的历史副本节点：只取可见的那一份（live 卡片）作为断言范围
+  const answerItem = page.locator(".ss-chat-item:has(.a2ui-result-view-charttype):visible").last();
+  await chartTypeSelect.click();
+  await page.getByRole("option", { name: "折线图" }).last().click();
+  await expect(answerItem.locator(".ss-chat-metric-trend-flow-trend-chart")).toBeVisible({ timeout: 60_000 });
+  await expect(answerItem.locator(".ss-chat-bar-chart")).toHaveCount(0);
+  await chartTypeSelect.click();
+  await page.getByRole("option", { name: "柱状图" }).last().click();
+  await expect(answerItem.locator(".ss-chat-bar-chart")).toBeVisible({ timeout: 60_000 });
+  await expect(answerItem.locator(".ss-chat-metric-trend-flow-trend-chart")).toHaveCount(0);
+  await chartTypeSelect.click();
+  await page.getByRole("option", { name: "饼图" }).last().click();
+  await expect(answerItem.locator(".ss-chat-pie")).toBeVisible({ timeout: 60_000 });
+  await expect(answerItem.locator(".ss-chat-bar-chart")).toHaveCount(0);
+
+  // 图表/数据 Switch 二选一：切到「表格」后表格渲染、图表消失
+  await switchLocator.click();
   await expect(page.locator(".a2ui-result-view .ant-table-tbody tr").first()).toBeVisible({
     timeout: 60_000,
   });
+  await expect(answerItem.locator(".a2ui-result-view-chart")).toHaveCount(0);
+  await expect(answerItem.locator("[_echarts_instance_]")).toHaveCount(0);
 
   // SQL 生成节点默认折叠：展开后五个 SQL Tab 齐全
   await page.locator(".a2ui-workflow-node-toggle:visible").last().click();
@@ -373,7 +400,7 @@ test("浏览器：v3 workflow 三节点布局（意图解析/SQL生成/数据查
     page.locator(".a2ui-sql-view-code, .a2ui-sql-view-editable").last()
   ).toContainText(/SELECT/i, { timeout: 30_000 });
 
-  // 前端只走 AG-UI 流，SQL 不经过前端（无 REST parse/execute 请求）
+  // 前端只走 AG-UI 流，SQL 不经过前端（无 REST parse/execute/queryData 同步请求）
   expect(streamCalls.length).toBeGreaterThanOrEqual(1);
   expect(restCalls).toHaveLength(0);
 
@@ -391,7 +418,7 @@ test("浏览器：单值结果只渲染指标卡（无图表/表格 Switch，不
   await expect(visible(page.getByText(/^数据查询/)).first()).toBeVisible({ timeout: 90_000 });
   await expect(page.locator(".a2ui-metric-card")).toBeVisible({ timeout: 60_000 });
   // 无图表/表格 Switch、无 ECharts（范围限定到含指标卡的这条消息，历史消息不受影响）
-  const metricItem = page.locator(".ss-chat-item:has(.a2ui-metric-card)").last();
+  const metricItem = page.locator(".ss-chat-item:has(.a2ui-metric-card):visible").last();
   await expect(metricItem.locator(".a2ui-result-view-switch")).toHaveCount(0);
   await expect(metricItem.locator("[_echarts_instance_]")).toHaveCount(0);
 

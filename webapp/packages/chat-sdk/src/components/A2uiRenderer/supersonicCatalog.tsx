@@ -10,7 +10,7 @@
  *
  * 后端 A2UI 消息通过 createSurface.catalogId = 'supersonic:chat' 声明使用本目录。
  */
-import React, { useContext, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { Catalog, CommonSchemas } from '@a2ui/web_core/v1_0';
 import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
@@ -366,12 +366,15 @@ export const ThinkingProcessComponent = createComponentImplementation(
       }
     }, [isActive, displayText]);
     const bodyText = displayText || (isActive ? '' : '暂无推理内容输出');
+    // 原型 v6 对齐：无边框、浅黄底 + 左侧 3px 浅橙竖线
     return (
       <div
         className="a2ui-thinking"
         style={{
-          background: '#f7f8fa',
-          borderLeft: '3px solid #c9d4e3',
+          background: '#fffbe6',
+          border: 'none',
+          boxShadow: 'none',
+          borderLeft: '3px solid #ffd591',
           borderRadius: 6,
           padding: '8px 12px',
           marginBottom: 4,
@@ -386,6 +389,7 @@ export const ThinkingProcessComponent = createComponentImplementation(
           }}
         >
           <Space size={6}>
+            <span style={{ fontSize: 14 }}>💭</span>
             <Typography.Text strong style={{ fontSize: 13 }}>
               思考过程
             </Typography.Text>
@@ -443,6 +447,10 @@ export const WorkflowNodeComponent = createComponentImplementation(
       title: CommonSchemas.DynamicString.optional(),
       icon: z.string().optional(),
       costMs: CommonSchemas.DynamicValue.optional(),
+      /** 数据查询节点：标题行右侧渲染 图表/数据 Switch（true 时） */
+      viewSwitch: CommonSchemas.DynamicBoolean.optional(),
+      /** Switch 与正文 ResultView 共享状态的 key（= queryId 字符串） */
+      viewSwitchKey: z.string().optional(),
       collapsible: CommonSchemas.DynamicBoolean.optional(),
       defaultCollapsed: CommonSchemas.DynamicBoolean.optional(),
       actions: z.array(z.object({ label: z.string().optional(), action: z.string().optional() })).optional(),
@@ -457,6 +465,7 @@ export const WorkflowNodeComponent = createComponentImplementation(
     const isCollapsed = collapsible && collapsed;
     const actions = (props.actions as NodeAction[] | undefined) || [];
     const nodeId = (metadata as any)?.id;
+    const viewSwitchKey = props.viewSwitchKey;
 
     const handleAction = (action?: string) => {
       if (!action) {
@@ -487,6 +496,9 @@ export const WorkflowNodeComponent = createComponentImplementation(
         }
         extra={
           <Space size={4}>
+            {props.viewSwitch === true && (
+              <ViewSwitchExtra value={viewSwitchKey} />
+            )}
             {actions.map(item => (
               <Button
                 key={item.action}
@@ -526,6 +538,22 @@ export const WorkflowNodeComponent = createComponentImplementation(
     );
   }
 );
+
+/** 节点标题行右侧的 图表/数据 Switch（与原型 v6 ChartDataSwitch 对齐：Switch + 「表格」文案） */
+const ViewSwitchExtra: React.FC<{ value?: string }> = ({ value }) => {
+  const [isTable, setIsTable] = useViewMode(value);
+  return (
+    <Space size={6} className="a2ui-view-switch">
+      <Switch
+        size="small"
+        className="a2ui-result-view-switch"
+        checked={isTable}
+        onChange={setIsTable}
+      />
+      <Typography.Text style={{ fontSize: 13 }}>表格</Typography.Text>
+    </Space>
+  );
+};
 
 /** IntentSummary：意图解析首行 chips（数据集 / 查询模式 / 指标 / 下钻维度） */
 export const IntentSummaryComponent = createComponentImplementation(
@@ -696,6 +724,50 @@ export const FewShotListComponent = createComponentImplementation(
 
 type ResultViewColumn = { name?: string; type?: string; bizName?: string; showType?: string };
 
+/**
+ * 图表/数据 Switch 状态跨组件共享：Switch 渲染在数据查询节点标题行右侧（WorkflowNode extra，
+ * 与原型 v6 对齐），正文 ResultView 通过本 store 订阅同一状态（key = viewSwitchKey = queryId）。
+ */
+const viewModeState = new Map<string, boolean>();
+const viewModeListeners = new Map<string, Set<() => void>>();
+
+const useViewMode = (
+  key?: string | number
+): [boolean, (value: boolean) => void] => {
+  const storeKey = key == null ? null : String(key);
+  const [isTable, setIsTable] = useState(
+    (storeKey && viewModeState.get(storeKey)) || false
+  );
+  useEffect(() => {
+    if (!storeKey) {
+      return;
+    }
+    const listener = () => setIsTable(viewModeState.get(storeKey) || false);
+    listener();
+    const listeners = viewModeListeners.get(storeKey) || new Set();
+    listeners.add(listener);
+    viewModeListeners.set(storeKey, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) {
+        viewModeListeners.delete(storeKey);
+        viewModeState.delete(storeKey);
+      }
+    };
+  }, [storeKey]);
+  const setMode = useCallback(
+    (value: boolean) => {
+      if (!storeKey) {
+        return;
+      }
+      viewModeState.set(storeKey, value);
+      viewModeListeners.get(storeKey)?.forEach(fn => fn());
+    },
+    [storeKey]
+  );
+  return [isTable, setMode];
+};
+
 const CHART_TYPE_OPTIONS = [
   { value: 'line', label: '折线图' },
   { value: 'bar', label: '柱状图' },
@@ -713,6 +785,8 @@ export const ResultViewComponent = createComponentImplementation(
       columns: CommonSchemas.DynamicValue.optional(),
       rows: CommonSchemas.DynamicValue.optional(),
       errorText: CommonSchemas.DynamicString.optional(),
+      /** 与节点标题行 Switch 共享状态（历史旧消息无此字段时回退本地状态） */
+      viewSwitchKey: z.string().optional(),
     }),
   },
   ({ props }) => {
@@ -720,7 +794,14 @@ export const ResultViewComponent = createComponentImplementation(
     const columns = (props.columns as ResultViewColumn[] | undefined) || [];
     const rows = (props.rows as Record<string, any>[] | undefined) || [];
     const chartRef = useRef<HTMLDivElement>(null);
-    const [isTable, setIsTable] = useState(false);
+    // 图表/数据 Switch 状态在节点标题行（WorkflowNode extra）；历史旧消息无 viewSwitchKey 时回退本地
+    const [isTableLocal, setIsTableLocal] = useState(false);
+    const useStore = typeof props.viewSwitchKey === 'string';
+    const [isTableStore, setIsTableStore] = useViewMode(
+      useStore ? props.viewSwitchKey : undefined
+    );
+    const isTable = useStore ? isTableStore : isTableLocal;
+    const setIsTable = useStore ? setIsTableStore : setIsTableLocal;
     const [chartType, setChartType] = useState<string>(
       typeof props.chartType === 'string' && props.chartType !== 'table' ? props.chartType : 'bar'
     );
@@ -730,6 +811,8 @@ export const ResultViewComponent = createComponentImplementation(
         setChartType(props.chartType);
       }
     }, [props.chartType]);
+    // 日期快捷范围高亮（原型 v6：默认「近7天」，点击后切换高亮并重查）
+    const [activeShortcut, setActiveShortcut] = useState('近7天');
 
     const data = toMsgData(props.queryId, columns, rows);
     const typed = typedColumns(columns);
@@ -817,10 +900,10 @@ export const ResultViewComponent = createComponentImplementation(
     const errorText = typeof props.errorText === 'string' ? props.errorText : '';
     const exportButtons = (extra?: React.ReactNode) => (
       <Space style={{ marginTop: 8 }}>
-        <Button size="small" icon={<DownloadOutlined />} disabled={!!errorText} onClick={exportData}>
+        <Button size="small" icon={<DownloadOutlined />} className="a2ui-export-data" disabled={!!errorText} onClick={exportData}>
           导出数据
         </Button>
-        <Button size="small" icon={<DownloadOutlined />} disabled={!!errorText} onClick={exportImage}>
+        <Button size="small" icon={<DownloadOutlined />} className="a2ui-export-image" disabled={!!errorText} onClick={exportImage}>
           导出图片
         </Button>
         {extra}
@@ -851,32 +934,15 @@ export const ResultViewComponent = createComponentImplementation(
             </Button>
           </div>
         ) : null}
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'flex-end',
-            alignItems: 'center',
-            gap: 8,
-            marginBottom: 8,
-          }}
-        >
-          <Space size={6}>
-            <Typography.Text style={{ fontSize: 13 }}>图表</Typography.Text>
-            <Switch
-              size="small"
-              className="a2ui-result-view-switch"
-              checked={isTable}
-              onChange={setIsTable}
-            />
-            <Typography.Text style={{ fontSize: 13 }}>表格</Typography.Text>
-          </Space>
-        </div>
         {isTable ? (
-          <div>
+          // 数据视图：问题标题 + 表格 + 导出数据/导出图片（原型 v6 对齐，无图表）
+          <div className="a2ui-result-view-table">
+            <div style={{ fontWeight: 600, fontSize: 15, margin: '4px 0 12px' }}>{props.question}</div>
             <Table data={data} question="" />
             {exportButtons()}
           </div>
         ) : (
+          // 图表视图：内层灰底卡片，问题标题 + 日期快捷范围行 + 右上角图表类型下拉 + 图表（原型 v6 对齐，无导出按钮）
           <div
             className="a2ui-result-view-chart"
             style={{ background: '#f7f8fa', borderRadius: 8, padding: 16 }}
@@ -896,12 +962,17 @@ export const ResultViewComponent = createComponentImplementation(
                     key={item.label}
                     className="a2ui-date-shortcut"
                     data-shortcut={item.label}
-                    onClick={() =>
+                    style={{
+                      color: activeShortcut === item.label ? '#1677ff' : '#333',
+                      fontWeight: activeShortcut === item.label ? 600 : 400,
+                    }}
+                    onClick={() => {
+                      setActiveShortcut(item.label);
                       onRequery?.({
                         startDate: dayjs().subtract(item.days, 'day').format('YYYY-MM-DD'),
                         endDate: dayjs().format('YYYY-MM-DD'),
-                      })
-                    }
+                      });
+                    }}
                   >
                     {item.label}
                   </a>
@@ -919,7 +990,6 @@ export const ResultViewComponent = createComponentImplementation(
               />
             </div>
             {chartBody}
-            {exportButtons()}
           </div>
         )}
       </div>

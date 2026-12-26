@@ -108,7 +108,7 @@ Worst-case duration: when the LLM call fails, parsing lasts at most `timeOut × 
 
 ## AG-UI event protocol and A2UI rendering (official SDKs)
 
-Chat Q&A provides a **single orchestration stream endpoint**: `POST /api/chat/query/stream` (`text/event-stream`, idempotent via `runId`). Both sides use the **official AG-UI SDKs**: the backend produces typed events with the AG-UI community Java SDK (`com.agui.community:java-core/java-server` 0.1.1, serializer aligned byte-for-byte with `@ag-ui/encoder`), and the frontend consumes the stream with `@ag-ui/client` (HttpAgent) + `@ag-ui/core` types. App-specific parameters ride in the standard `RunAgentInput.forwardedProps` (`queryText`, `chatId`, `agentId`, `dataSetId`, `queryFilters`, or `queryId`+`parseId` for a "switch candidate" run). **SQL never passes through the frontend** — the server drives all parsing stages and automatically executes the top-1 candidate. The previous custom `/api/chat/query/parse/stream` scheme is retired without compatibility; REST `parse/execute/queryData` remain as fallback and for other callers.
+Chat Q&A provides a **single orchestration stream endpoint**: `POST /api/chat/query/stream` (`text/event-stream`, idempotent via `runId`). Both sides use the **official AG-UI SDKs**: the backend produces typed events with the AG-UI community Java SDK (`com.agui.community:java-core/java-server` 0.1.1, serializer aligned byte-for-byte with `@ag-ui/encoder`), and the frontend consumes the stream with `@ag-ui/client` (HttpAgent) + `@ag-ui/core` types. App-specific parameters ride in the standard `RunAgentInput.forwardedProps` (`queryText`, `chatId`, `agentId`, `dataSetId`, `queryFilters`, or `queryId`+`parseId` for a "switch candidate" run, plus `queryId`+`parseId` with `dateInfo`/`dimensionFilters`/`editedStatement` for an in-place "requery" run). **SQL never passes through the frontend** — the server drives all parsing stages and automatically executes the top-1 candidate. The chat UI is **stream-only**: there is no synchronous REST fallback in the webapp (REST `parse/execute/queryData` endpoints remain for MCP/openapi and other callers). The previous custom `/api/chat/query/parse/stream` scheme is retired without compatibility.
 
 Event catalog (official AG-UI typed events, `com.agui.community.core.event.*` / `@ag-ui/core`):
 
@@ -145,12 +145,12 @@ A2UI messages are sent as AG-UI `CUSTOM` events with `name: "a2ui"`, each `value
 |---|---|---|
 | `Tabs` / `Column` / `Text` | standard basic-catalog | layout; Text renders markdown via project `MarkDown` (Text is used for plain-text conclusions) |
 | `WorkflowNode` | extension | workflow node card: icon + title + 耗时, collapsible body, header actions (`tab:*` expands, custom actions go to `WorkflowActionsContext`), optional `errorText` red banner |
-| `ThinkingProcess` | extension | top thinking-process block (light background + left rule, no dashed border): streams `TOOL_CALL_ARGS` increments while running, collapses to “已完成（N 字，耗时）” when done; data bound to `/thinking/*` |
+| `ThinkingProcess` | extension | top thinking-process block (light-yellow background + 3px light-orange left rule, no border): streams `TOOL_CALL_ARGS` increments while running, collapses to “已完成（N 字，耗时）” when done; data bound to `/thinking/*` |
 | `IntentSummary` | extension | intent chips: 数据集 / 查询模式 / 指标 / 下钻维度 |
 | `QueryFilterRow` | extension | date-range filter + 重新查询 (via `WorkflowActionsContext.onRequery`) |
 | `SchemaMap` | extension | schema-mapping table: 类型 / 名称 / bizName / 来源 |
 | `FewShotList` | extension | few-shot examples (question + SQL) |
-| `ResultView` | extension | result area: 图表/表格 switch (chart default, gray card with question + 近7/30/60/90天 shortcuts + chart-type dropdown line/bar/pie); table view with 导出数据/导出图片; `errorText` renders the real error + 再试一次 and disables exports |
+| `ResultView` | extension | result area aligned with prototype v6: the 图表/表格 switch lives in the 数据查询 node header (chart default, gray card with question + 近7/30/60/90天 shortcuts with active highlight + chart-type dropdown line/bar/pie top-right of the chart view); table view keeps question title + table + 导出数据/导出图片; `errorText` renders the real error + 再试一次 and disables exports |
 | `MetricCard` | extension | single-metric card (single-value results: 1 row × 1 numeric metric, no dimension column) |
 | `RecallInfo` | extension | recalled metrics/dimensions (召回信息 tab) |
 | `SqlView` | extension | SQL views; `editable: true` on 修正S2SQL adds an edit box + 重新执行 (REST execute, as before); all SQL tabs have copy |
