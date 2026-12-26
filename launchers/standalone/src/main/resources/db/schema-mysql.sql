@@ -580,3 +580,30 @@ CREATE TABLE IF NOT EXISTS `s2_datasource_table_schema` (
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_datasource_table_schema` (`database_id`, `catalog_name`, `db_name`, `table_name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='数据源表结构';
+
+-- 会话树（issue #75）：追加式节点树 + 会话树元数据；节点永不 UPDATE/DELETE
+CREATE TABLE IF NOT EXISTS `s2_chat_node` (
+    `id` varchar(40) NOT NULL COMMENT '节点id',
+    `chat_id` bigint NOT NULL COMMENT '会话id',
+    `run_id` varchar(64) DEFAULT NULL COMMENT 'AG-UI run id',
+    `parent_id` varchar(40) DEFAULT NULL COMMENT '父节点id',
+    `seq` bigint NOT NULL COMMENT '会话内追加序号',
+    `type` varchar(32) NOT NULL COMMENT '节点类型 session|message|custom|model_change|thinking_level_change|context_edit',
+    `payload` json NOT NULL COMMENT '节点载荷(JSON)',
+    `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `created_by` varchar(64) DEFAULT NULL COMMENT '创建人',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_s2_chat_node_chat_seq` (`chat_id`, `seq`),
+    KEY `idx_node_chat_seq` (`chat_id`, `seq`),
+    KEY `idx_node_parent` (`parent_id`),
+    KEY `idx_node_run` (`run_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='聊天会话树节点（只追加）';
+
+CREATE TABLE IF NOT EXISTS `s2_chat_tree` (
+    `chat_id` bigint NOT NULL COMMENT '会话id',
+    `agent_id` bigint DEFAULT NULL COMMENT '助理id',
+    `leaf_id` varchar(40) DEFAULT NULL COMMENT '活跃叶子节点id',
+    `node_count` bigint NOT NULL DEFAULT 0 COMMENT '节点数',
+    `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`chat_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='聊天会话树元数据';
