@@ -140,6 +140,40 @@ event: RUN_ERROR          data: {"code":"llm_call_failed","message":"真实原�
 | `metric_card` | `title`、`value`、`queryId` | 单指标卡片 |
 | `candidate_selector` | `candidates`（parseId/S2SQL/数据集） | 候选切换，点击发起「切换候选」新 run（只带 parseId） |
 
+## 会话树数据模型（issue #75）
+
+Chat 持久层新增**只追加的会话树**，与旧表并存（`s2_chat_query` / `s2_chat_parse` 照常写入，`/history/get` 等旧接口行为不变，parse_info 每候选一行不覆盖）。节点永不 UPDATE/DELETE——一切变化都是「追加新节点 + 移动 leaf 指针」。同父多子即分支：切候选、修 S2SQL、错误重试都是长新分支，不丢弃历史。
+
+```sql
+CREATE TABLE IF NOT EXISTS s2_chat_node (
+  id          varchar(40) PRIMARY KEY,
+  chat_id     bigint      NOT NULL,
+  run_id      varchar(64),
+  parent_id   varchar(40),
+  seq         bigint      NOT NULL,          -- UNIQUE(chat_id, seq)，FOR UPDATE 下按 node_count+1 分配
+  type        varchar(32) NOT NULL,          -- session|message|custom|model_change|thinking_level_change|context_edit
+  payload     jsonb        NOT NULL,         -- H2 为 TEXT，MySQL 为 JSON
+  created_at  timestamp   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_by  varchar(64)
+);
+CREATE TABLE IF NOT EXISTS s2_chat_tree (
+  chat_id     bigint PRIMARY KEY,
+  agent_id    bigint,
+  leaf_id     varchar(40),                   -- 活跃链 = leaf → session 根回溯
+  node_count  bigint NOT NULL DEFAULT 0,
+  updated_at  timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+```
+
+节点 payload（完整 DDL 见 `launchers/standalone/src/main/resources/db/schema-*.sql`，存量库升级见 `config.update/sql-update-*.sql`）：
+
+- `session`——根节点，每会话一条：`{version, chatId, agentId, title, createdBy}`。
+- `message`——`system`（完整系统提示词全文 + `hash`；与活跃链最新 system 节点 hash 相同则不追加，agent 配置/数据集绑定/工具集变化都会改变 hash；未变时 run 条目带 `promptRef` 指向它）；`user`（两个 text 块：问题 + `<system-reminder>` 动态召回块，前端只渲染第一个块）；`assistant`（一次 LLM 调用：thinking/text/toolCall 块 + `meta`（provider/model/token 用量，来源 langchain4j `ChatResponse.tokenUsage()`，拿不到的字段省略不造数；流中逐字只走 SSE，流结束整段落一条））；`toolResult`（`{toolCallId, name, status, output, costMs}`）。
+- `custom`——`run`（started/finished/error，error 带真实 `error.code/message/stage`，另有 `promptRef`/`promptHash`）；`state`（候选 id 快照）；`candidate`（渲染子集 + `parseId` 引旧表兜底）；`a2ui`（op + v1.0 信封 body，重建重放用）；`ui-action`（`switch_candidate`/`correct_sql`/`retry`/`feedback`——fork 触发器：parent=当前 leaf，leaf 移动后触发新 run）；`summary`/`context_edit`（仅定义类型常量，预留）。
+- `model_change`/`thinking_level_change`——agent 模型或思考档相对最近一次 run 变化时追加。
+
+行为：写入路径挂在流式编排器（`SessionTreeRecorder`）上，功能开关 `chat.session.tree.enabled`（默认 `true`）；记录器任何失败只记日志、不影响流。历史刷新重建按开关从活跃链取该 queryId 最近一次 run 片段重放其 `a2ui` 节点；旧会话无树节点时回退旧表确定性重建（PR #73 机制），不回填。REST：`GET /api/chat/session/{chatId}/tree`（fork 点 + 分支摘要）与 `POST /api/chat/session/{chatId}/leaf`（`{nodeId}`；第一期仅服务端能力，候选时间线/切回交互后置；允许回退任意历史节点，旧分支保留）。LLM 上下文还原（活跃链 message 序列）为服务端方法，供审计/回放，不暴露 REST。已知取舍：self-consistency 多路调用 token 用量只落一条（首路为代表）；数据集内部 schema 变化在未改变 agent 数据集绑定时不会轮换 system hash。
+
 ## 如何构建和部署
 
 请参考项目[文档](https://supersonicbi.github.io/docs/%E7%B3%BB%E7%BB%9F%E9%83%A8%E7%BD%B2/%E6%BA%90%E7%A0%81%E7%BC%96%E8%AF%91%E9%83%A8%E7%BD%B2/)。

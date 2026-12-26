@@ -158,6 +158,40 @@ A2UI messages are sent as AG-UI `CUSTOM` events with `name: "a2ui"`, each `value
 
 The result card is the **v3 workflow layout** described above (思考过程 → 意图解析 → SQL生成 → 数据查询), so chart+table are a switch inside 数据查询 instead of stacking. Rendering is done by the official `@a2ui/react` (`A2uiSurface` + `MessageProcessor`); there is no hand-rolled A2UI parser.
 
+## Chat session tree data model (issue #75)
+
+Chat persistence keeps an **append-only session tree** alongside the legacy tables (`s2_chat_query` / `s2_chat_parse` keep being written as before; `/history/get` and friends are unchanged). Nodes are never `UPDATE`d or `DELETE`d — every change is "append new nodes + move the leaf pointer". Same-parent-multiple-children is a branch: switching candidates, correcting S2SQL, or retrying after an error grows a new branch instead of discarding history.
+
+```sql
+CREATE TABLE IF NOT EXISTS s2_chat_node (
+  id          varchar(40) PRIMARY KEY,
+  chat_id     bigint      NOT NULL,
+  run_id      varchar(64),
+  parent_id   varchar(40),
+  seq         bigint      NOT NULL,          -- UNIQUE(chat_id, seq), allocated as node_count+1 under FOR UPDATE
+  type        varchar(32) NOT NULL,          -- session|message|custom|model_change|thinking_level_change|context_edit
+  payload     jsonb        NOT NULL,         -- H2 TEXT / MySQL JSON on the other dialects
+  created_at  timestamp   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_by  varchar(64)
+);
+CREATE TABLE IF NOT EXISTS s2_chat_tree (
+  chat_id     bigint PRIMARY KEY,
+  agent_id    bigint,
+  leaf_id     varchar(40),                   -- active chain = leaf → session root backtrack
+  node_count  bigint NOT NULL DEFAULT 0,
+  updated_at  timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+```
+
+Node payloads (full DDL in `launchers/standalone/src/main/resources/db/schema-*.sql`, upgrade scripts in `config.update/sql-update-*.sql`):
+
+- `session` — root, one per chat: `{version, chatId, agentId, title, createdBy}`.
+- `message` — `system` (full prompt text + `hash`; appended only when the hash changes vs the latest system node on the active chain — agent config / dataset binding / tool set all feed the hash; unchanged runs carry `promptRef` to it), `user` (two text blocks: the question plus a `<system-reminder>` block carrying dynamic recall — the frontend renders only the first block), `assistant` (one per LLM call: thinking/text/toolCall blocks + `meta` with provider/model/token usage from `ChatResponse.tokenUsage()`; unavailable fields are omitted, never fabricated; streaming tokens are SSE-only and the finished message is persisted whole), `toolResult` (`{toolCallId, name, status, output, costMs}`).
+- `custom` — `run` (started/finished/error with real `error.code/message/stage`, `promptRef`, `promptHash`), `state` (candidate-id snapshot), `candidate` (render subset + `parseId` referencing the legacy parse rows), `a2ui` (op + v1.0 envelope body, replayed for deterministic rebuild), `ui-action` (`switch_candidate` / `correct_sql` / `retry` / `feedback` — the fork trigger: parent = current leaf, then leaf moves and a new run grows), `summary` / `context_edit` (type constants only, reserved).
+- `model_change` / `thinking_level_change` — appended when the agent's model or thinking level changes vs the latest run.
+
+Behavior: the write path hooks the stream orchestrator (`SessionTreeRecorder`) behind `chat.session.tree.enabled` (default `true`); recorder failures never break the stream. History rebuild reads the latest run segment of a queryId from the active chain and replays its `a2ui` nodes; chats without tree nodes fall back to the previous table-driven rebuild. REST: `GET /api/chat/session/{chatId}/tree` (fork points + branch summaries) and `POST /api/chat/session/{chatId}/leaf` (`{nodeId}`; server-side capability only — candidate timeline/switch UI comes later; rewinding to any historical node is allowed and old branches are kept). LLM context restore (active-chain message sequence) is a server-side service method for audit/replay, not exposed via REST. Known trade-offs: self-consistency multi-call token usage is persisted once (first call as representative); dataset-internal schema changes do not rotate the system hash until they change the agent's dataset binding.
+
 ## How to build and deploy
 
 ## Build and Development

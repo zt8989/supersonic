@@ -41,16 +41,22 @@ public abstract class SqlGenStrategy implements InitializingBean {
     protected ChatModel getChatLanguageModel(ChatModelConfig modelConfig, Long queryId) {
         boolean streamingEnabled =
                 Boolean.parseBoolean(parserConfig.getParameterValue(PARSER_LLM_STREAMING_ENABLE));
+        ChatModel chatModel;
         if (streamingEnabled) {
             StreamingChatModel streamingModel =
                     ModelProvider.getChatStreamingModelIfSupported(modelConfig);
             if (streamingModel != null) {
                 long idleTimeoutMs = resolveIdleTimeoutMs();
-                return new StreamingChatModelAdapter(streamingModel, idleTimeoutMs, idleTimeoutMs,
-                        streamCallbackFor(queryId));
+                chatModel = new StreamingChatModelAdapter(streamingModel, idleTimeoutMs,
+                        idleTimeoutMs, streamCallbackFor(queryId));
+            } else {
+                chatModel = ModelProvider.getChatModel(modelConfig);
             }
+        } else {
+            chatModel = ModelProvider.getChatModel(modelConfig);
         }
-        return ModelProvider.getChatModel(modelConfig);
+        // 会话树 assistant.meta：包装真实调用，归集 provider/model/tokenUsage/耗时（issue #75）
+        return LlmCallMetaCollector.wrap(queryId, modelConfig, chatModel);
     }
 
     /**
