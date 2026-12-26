@@ -244,7 +244,12 @@ test("HTTP：LLM 路径完整事件链（阶段 TOOL_CALL → STATE → RESULT �
     expect(ids.some((compId) => String(compId).startsWith(id))).toBe(true);
   }
   const correctedSqlView = finalComponents.find((c) => String(c.id).startsWith("corrected_sql_"));
-  expect(correctedSqlView?.editable).toBe(true);
+  // SqlView 新契约（card-fix2 验收）：编辑/执行 SQL 入口已整体移除（对齐上游），SqlView 只读+复制
+  // —— a2ui 组件不再声明 editable，且无编辑/重新执行类入口；旧断言 editable=true 必然失败
+  expect(correctedSqlView?.editable, "SqlView 不应再声明 editable（编辑/执行入口已移除）").toBeUndefined();
+  for (const comp of finalComponents) {
+    expect(comp.editable, `组件 ${comp.id} 不应再声明 editable`).toBeUndefined();
+  }
   // 组件数据通过 @path 绑定 dataModel（为后续 updateComponents 原地刷新预留）
   const resultView = finalComponents.find((c) => c.component === "ResultView");
   expect(resultView?.chartType).toEqual({ "@path": "/chartType" });
@@ -394,14 +399,18 @@ test.describe.serial("浏览器走查（共用 page，串行）", () => {
       await expect(page.getByRole("tab", { name: title }).first()).toBeVisible({ timeout: 60_000 });
     }
 
-    // 切到「最终执行SQL」Tab：SQL 内容渲染
+    // 切到「最终执行SQL」Tab：SqlView 只读 + 复制（新契约，card-fix2 验收）
+    // —— 只读代码块（.a2ui-sql-view-code pre）渲染 SQL；无编辑态（.a2ui-sql-view-editable）、
+    // 无「重新执行」编辑/执行入口；有「复制」按钮
     const sqlTab = page.getByRole("tab", { name: "最终执行SQL" }).last();
     await sqlTab.click();
-    await expect(page.locator(".a2ui-sql-view-code, .a2ui-sql-view-editable").last())
-      .toBeVisible({ timeout: 60_000 });
-    await expect(
-      page.locator(".a2ui-sql-view-code, .a2ui-sql-view-editable").last()
-    ).toContainText(/SELECT/i, { timeout: 30_000 });
+    const sqlView = page.locator(".a2ui-sql-view:visible").last();
+    const sqlCode = sqlView.locator(".a2ui-sql-view-code");
+    await expect(sqlCode).toBeVisible({ timeout: 60_000 });
+    await expect(sqlCode).toContainText(/SELECT/i, { timeout: 30_000 });
+    await expect(page.locator(".a2ui-sql-view-editable")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "重新执行" })).toHaveCount(0);
+    await expect(sqlView.getByText("复制", { exact: true })).toBeVisible({ timeout: 30_000 });
 
     // 前端只走 AG-UI 流，SQL 不经过前端（无 REST parse/execute/queryData 同步请求）
     expect(streamCalls.length).toBeGreaterThanOrEqual(1);
