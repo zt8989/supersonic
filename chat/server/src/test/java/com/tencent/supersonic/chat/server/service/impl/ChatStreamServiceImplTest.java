@@ -439,6 +439,38 @@ class ChatStreamServiceImplTest {
     }
 
     @Test
+    void streamPropagatesE2eScenarioIntoExecutorThreadAndCleansUp() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> seenInExecutor =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        // 断言点在 STREAM_EXECUTOR 工作线程上：X-E2E-Scenario 从 HTTP 线程传播到位
+        when(chatQueryService.parse(any())).thenAnswer(inv -> {
+            seenInExecutor.set(com.tencent.supersonic.common.e2e.E2eScenarioContext.get());
+            return completedParseResp();
+        });
+        when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
+
+        com.tencent.supersonic.common.e2e.E2eScenarioContext.set("ut-scenario");
+        try {
+            org.springframework.web.servlet.mvc.method.annotation.SseEmitter emitter =
+                    service.stream(ChatStreamReq.builder().runId("run-e2e-scenario")
+                            .queryText("各部门访问量").chatId(3).agentId(1).build(), user);
+            long deadline = System.currentTimeMillis() + 10_000;
+            while (seenInExecutor.get() == null && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+            emitter.complete();
+            org.junit.jupiter.api.Assertions.assertEquals("ut-scenario", seenInExecutor.get(),
+                    "X-E2E-Scenario 必须透传到流式工作线程（LLM replay 场景匹配依据）");
+            // 清理发生在工作线程任务 finally（E2eScenarioContext.clear），主线程上下文由本测试自行兜底
+            org.junit.jupiter.api.Assertions.assertEquals("ut-scenario",
+                    com.tencent.supersonic.common.e2e.E2eScenarioContext.get(),
+                    "HTTP 线程上下文在请求生命周期内保持，由过滤器 finally 清理");
+        } finally {
+            com.tencent.supersonic.common.e2e.E2eScenarioContext.clear();
+        }
+    }
+
+    @Test
     void runIdAcquireIsIdempotentWithinRetention() {
         assertTrue(service.tryAcquireRunId("dup-check"));
         // 在途/保留期内重用同 runId 直接拒绝

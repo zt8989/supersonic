@@ -185,3 +185,16 @@ E2E_BASE_URL=http://localhost:9081 node scripts/e2e/http-main-chain.mjs
 - 助理 `enableFeedback=1` 且产生多个候选时，解析结果不落库，流式自动执行 top-1 会因
   找不到 parseInfo 而 500（NPE）。e2e 依赖的助理一律 `enableFeedback=0`
   （winbuddy 助理历史上被人工建模时改为 1，已改回 0）。
+
+## 8. LLM 回放验收（owner 决议 2026-12-26：验收不再调真实大模型）
+
+后端 LLM 客户端边界（ModelProvider）支持 live / record / replay 三模式，配置项
+`s2.e2e.llm.mode`（默认 live；环境变量 `S2_E2E_LLM_MODE`、spring profile 均可覆盖）：
+
+- **replay 验收**：实例以 replay 模式启动（`S2_E2E_LLM_MODE=replay` +
+  `S2_E2E_LLM_FIXTURES_DIR=<金样目录>`），金样在 `fixtures/llm/`（种子 7 场景见
+  `fixtures/llm/README.md` §4）；用例请求建议携带 `X-E2E-Scenario: <场景名>` 场景 key，
+  缺省按归一化 prompt 指纹匹配；未命中快速失败并在异常里报出缺失场景/指纹，不会回源真实大模型。
+- **record 补录**：金样缺失时实例以 record 模式跑一轮（请求带 `X-E2E-Scenario`），
+  请求/响应对（含流式分片）自动落盘并脱敏，随后随仓库提交转 replay。
+- 金样清单、未覆盖场景清单、单测守护详见 `fixtures/llm/README.md`。
