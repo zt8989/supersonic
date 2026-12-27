@@ -54,14 +54,20 @@ function runJavaService {
 
   export CLASSPATH
   export LANG="zh_CN.UTF-8"
+  # Reduce glibc malloc arena fragmentation on multi-core hosts (measured ~230MB RSS saving).
+  export MALLOC_ARENA_MAX=4
 
   cd $javaRunDir
   if [[ "$JAVA_HOME" == "" ]]; then
     JAVA_HOME=$(ls /usr/jdk64/jdk* -d 2>/dev/null | xargs | awk '{print "'$local_app_name'"}')
   fi
   export PATH=$JAVA_HOME/bin:$PATH
+  # JVM memory tuning: G1 grows on demand and shrinks when idle; ZGC + Xms1024m pre-committed
+  # 1GB heap and never shrank (measured RSS ~2.03GB vs ~777MB after this change; see
+  # profile data in PR description). Real steady-state heap usage is ~310MB.
   command="-Dfile.encoding=UTF-8 -Duser.language=Zh -Duser.region=CN -Duser.timezone=GMT+08
-  -Dapp_name=${local_app_name} -Xms1024m -Xmx2048m -XX:+UseZGC $main_class"
+  -Dapp_name=${local_app_name} -Xms256m -Xmx1024m -XX:+UseG1GC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30
+  -XX:+UseStringDeduplication -XX:MaxMetaspaceSize=320m -XX:MaxDirectMemorySize=256m $main_class"
 
   mkdir -p $javaRunDir/logs
   java -Dspring.profiles.active="$profile" $command >/dev/null 2>$javaRunDir/logs/error.log &
