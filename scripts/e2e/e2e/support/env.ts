@@ -81,6 +81,10 @@ export const env = {
   /** 两个 mock 的请求日志路径（openai_mock.py / s2sql_mock.py 写、用例读断言）。 */
   s2sqlMockLog: optionalEnv("E2E_S2SQL_MOCK_LOG") ?? "/tmp/s2sql_mock_requests.log",
   thinkMockLog: optionalEnv("E2E_THINK_MOCK_LOG") ?? "/tmp/openai_mock_requests.log",
+  /** golden 精样文件（LLM 真实返回固化，extract_golden.java 生成、s2sql_mock.py 回放、
+   *  golden-replay.spec.ts 逐字段校验；缺省随仓库 fixtures/golden/llm-golden.json）。 */
+  goldenFile: optionalEnv("E2E_LLM_GOLDEN_FILE")
+    ?? resolve(PROJECT_DIR, "fixtures", "golden", "llm-golden.json"),
 };
 
 /** 登录态文件：setup 项目写入，chromium 项目读取。含 token，已 gitignore。 */
