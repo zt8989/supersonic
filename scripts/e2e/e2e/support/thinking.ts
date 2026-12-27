@@ -8,15 +8,16 @@
  */
 import { appendFile, readFile } from "node:fs/promises";
 import { expect, type Locator, type Page } from "@playwright/test";
+import { env } from "./env";
 
 type Scope = Locator | Page;
 
-/** openai_mock.py 的请求日志（与实例所在宿主机约定，脚本在 ~/Documents/workspace/supersonic_deploy/）。 */
-export const MOCK_LOG = process.env.E2E_THINK_MOCK_LOG || "/tmp/openai_mock_requests.log";
+/** openai_mock.py 的请求日志（路径经 env.ts 参数化，缺省 /tmp/openai_mock_requests.log）。 */
+export const MOCK_LOG = env.thinkMockLog;
 
-/** openai_mock.py 监听地址（实例容器经 host.docker.internal 访问宿主机；历史地址 172.18.0.1 在
- * 容器网络重建后不可达，见 e2e-spec.md「夹具与环境恢复」）。 */
-export const MOCK_BASE_URL = process.env.E2E_THINK_MOCK_BASE_URL || "http://host.docker.internal:18081/v1";
+/** openai_mock.py 监听地址（经 env.ts 参数化：容器部署缺省 host.docker.internal，原生部署显式配 127.0.0.1；
+ *  历史地址 172.18.0.1 在容器网络重建后不可达，见 e2e-spec.md「夹具与环境恢复」）。 */
+export const MOCK_BASE_URL = env.thinkMockBaseUrl;
 
 /** 取浏览器登录态中的 token（与前端 AUTH_TOKEN_KEY 一致）。 */
 export async function getToken(page: Page): Promise<string> {

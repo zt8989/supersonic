@@ -71,13 +71,31 @@ env.update({
     "FIXTURE_DB_PASSWORD": CFG["FIXTURE_DB_PASSWORD"],
 })
 here = os.path.dirname(os.path.abspath(__file__))
-pg_jar = os.environ.get(
-    "PG_JDBC_JAR",
-    os.path.expandvars(r"%USERPROFILE%\Documents\workspace\supersonic_deploy"
-                       r"\release\supersonic-standalone-1.0.0-SNAPSHOT\lib\postgresql-42.7.5.jar"),
-)
+
+
+def resolve_pg_jar() -> str:
+    """定位 postgresql JDBC 驱动：PG_JDBC_JAR 环境变量优先；否则按常见部署目录 glob 兜底
+    （本机部署 ~/s2-accept79|s2-native/lib、容器部署解包目录 supersonic-standalone*/lib），环境无关。"""
+    override = os.environ.get("PG_JDBC_JAR")
+    if override and os.path.isfile(override):
+        return override
+    import glob
+    patterns = [
+        os.path.expanduser("~/s2-*/lib/postgresql-*.jar"),
+        os.path.expanduser("~/supersonic-deploy/supersonic-standalone*/lib/postgresql-*.jar"),
+        os.path.expandvars(r"%USERPROFILE%\Documents\workspace\supersonic_deploy"
+                           r"\release\supersonic-standalone-1.0.0-SNAPSHOT\lib\postgresql-*.jar"),
+    ]
+    for pat in patterns:
+        hits = sorted(glob.glob(pat))
+        if hits:
+            return hits[-1]
+    raise SystemExit("找不到 postgresql JDBC 驱动：请设置 PG_JDBC_JAR 指向 lib/postgresql-*.jar")
+
+
+pg_jar = resolve_pg_jar()
 subprocess.run(
-    ["java", "-cp", f"{os.path.join(here, 'make_fixture_tables.java')};{pg_jar}",
+    ["java", "-cp", os.pathsep.join([os.path.join(here, 'make_fixture_tables.java'), pg_jar]),
      os.path.join(here, "make_fixture_tables.java")],
     check=True, env=env,
 )
@@ -137,7 +155,8 @@ def list_all_models():
     return out
 
 
-def ensure_model(name, bizname, table, dim_renames, measures=None, drop_dims=(), dim_extras=None):
+def ensure_model(name, bizname, table, dim_renames, measures=None, drop_dims=(), dim_extras=None,
+                 require_dims=()):
     model = find(list_all_models(), name=name)
     if not model:
         r = call("POST", f"/api/semantic/datasourceMetadata/{DB_ID}/model", {
@@ -168,6 +187,15 @@ def ensure_model(name, bizname, table, dim_renames, measures=None, drop_dims=(),
             "databaseId": DB_ID, "modelDetail": detail}
     r = call("POST", "/api/semantic/model/updateModel", body)
     print(f"model {name} id={mid} update -> {r.get('code')}")
+    # 列同步（环境无关）：模型创建早于物理表结构变更（如共享库 e2e_join_probe 旧 schema 迁移加列）时，
+    # 模型缺新列维度导致 join 条件在 Calcite 校验报 'Column not found'；按 require_dims 补建缺失维度
+    for col in require_dims:
+        det = (call("GET", f"/api/semantic/model/getModel/{mid}")["data"] or {}).get("modelDetail") or {}
+        have = [d.get("bizName") for d in (det.get("dimensions") or [])]
+        if col not in have:
+            call("POST", f"/api/semantic/datasourceMetadata/{DB_ID}/model/{mid}/dimension",
+                 {"name": col, "bizName": col, "expr": col, "semanticType": "CATEGORY"})
+            print(f"model {name}: added missing dimension {col}")
     return mid
 
 
@@ -191,7 +219,27 @@ def ensure_dataset(name, bizname, model_ids):
     return ds
 
 
-def ensure_agent(name, description, dataset_id, chat_model_id, viewers):
+# 标准 S2SQL 解析 prompt（与主链路助理一致，含 self-consistency 必需占位符）
+DEFAULT_S2SQL_PROMPT = (
+    "#Role: You are a data analyst experienced in SQL languages.\n"
+    "#Task: You will be provided with a natural language question asked by users,please convert it to a SQL query so that relevant data could be returned by executing the SQL query against underlying database.\n"
+    "#Rules:\n"
+    "1.SQL columns and values must be mentioned in the `Schema`, DO NOT hallucinate.\n"
+    "2.ALWAYS specify time range using `>`,`<`,`>=`,`<=` operator.\n"
+    "3.DO NOT calculate date range using functions.\n"
+    "4.DO NOT include time range in the where clause if not explicitly expressed in the `Question`.\n"
+    "5.ALWAYS use `with` statement if nested aggregation is needed.\n"
+    "6.ALWAYS enclose alias declared by `AS` command in underscores.\n"
+    "7.Alias created by `AS` command must be in the same language ast the `Question`.\n"
+    "#Exemplars: {{exemplar}}\n"
+    "#Query: Question:{{question}},Schema:{{schema}},SideInfo:{{information}}")
+
+
+def ensure_agent(name, description, dataset_ids, chat_model_id, viewers):
+    # 环境无关：dataset_ids 支持 int 或 list（用例需要多个数据集可见时传 list，如 agent 6 的 join + 单值指标卡）
+    if not isinstance(dataset_ids, (list, tuple)):
+        dataset_ids = [dataset_ids]
+    dataset_ids = [int(d) for d in dataset_ids]
     agents = call("GET", "/api/chat/agent/getAgentList")["data"] or []
     agent = find(agents, name=name)
     if not agent:
@@ -206,7 +254,7 @@ def ensure_agent(name, description, dataset_id, chat_model_id, viewers):
                 "enable": True, "chatModelId": chat_model_id, "thinkingLevel": None,
                 "prompt": s2.get("prompt", "")}},
             "toolConfig": json.dumps({"tools": [
-                {"id": "1", "type": "DATASET", "dataSetIds": [int(dataset_id)]}]}),
+                {"id": "1", "type": "DATASET", "dataSetIds": dataset_ids}]}),
         })
         agents = call("GET", "/api/chat/agent/getAgentList")["data"] or []
         agent = find(agents, name=name)
@@ -219,13 +267,31 @@ def ensure_agent(name, description, dataset_id, chat_model_id, viewers):
         s2["enable"] = True
         cfg["S2SQL_PARSER"] = s2
         need = True
+    # prompt 模板必须包含 self-consistency 占位符（环境无关契约）：缺 {{exemplar}}/{{schema}} 时
+    # 两路 prompt 恒为同一文本，被 prompt2Exemplar 去重成单路调用 → 永远单候选（session-tree ②③ 依赖多候选）。
+    # 旧代夹具遗留的 "{{question}}" 最小 prompt 即该问题根因，这里统一对齐为标准模板。
+    if "{{exemplar}}" not in (s2.get("prompt") or "") or "{{schema}}" not in (s2.get("prompt") or ""):
+        s2["prompt"] = DEFAULT_S2SQL_PROMPT
+        cfg["S2SQL_PARSER"] = s2
+        need = True
+    # REWRITE_MULTI_TURN 绑定夹具 mock 模型（环境无关）：mapper 的 LLM 二次判断
+    # （EmbeddingMatchStrategy LLM filter）优先取 REWRITE_MULTI_TURN 的 chatModelConfig（仅在
+    # enable=true 时由 AgentServiceImpl.convert 填充）；不绑定时落到默认 OpenAI demo 模型（不可达），
+    # 60s 超时×重试把解析挂死，disableLLM 的失败 run 出不了 run:error 节点（session-tree ④）。
+    # prompt 用 {{current_question}} 透传当前问题：多轮改写即恒等变换，不改变问题语义。
+    rmt = cfg.get("REWRITE_MULTI_TURN") or {}
+    if rmt.get("chatModelId") != chat_model_id or rmt.get("prompt") != "{{current_question}}":
+        rmt.update({"name": "多轮对话改写", "enable": True,
+                    "prompt": "{{current_question}}", "chatModelId": chat_model_id})
+        cfg["REWRITE_MULTI_TURN"] = rmt
+        need = True
     try:
         cur = json.loads(agent.get("toolConfig") or "{}")["tools"][0]["dataSetIds"]
     except Exception:
         cur = []
-    if cur != [int(dataset_id)]:
+    if sorted(cur) != sorted(dataset_ids):
         agent["toolConfig"] = json.dumps({"tools": [
-            {"id": "1", "type": "DATASET", "dataSetIds": [int(dataset_id)]}]})
+            {"id": "1", "type": "DATASET", "dataSetIds": dataset_ids}]})
         need = True
     if agent.get("enableFeedback") not in (0, "0", None):
         agent["enableFeedback"] = 0
@@ -262,7 +328,8 @@ M_COMPANY = ensure_model("E2E join company", "e2e_join_company", "e2e_join_compa
                          {"company_name": "公司名称"})
 M_PROBE = ensure_model("E2E join probe", "e2e_join_probe", "e2e_join_probe", {},
                        measures=[{"name": "探测金额", "bizName": "probe_amount",
-                                  "fieldName": "probe_amount", "agg": "SUM"}])
+                                  "fieldName": "probe_amount", "agg": "SUM"}],
+                       require_dims=("company_id",))
 M_ISOLATED = ensure_model("E2E join isolated", "e2e_join_isolated", "e2e_join_isolated",
                           {"note": "备注"})
 
@@ -288,9 +355,73 @@ else:
 
 DS_JOIN = ensure_dataset("E2E join 探测数据集", "e2e_join_probe_ds",
                          [M_COMPANY, M_PROBE, M_ISOLATED])
+# 单值指标卡用例（agui-stream「超音数总数是多少」）的 mock S2SQL 固定引用种子 demo 数据集「超音数数据集」；
+# 该数据集由应用种子脚本（data-*-demo.sql）在所有部署形态创建，按名称查找、存在才加入，环境无关。
+# 不加入则 agent 6 语义解析不到该数据集，解析挂起、无「数据查询」节点（accept-pr79 报告 §三.1）。
+agent6_datasets = [DS_JOIN["id"], DS_WB["id"]]
+# 种子 demo 数据集挂在种子域下（域 id 随环境不同），逐域按名称查找（应用种子常量名，环境无关）
+demo_ds = None
+for dom in call("GET", "/api/semantic/domain/getDomainList")["data"] or []:
+    for d in call("GET", f"/api/semantic/dataSet/getDataSetList?domainId={dom['id']}")["data"] or []:
+        if d.get("name") == "超音数数据集":
+            demo_ds = d
+            break
+    if demo_ds:
+        break
+if demo_ds and demo_ds.get("id") not in agent6_datasets:
+    agent6_datasets.append(demo_ds["id"])
+    print(f"agent6 += demo dataset 超音数数据集 id={demo_ds['id']}")
+else:
+    print("agent6: demo dataset 超音数数据集 not found (seed demo data absent); single-value case stays on winbuddy dataset")
 agent6 = ensure_agent("E2E join 探测助手",
                       "e2e 夹具：AG-UI 流 + join 图守卫用例（agui-stream.spec/chatbi Q3）",
-                      DS_JOIN["id"], CHAT_MODEL_ID, viewers=["e2e_bot"])
+                      agent6_datasets, CHAT_MODEL_ID, viewers=["e2e_bot"])
+
+# ---- 多候选夹具 exemplar（session-tree ②③ 需要 >=2 候选，环境无关契约）----
+# self-consistency 的两路 prompt 从 exemplar 召回构造：召回为空时两路 prompt 完全相同，
+# 会被 prompt2Exemplar 的 Map 按 Prompt 去重成单路调用 → 永远单候选。给 agent 6 预置两条
+# 启用 memory（问题贴近探针问法），保证召回 >=2 条、两路 exemplar 顺序不同 → 两次独立
+# LLM 调用（mock 对「对比」问法交替返回两条不同 S2SQL）→ 2 个候选分支。
+# 注意：两条样例问题必须与探针问法有措辞差异（相似度 <=0.989，否则 PromptHelper 把它们放进
+# 必选 same 桶、两路 prompt 完全一致被 Map 去重成单路调用，永远单候选）
+# 问题措辞刻意与探针问法拉开距离（embedding 相似度需低于 PromptHelper 的 0.989 阈值，
+# 否则两条样例都进必选 same 桶、两路 prompt 一致被去重成单路调用）；样例 SQL 内容无关紧要，
+# 实际返回的 S2SQL 由 mock 按问题关键词决定，这里只为让两路 prompt 文本不同。
+TREE_MEM_QA = [
+    ("上个月新增了多少条探测相关的记录？",
+     "SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0"),
+    ("帮我看看探测数据的整体数据质量情况",
+     "SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 100 OFFSET 0"),
+]
+mem_page = call("POST", "/api/chat/memory/pageMemories",
+                {"agentId": agent6.get("id"), "current": 1, "pageSize": 100})
+mem_list = (mem_page.get("data") or {}).get("list") or []
+# 旧代多候选样例清理：多候选夹具独占 agent 6 的 memory collection，
+# 不属于本轮 TREE_MEM_QA 的启用 memory 一律停用（旧 exemplar 相似度过高会破坏两路 prompt 差异化）
+new_questions = {q for q, _ in TREE_MEM_QA}
+for mem in mem_list:
+    if (mem.get("question") or "") not in new_questions:
+        call("POST", "/api/chat/memory/updateMemory",
+             {"id": mem["id"], "agentId": agent6.get("id"),
+              "question": mem.get("question"), "s2sql": mem.get("s2sql"), "status": "DISABLED"})
+        print(f"legacy memory disabled id={mem['id']}")
+for q, sql in TREE_MEM_QA:
+    mem = find(mem_list, question=q)
+    if not mem:
+        call("POST", "/api/chat/memory/createMemory", {
+            "agentId": agent6.get("id"), "question": q, "s2sql": sql, "status": "ENABLED"})
+        mem_page = call("POST", "/api/chat/memory/pageMemories",
+                        {"agentId": agent6.get("id"), "current": 1, "pageSize": 100})
+        mem_list = (mem_page.get("data") or {}).get("list") or []
+        mem = find(mem_list, question=q)
+    if mem:
+        # updateMemory(ENABLED) 才会把 exemplar 写入向量库（幂等：重复 enable 重复写入同一条，无副作用）；
+        # 仅 create 不落向量库，且跨环境重建向量库后需要这里补写
+        call("POST", "/api/chat/memory/updateMemory",
+             {"id": mem["id"], "agentId": agent6.get("id"),
+              "question": q, "s2sql": sql, "status": "ENABLED"})
+        print(f"memory ensured id={mem['id']}")
+print("tree multi-candidate exemplars ensured:", len(TREE_MEM_QA))
 
 # ---- http-main-chain.mjs 需要能看到 agent 1 的 toolConfig ----
 agents = call("GET", "/api/chat/agent/getAgentList")["data"] or []
@@ -304,9 +435,18 @@ if agent1:
 
 # ---- 步骤 4：夹具模型可见性授权（host 侧 JDBC，模式匹配环境无关） ----
 subprocess.run(
-    ["java", "-cp", f"{os.path.join(here, 'grant_model_vis.java')};{pg_jar}",
+    ["java", "-cp", os.pathsep.join([os.path.join(here, 'grant_model_vis.java'), pg_jar]),
      os.path.join(here, "grant_model_vis.java")],
     check=True, env=env,
+)
+# ---- 步骤 5：共享夹具库实例侧配置对齐（demo 数据源 JDBC + embedding store，DATASOURCE_JDBC_URL 参数驱动）----
+# 修复 accept-pr79 报告 §三.1：同一夹具库在容器/原生部署间切换无需手工 UPDATE（align_instance_db_config.java）
+align_env = dict(env)
+align_env["DATASOURCE_JDBC_URL"] = CFG["DATASOURCE_JDBC_URL"]
+subprocess.run(
+    ["java", "-cp", os.pathsep.join([os.path.join(here, 'align_instance_db_config.java'), pg_jar]),
+     os.path.join(here, "align_instance_db_config.java")],
+    check=True, env=align_env,
 )
 
 print("DONE fixtures:",

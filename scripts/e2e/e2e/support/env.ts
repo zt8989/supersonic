@@ -69,6 +69,18 @@ export const env = {
   q1User: optionalEnv("E2E_Q1_USER") ?? "233151",
   /** Q1 期望的最小消息数。 */
   q1MinCount,
+  /**
+   * 实例侧 mock LLM 地址（环境无关参数化）：
+   * - E2E_S2SQL_MOCK_BASE_URL：s2sql_mock.py（18001），绑夹具助理的 S2SQL 解析模型；
+   * - E2E_THINK_MOCK_BASE_URL：openai_mock.py（18081），思考强度用例辅助模型；
+   * 缺省回落到容器部署形态的宿主机网关 host.docker.internal；原生部署须显式配置为 127.0.0.1，
+   * 见 .env.e2e.example 与 e2e-spec.md「夹具与环境」。历史地址 172.18.0.1 在容器网络重建后不可达。
+   */
+  s2sqlMockBaseUrl: (optionalEnv("E2E_S2SQL_MOCK_BASE_URL") ?? "http://host.docker.internal:18001/v1").replace(/\/+$/, ""),
+  thinkMockBaseUrl: (optionalEnv("E2E_THINK_MOCK_BASE_URL") ?? "http://host.docker.internal:18081/v1").replace(/\/+$/, ""),
+  /** 两个 mock 的请求日志路径（openai_mock.py / s2sql_mock.py 写、用例读断言）。 */
+  s2sqlMockLog: optionalEnv("E2E_S2SQL_MOCK_LOG") ?? "/tmp/s2sql_mock_requests.log",
+  thinkMockLog: optionalEnv("E2E_THINK_MOCK_LOG") ?? "/tmp/openai_mock_requests.log",
 };
 
 /** 登录态文件：setup 项目写入，chromium 项目读取。含 token，已 gitignore。 */
