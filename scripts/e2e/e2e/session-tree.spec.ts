@@ -26,7 +26,13 @@ import {
 import { E2E_PASSWORD_CIPHER } from "./support/account";
 import { env } from "./support/env";
 
-const QUESTION = "各公司名称的探测金额是多少";
+/**
+ * 会话树走查问题（环境无关契约）：默认问法含「对比」探针词——夹具 mock（s2sql_mock.py）对含
+ * 「对比」的问法按调用次数交替返回两条不同 S2SQL，配合 s2.parser.self-consistency.number>=2
+ * 产生多候选（session-tree ②③ 需要候选分支；普通问法两路去重后仍单候选，Q1/Q3 不受影响）。
+ * 可用 E2E_TREE_QUESTION 覆盖，前提是替换的问法在当前夹具下同样能产出 >=2 候选。
+ */
+const QUESTION = process.env.E2E_TREE_QUESTION ?? "各公司名称的探测金额对比如何";
 
 interface TreeSummary {
   chatId: number;
@@ -102,8 +108,9 @@ test("① 提问出图 → 刷新重建完整卡片（从树重建）", async ({
   await page.reload();
   await chatInput(page).waitFor({ state: "visible", timeout: 30_000 });
   await page.waitForTimeout(5000);
-  // 刷新后历史卡片重建：由 fillA2uiMessages 从树重放 a2ui（前端渲染验证同 chat-history.spec.ts）
-  await expect(page.getByText("数据查询")).toBeVisible({ timeout: 30_000 });
+  // 刷新后历史卡片重建：由 fillA2uiMessages 从树重放 a2ui（前端渲染验证同 chat-history.spec.ts）。
+  // exact 匹配：多候选时未执行候选会渲染「数据查询中…」占位（子串匹配会 strict 冲突）
+  await expect(page.getByText("数据查询", { exact: true })).toBeVisible({ timeout: 30_000 });
 });
 
 test("② 多候选：tree 返回 ≥2 分支；切候选后旧分支保留", async () => {
@@ -120,7 +127,11 @@ test("② 多候选：tree 返回 ≥2 分支；切候选后旧分支保留", as
   const branchCount = candidateFork
     ? ((candidateFork.branches as Array<Record<string, unknown>>) ?? []).length
     : 0;
-  expect(branchCount).toBeGreaterThanOrEqual(2);
+  expect(
+    branchCount,
+    `候选分支数=${branchCount}（需 >=2；前提：夹具 mock 对「对比」问法交替返回两条 S2SQL 且 ` +
+      `s2.parser.self-consistency.number>=2，见 fixtures/align_instance_db_config.java）`,
+  ).toBeGreaterThanOrEqual(2);
 
   // 切候选：走既有流式入口（parseId-only run），服务端记 ui-action:switch_candidate + 新 run
   const candidateId = ((candidateFork?.branches as Array<{ candidateId?: number }>) ?? [])[1]
@@ -199,20 +210,24 @@ test("④ run:error 落节点含真实原因；retry 从错误节点分叉", asy
   const before = await apiGet<TreeSummary>(env.baseUrl, token, `/api/chat/session/${chatId}/tree`);
   const beforeCount = before.nodeCount ?? 0;
 
-  // 触发失败 run（disableLLM + 不存在的数据集问法 → 解析失败 RUN_ERROR；栈内无对应模型时同样失败）
+  // 触发失败 run：重查 run 带不存在的 parseId → RUN_ERROR（parse_not_found，确定性触发）。
+  // 环境无关口径：disableLLM + 任意问法在本栈走 LOOSE 兜底规则解析必然成功（任何问法都能产出
+  // 查询），无法稳定复现解析失败；parseId 不存在的重查 run 由服务端确定性拒绝并落 RUN_ERROR
+  // 真实原因（code=parse_not_found），且该错误经 run() 的 guarded sink 落会话树。
+  const queryId = await latestQueryId(env.baseUrl, token, chatId);
   const failRun = await fetch(`${env.baseUrl}/api/chat/query/stream?access_token=${token}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       runId: `e2e-fail-${Date.now()}`,
       chatId,
-      agentId: Number(process.env.E2E_AG_UI_AGENT_ID ?? env.agentId ?? 6),
-      queryText: "这是一个必然无法解析的问题字符串@@##",
-      disableLLM: true,
+      queryId,
+      parseId: 999999,
+      editedStatement: "SELECT 公司名称, SUM(探测金额) FROM 数据集 GROUP BY 公司名称 LIMIT 10",
     }),
   });
   expect(failRun.ok).toBe(true);
-  await new Promise((resolve) => setTimeout(resolve, 10_000));
+  await new Promise((resolve) => setTimeout(resolve, 5_000));
 
   const after = await apiGet<TreeSummary>(env.baseUrl, token, `/api/chat/session/${chatId}/tree`);
   expect(after.nodeCount ?? 0).toBeGreaterThan(beforeCount);

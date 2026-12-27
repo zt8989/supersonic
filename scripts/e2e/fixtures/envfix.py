@@ -47,8 +47,8 @@ def get_cfg():
     """返回合并后的配置 dict：进程环境 > env 文件 > 默认值。"""
     env_file = os.environ.get("E2E_ENV_FILE")
     if not env_file:
-        # 默认仓库根 .env.e2e（本文件位于 scripts/e2e/fixtures/）
-        env_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".env.e2e")
+        # 默认仓库根 .env.e2e（本文件位于 scripts/e2e/fixtures/，需上跳三级到仓库根）
+        env_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".env.e2e")
     file_values = {}
     if os.path.exists(env_file):
         file_values = load_env_file(env_file)

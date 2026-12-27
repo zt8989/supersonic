@@ -18,6 +18,14 @@ import AppPage from './pages/index';
 
 const replaceRoute = '/';
 
+/** 是否问答页（Chat 页面）：兼容无 base（/chat）与 publicPath base（/webapp/chat/...）两种部署形态，
+ *  不含查询串与 ChatPlugin 等相邻路由；环境无关（base 取自构建配置 publicPath）。 */
+const isChatPage = (pathname: string) => {
+  const p = pathname.startsWith(publicPath) ? pathname.slice(publicPath.length) : pathname;
+  const seg = p.startsWith('/') ? p.slice(1) : p;
+  return seg === 'chat' || seg.startsWith('chat/');
+};
+
 const getRunningEnv = async () => {
   try {
     const response = await fetch(`${publicPath}supersonic.config.json`);
@@ -149,7 +157,10 @@ export const layout: RunTimeLayoutConfig = (params) => {
           >
             {/* <AppPage dom={dom} /> */}
             {dom}
-            {history.location.pathname !== '/chat' && !isMobile && (
+            {/* 问答页（/chat 或 base 路径下的 /webapp/chat 等）不挂 Copilot：
+                Copilot 内嵌完整 Chat 实例，与页面 Chat 重复加载历史并渲染同样的答案卡，
+                造成隐藏 DOM 副本（历史重建后 getByText('数据查询') strict 冲突，session-tree 用例失败）。*/}
+            {!isChatPage(history.location.pathname) && !isMobile && (
               <Copilot token={getToken() || ''} isDeveloper />
             )}
           </div>

@@ -17,6 +17,9 @@ profile 切换：环境变量 `E2E_ENV_FILE=<绝对路径>`（env.ts / envfix.py
 - `build_profile_fixtures.py`—— 全流程编排：建表 → 实例数据源 → LLM chat model（按名发现/对齐配置）
                                → winbuddy 模型/数据集/助理5 → join 模型/数据集/助理6 → 可见性授权
 - `grant_model_vis.java`     —— 按名称前缀授权夹具模型（admin 空 → 非管理员丢指标列，Q1 0 行根因）
+- `align_instance_db_config.java` —— 共享夹具库实例侧配置对齐（demo 数据源 JDBC url + embedding store
+                               base.url/port 按 DATASOURCE_JDBC_URL 参数改写，幂等；同一夹具库在
+                               容器/原生部署间切换无需手工 UPDATE，accept-pr79 报告 §三.1）
 - `log_proxy.py`             —— 18081 纯透传日志代理：转发上游（E2E_LOG_PROXY_UPSTREAM，默认 3425）、
                                改写 e2e-* 模型名、紧凑单行记录请求体（透传断言用）
 - `podman/podman-compose.yml`+`compose.env`+`up.py` —— podman 1:1 栈（webapp 19080、pg 15432）
