@@ -11,6 +11,8 @@ set -euo pipefail
 DEPLOY_DIR="${SUPERSONIC_DEPLOY_DIR:-$HOME/Documents/workspace/supersonic_deploy}"
 ACTION="${1:-all}"
 
+REPO_FIXTURES_DIR="$(cd "$(dirname "$0")/fixtures" && pwd)"
+
 start_mocks() {
   if ! lsof -iTCP:18081 -sTCP:LISTEN >/dev/null 2>&1; then
     nohup python3 "$DEPLOY_DIR/openai_mock.py" 18081 >/tmp/openai_mock_18081.log 2>&1 &
@@ -19,8 +21,9 @@ start_mocks() {
     echo "openai_mock.py already listening on 18081"
   fi
   if ! lsof -iTCP:18001 -sTCP:LISTEN >/dev/null 2>&1; then
-    nohup python3 "$DEPLOY_DIR/s2sql_mock.py" 18001 >/tmp/s2sql_mock_18001.log 2>&1 &
-    echo "s2sql_mock.py started on 18001"
+    # golden 回放版 mock（随仓库，读 fixtures/golden/llm-golden.json），不再依赖部署目录副本
+    nohup python3 "$REPO_FIXTURES_DIR/s2sql_mock.py" 18001 >/tmp/s2sql_mock_18001.log 2>&1 &
+    echo "s2sql_mock.py (golden replay) started on 18001"
   else
     echo "s2sql_mock.py already listening on 18001"
   fi
