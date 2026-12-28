@@ -263,32 +263,29 @@ test.describe.serial("思考强度 E2E", () => {
     expect(await selectedValues(reopened)).toEqual(["xhigh"]);
     await screenshot("09-agent-reopen-xhigh.png");
 
-    // 记录助理 id（对话透传用），并复制既有助理的 toolConfig（数据集/工具），保证问答会真的调用解析 LLM
+    // 记录助理 id（对话透传用），并复制既有助理的 toolConfig（数据集/工具），保证问答会真的调用解析 LLM。
+    // 复审 MEDIUM-b：夹具绑定前置断言——不再用 agent id=5 魔数、艺人/歌手名称正则、
+    // dataSetIds:[3] 硬编码兜底；绑定核对不过立即 fail-fast 并报绑定清单（环境无关硬性审查项）。
+    // 前提由夹具保证：setup-env.sh fixtures（build_join_fixtures.py 幂等重建）会创建带 toolConfig 的夹具助理。
     const agents = (await api(page, "GET", "/api/chat/agent/getAgentList")).data as any[];
     const mine = agents.find((a) => a.name === agentName);
     expect(mine, "助理列表里应能找到新建助理").toBeTruthy();
     agentId = mine.id;
-    const donor = agents.find((a) => a.id === 5)
-      || agents.find((a) => a.toolConfig && /艺人|歌手/.test(a.name || ""))
-      || agents.find((a) => a.toolConfig);
-    if (donor?.toolConfig) {
-      const saved = await api(page, "PUT", "/api/chat/agent", {
-        ...mine,
-        toolConfig: donor.toolConfig,
-      });
-      expect(saved.code === 200 || saved.data?.id).toBeTruthy();
-    } else {
-      // 环境兜底（如种子库无 agent 5）：直接绑「歌手库」数据集，保证艺人问题能走到解析 LLM
-      const saved = await api(page, "PUT", "/api/chat/agent", {
-        ...mine,
-        toolConfig: JSON.stringify({
-          tools: [{ id: "3", type: "DATASET", dataSetIds: [3] }],
-          simpleMode: false,
-          debugMode: true,
-        }),
-      });
-      expect(saved.code === 200 || saved.data?.id).toBeTruthy();
-    }
+    const boundAgents = agents.filter((a) => a.toolConfig);
+    const bindingList = JSON.stringify(
+      agents.map((a) => ({ id: a.id, name: a.name, toolConfig: Boolean(a.toolConfig) })),
+    );
+    expect(
+      boundAgents.length,
+      `夹具绑定核对失败：实例中没有任何带 toolConfig（数据集/工具绑定）的助理，对话透传不会调用解析 LLM。\n` +
+        `绑定清单：${bindingList}\n` +
+        `修复：跑 scripts/e2e/setup-env.sh fixtures（build_join_fixtures.py 幂等重建绑数据集的夹具助理）后重跑`,
+    ).toBeGreaterThan(0);
+    const saved = await api(page, "PUT", "/api/chat/agent", {
+      ...mine,
+      toolConfig: boundAgents[0].toolConfig,
+    });
+    expect(saved.code === 200 || saved.data?.id).toBeTruthy();
   });
 
   test("对话透传：xhigh → reasoning_effort=xhigh", async ({ browser }) => {

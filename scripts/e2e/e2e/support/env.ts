@@ -35,7 +35,22 @@ export const PROFILE_ENV_FILES = (process.env.E2E_ENV_FILE || "")
   .filter(Boolean)
   .map((path) => resolve(path));
 
-/** KEY=VALUE 简易解析（dotenv 兼容最小实现：支持行内无引号/成对引号；不覆盖进程环境）。 */
+/**
+ * KEY=VALUE 简易解析（dotenv 语义对齐，复审 MINOR）：
+ * - 成对引号内原样保留（不再误判行尾引号外的内容）；引号后剩余内容（行尾注释）忽略；
+ * - 未加引号值：剥除行内注释（` #` 起的空白+井号，dotenv 同款），空值 `KEY=` 保留为空串（显式置空）；
+ * - 不写回 process.env（优先级由分层合并在读取时处理）。
+ */
+function parseEnvValue(raw: string): string {
+  const v = raw.trim();
+  const q = v[0];
+  if (q === '"' || q === "'") {
+    const end = v.indexOf(q, 1);
+    return end === -1 ? v.slice(1) : v.slice(1, end);
+  }
+  return v.replace(/\s+#.*$/, "").trim();
+}
+
 function readEnvFile(file: string): Record<string, string> {
   const values: Record<string, string> = {};
   if (!existsSync(file)) {
@@ -50,11 +65,7 @@ function readEnvFile(file: string): Record<string, string> {
     if (idx <= 0) {
       continue;
     }
-    let value = line.slice(idx + 1).trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-      value = value.slice(1, -1);
-    }
-    values[line.slice(0, idx).trim()] = value;
+    values[line.slice(0, idx).trim()] = parseEnvValue(line.slice(idx + 1));
   }
   return values;
 }
@@ -135,14 +146,15 @@ export const env = {
   /** Q1 期望的最小消息数。 */
   q1MinCount,
   /**
-   * 实例侧 mock LLM 地址（环境无关参数化）：
-   * - E2E_S2SQL_MOCK_BASE_URL：s2sql_mock.py（18001），绑夹具助理的 S2SQL 解析模型；
-   * - E2E_THINK_MOCK_BASE_URL：openai_mock.py（18081），思考强度用例辅助模型；
-   * 缺省回落到容器部署形态的宿主机网关 host.docker.internal；原生部署须显式配置为 127.0.0.1，
-   * 见 .env.e2e.example 与 e2e-spec.md「夹具与环境」。历史地址 172.18.0.1 在容器网络重建后不可达。
+   * 实例侧 mock LLM 地址（必填，env 注入）：
+   * - E2E_S2SQL_MOCK_BASE_URL：s2sql_mock.py（约定 18001），绑夹具助理的 S2SQL 解析模型；
+   * - E2E_THINK_MOCK_BASE_URL：openai_mock.py/log_proxy.py（约定 18081），思考强度用例辅助模型；
+   * 复审 MEDIUM-b：不设任何 host 缺省兑底（原 host.docker.internal 回落已删）——一律由
+   * env 文件/进程环境显式注入，缺失即 fail-fast 报变量名（requireEnv）。容器部署常见值
+   * host.docker.internal、原生部署常见值 127.0.0.1，见 .env.e2e.example 与 e2e-spec.md「夹具与环境」。
    */
-  s2sqlMockBaseUrl: (optionalEnv("E2E_S2SQL_MOCK_BASE_URL") ?? "http://host.docker.internal:18001/v1").replace(/\/+$/, ""),
-  thinkMockBaseUrl: (optionalEnv("E2E_THINK_MOCK_BASE_URL") ?? "http://host.docker.internal:18081/v1").replace(/\/+$/, ""),
+  s2sqlMockBaseUrl: requireEnv("E2E_S2SQL_MOCK_BASE_URL").replace(/\/+$/, ""),
+  thinkMockBaseUrl: requireEnv("E2E_THINK_MOCK_BASE_URL").replace(/\/+$/, ""),
   /** 两个 mock 的请求日志路径（openai_mock.py / log_proxy.py / s2sql_mock.py 写、用例读断言）。
    *  环境无关（item 9）：缺省落系统临时目录（与 log_proxy.py 同口径，跨平台一致），可用 env 文件/进程环境覆盖。 */
   s2sqlMockLog: optionalEnv("E2E_S2SQL_MOCK_LOG") ?? join(tmpdir(), "s2sql_mock_requests.log"),

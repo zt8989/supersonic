@@ -15,8 +15,9 @@ type Scope = Locator | Page;
 /** openai_mock.py 的请求日志（路径经 env.ts 参数化，缺省系统临时目录下 openai_mock_requests.log）。 */
 export const MOCK_LOG = env.thinkMockLog;
 
-/** openai_mock.py 监听地址（经 env.ts 参数化：容器部署缺省 host.docker.internal，原生部署显式配 127.0.0.1；
- *  历史地址 172.18.0.1 在容器网络重建后不可达，见 e2e-spec.md「夹具与环境恢复」）。 */
+/** openai_mock.py 监听地址（必填，env.ts requireEnv 注入，无 host 兑底——缺失即 fail-fast 报变量名；
+ *  容器部署常见值 host.docker.internal、原生部署常见值 127.0.0.1，历史地址 172.18.0.1 在容器网络重建后
+ *  不可达，见 e2e-spec.md「夹具与环境恢复」）。 */
 export const MOCK_BASE_URL = env.thinkMockBaseUrl;
 
 /** 取浏览器登录态中的 token（与前端 AUTH_TOKEN_KEY 一致）。 */
