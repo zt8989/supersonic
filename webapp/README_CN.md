@@ -57,12 +57,18 @@ sh ./start-fe-prod.sh        # assembly/bin/supersonic-build.sh 走的就是它�
 `prod` 模式等价于：
 
 ```bash
-npx -y pnpm@9.15.9 install --frozen-lockfile          # 整个工作区装一次（不要用 pnpm link）
+npx -y pnpm@9.15.9 install --frozen-lockfile --config.strict-store-pkg-content-check=false
+                                     # 整个工作区装一次（不要用 pnpm link）；strict-store-pkg-content-check
+                                     # 是因为 path-to-regexp@1.8.0 的 npmmirror tarball 实际内容是 1.9.0
+                                     # （官方 deprecation 引流），pnpm 9.15 的严格内容校验会误报 ERR_PNPM_UNEXPECTED_PKG_CONTENT_IN_STORE
 npx -y pnpm@9.15.9 --filter supersonic-chat-sdk build  # → packages/chat-sdk/dist/index.es.js
 npx -y pnpm@9.15.9 --filter supersonic-fe build:os-local # → packages/supersonic-fe/supersonic-webapp/
 node scripts/verify-bundle.mjs                         # 产物必须是当前 chat-sdk 源码打的，否则失败
 tar -zcvf supersonic-webapp.tar.gz -C packages/supersonic-fe ./supersonic-webapp   # Windows 10+ 自带 tar.exe
 ```
+
+build-webapp.mjs 内部的 install 命令已带上述参数，直接跑 `node scripts/build-webapp.mjs prod` 即可。
+iconfont 离线/在线开关（ICONFONT_MODE，缺省 offline，产物无 at.alicdn.com 外链）见 ICONFONT_MODE.md。
 
 Windows 说明：脚本逻辑与 macOS/Linux 完全一致（同一份 Node 实现），差异只在 `.bat` 转发行；
 `node.exe` / `tar.exe` 直接执行、`npx` 经 shell 执行以兼容 `.cmd`。Windows 实机验证待主机恢复后补，

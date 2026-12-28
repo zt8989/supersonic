@@ -14,6 +14,9 @@
   "pnpm": {
     "overrides": {
       "picomatch": "2.3.1"
+    },
+    "patchedDependencies": {
+      "supersonic-insights-flow-components@1.4.9": "patches/supersonic-insights-flow-components@1.4.9.patch"
     }
   }
 }
