@@ -95,8 +95,9 @@ HTTP 级走实例 REST。目标实例地址用 `E2E_BASE_URL` 指定（默认 `h
    - `python3 supersonic_deploy/openai_mock.py 18081`（返回普通对话内容，
      请求体日志 `/tmp/openai_mock_requests.log`（off 档注入 `"reasoning_effort": "<absent>"` 标记），
      供 reasoning_effort 断言）；
-   - `python3 supersonic_deploy/s2sql_mock.py 18001`（按问题关键词返回可出数的合法 S2SQL，
-     请求体日志 `/tmp/s2sql_mock_requests.log`，HTTP 主链路与 join 探测助理用它）；
+   - 仓库版 `scripts/e2e/fixtures/s2sql_mock.py 18001`（golden 精样回放版 mock：按
+     golden/llm-golden.json 逐字段回放 S2SQL 与 REWRITE_MULTI_TURN 多轮改写（恒等透传/非透传两种模式），
+     零真实 LLM；请求体日志 `/tmp/s2sql_mock_requests.log`，HTTP 主链路与 join 探测助理用它）；
    - 两个 mock 可用 `scripts/e2e/setup-env.sh mocks` 一键启动；
 3. join 探测夹具（「E2E join 探测数据集」+ 助理 6「E2E join 探测助手」+ 模型
    `e2e-s2sql-mock`，夹具模型在独立数据源 `e2e-join-mysql`＝容器 `supersonic-e2e-mysql`）

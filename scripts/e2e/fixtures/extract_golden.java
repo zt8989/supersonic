@@ -3,7 +3,7 @@ import java.nio.file.*;
 import java.util.*;
 
 /**
- * LLM golden 精样提取（环境无关，accept item 31）。
+ * LLM golden 精样提取（环境无关，accept item 31 + REWRITE_MULTI_TURN 覆盖）。
  *
  * 从共享夹具库提取 e2e 覆盖问法的每次 LLM 调用真实返回，生成 golden 精样 JSON
  * （scripts/e2e/fixtures/golden/llm-golden.json），供 s2sql_mock.py 回放与一致性校验：
@@ -11,6 +11,9 @@ import java.util.*;
  *   - SQL 三段（s2_chat_parse.parse_info.sqlInfo: parsedS2SQL / correctedS2SQL / querySQL）
  *   - 候选列表（parse_id / score / metrics / queryMode / dataSet）
  *   - 解析结果（query_state）
+ *   - REWRITE_MULTI_TURN 改写金样：同一 run 的原始问法（s2_chat_query.query_text）与
+ *     解析问法（s2_chat_parse.query_text，NL2SQLParser.rewriteMultiTurn 改写后的 queryText）
+ *     相等 → mode=identity（恒等透传）；不等 → mode=rewrite（非透传，rewritten=解析问法）。
  * 数据来源走 host 侧 FIXTURE_DB_*（与 grant_model_vis.java 同一套环境变量，envfix 体系）；
  * 问法清单为 e2e spec 固定常量（各环境一致）；精样内只含 SQL/文本，无任何环境 host/端口。
  *
@@ -38,10 +41,10 @@ public class extract_golden {
                 : env("GOLDEN_OUTPUT", "golden/llm-golden.json");
         try (Connection c = DriverManager.getConnection(url, user, pass)) {
             StringBuilder sb = new StringBuilder();
-            sb.append("{\n  \"version\": 1,\n");
-            sb.append("  \"_comment\": \"LLM golden 精样：e2e 覆盖问法的真实 LLM 返回（thinking/SQL 三段/候选/解析结果）。")
+            sb.append("{\n  \"version\": 2,\n");
+            sb.append("  \"_comment\": \"LLM golden 精样：e2e 覆盖问法的真实 LLM 返回（thinking/SQL 三段/候选/解析结果）+ REWRITE_MULTI_TURN 多轮改写金样（恒等透传/非透传）。")
               .append("由 scripts/e2e/fixtures/extract_golden.java 从夹具库提取；s2sql_mock.py 按 E2E_LLM_GOLDEN_FILE 回放；")
-              .append("golden-replay.spec.ts 做逐字段一致性校验。环境无关：不含任何 host/端口。\",\n");
+              .append("golden-replay.spec.ts 做逐字段一致性校验。环境无关：不含任何 host/端口。rewrites.mode=identity 表示改写为恒等透传（rewritten==question，夹具 prompt {{current_question}} 口径），mode=rewrite 表示非透传改写（rewritten 为解析后的完整问法，且必须命中 questions 金样以保证改写后 S2SQL 仍可零真实 LLM 回放）。\",\n");
             sb.append("  \"questions\": [\n");
             boolean firstQ = true;
             for (String q : QUESTIONS) {
@@ -98,11 +101,90 @@ public class extract_golden {
                 sb.append("    }");
                 System.out.println("OK: " + q + " candidates=" + cands.size());
             }
+            sb.append("\n  ]");
+            // ---- rewrites 段：REWRITE_MULTI_TURN 改写金样（恒等透传/非透传） ----
+            // 同一 run 内原始问法（s2_chat_query.query_text）与解析问法（s2_chat_parse.query_text）
+            // 相等 → identity（夹具 {{current_question}} 透传口径）；不等 → rewrite（非透传，
+            // rewritten=解析问法；回放侧要求其命中 questions 金样，保证改写后 S2SQL 仍零真实 LLM）。
+            // 提取不到的非透传契约金样从上一份 golden 保留合并：DB 无非透传 run 时提取只会产出
+            // identity，直接覆盖会丢失非透传回放覆盖（mock 的 rewrite 模式金样）。
+            List<String[]> rewrites = new ArrayList<>();
+            for (String q : QUESTIONS) {
+                String rewritten = latestParseQueryText(c, q);
+                if (rewritten == null) {
+                    System.out.println("SKIP rewrite (no parse rows): " + q);
+                    continue;
+                }
+                String mode = rewritten.equals(q) ? "identity" : "rewrite";
+                rewrites.add(new String[]{q, rewritten, mode});
+                System.out.println("OK rewrite: " + q + " -> " + mode);
+            }
+            Set<String> seen = new HashSet<>();
+            for (String[] r : rewrites) seen.add(r[0]);
+            for (String[] prev : previousRewriteGoldens(out)) {
+                if (seen.add(prev[0])) {
+                    rewrites.add(new String[]{prev[0], prev[1], "rewrite"});
+                    System.out.println("KEEP rewrite contract golden (from previous golden): " + prev[0]);
+                }
+            }
+            sb.append(",\n  \"rewrites\": [\n");
+            for (int i = 0; i < rewrites.size(); i++) {
+                String[] r = rewrites.get(i);
+                if (i > 0) sb.append(",\n");
+                sb.append("    { \"question\": ").append(qstr(r[0]))
+                  .append(", \"rewritten\": ").append(qstr(r[1]))
+                  .append(", \"mode\": \"").append(r[2]).append("\" }");
+            }
             sb.append("\n  ]\n}\n");
             Files.createDirectories(Paths.get(out).getParent());
             Files.writeString(Paths.get(out), sb.toString());
             System.out.println("written: " + out);
         }
+    }
+
+    /** 上一份 golden 中 mode=rewrite 的非透传契约金样（DB 无非透传 run 时提取不到，
+     *  保留以免回放侧失去非透传覆盖）；读不到/解析失败返回空列表（不阻塞提取）。 */
+    static List<String[]> previousRewriteGoldens(String out) {
+        List<String[]> kept = new ArrayList<>();
+        try {
+            String prev = Files.readString(Paths.get(out));
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                    "\\{\\s*\"question\":\\s*(\"(?:[^\"\\\\]|\\\\.)*\"),\\s*\"rewritten\":\\s*(\"(?:[^\"\\\\]|\\\\.)*\"),\\s*\"mode\":\\s*\"rewrite\"\\s*\\}")
+                    .matcher(prev);
+            while (m.find()) {
+                kept.add(new String[]{unqstr(m.group(1)), unqstr(m.group(2))});
+            }
+        } catch (Exception e) {
+            System.out.println("no previous golden to merge rewrites from: " + out);
+        }
+        return kept;
+    }
+
+    /** qstr 的逆运算：JSON 字符串字面量 → 原文。 */
+    static String unqstr(String s) {
+        String body = s.substring(1, s.length() - 1);
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < body.length(); i++) {
+            char ch = body.charAt(i);
+            if (ch == '\\' && i + 1 < body.length()) {
+                char n = body.charAt(++i);
+                switch (n) {
+                    case '"': b.append('"'); break;
+                    case '\\': b.append('\\'); break;
+                    case 'n': b.append('\n'); break;
+                    case 'r': b.append('\r'); break;
+                    case 't': b.append('\t'); break;
+                    case 'u':
+                        b.append((char) Integer.parseInt(body.substring(i + 1, i + 5), 16));
+                        i += 4;
+                        break;
+                    default: b.append(n);
+                }
+            } else {
+                b.append(ch);
+            }
+        }
+        return b.toString();
     }
 
     static String candJson(int parseId, String score, String qmode, String dsname,
@@ -147,6 +229,20 @@ public class extract_golden {
         ps.setString(1, q);
         ResultSet rs = ps.executeQuery();
         return rs.next() ? rs.getInt(1) : -1;
+    }
+
+    /** 最近一次 run 的解析问法（改写后的 queryText）：无 parse 行返回 null；
+     *  多 parse 行取最小 parse_id 对应行（与 questions 段同 run）。
+     *  run 以原始问法定位（s2_chat_query.query_text 在解析前落库，不受改写影响；
+     *  s2_chat_parse.query_text 是 rewriteMultiTurn 改写后的解析问法）。 */
+    static String latestParseQueryText(Connection c, String q) throws Exception {
+        PreparedStatement ps = c.prepareStatement(
+            "SELECT p.query_text FROM s2_chat_parse p WHERE p.question_id = (" +
+            "  SELECT max(question_id) FROM s2_chat_query WHERE query_text = ?) " +
+            "ORDER BY p.parse_id LIMIT 1");
+        ps.setString(1, q);
+        ResultSet rs = ps.executeQuery();
+        return rs.next() ? rs.getString(1) : null;
     }
 
     /** JSON 字符串字面量（含转义），null/空 → ""。 */
