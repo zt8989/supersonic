@@ -95,8 +95,11 @@ HTTP 级走实例 REST。目标实例地址用 `E2E_BASE_URL` 指定（默认 `h
    - `python3 scripts/e2e/fixtures/openai_mock.py 18081`（返回普通对话内容，
      请求体日志（系统临时目录下 `openai_mock_requests.log`，路径可用 E2E_THINK_MOCK_LOG 覆盖；off 档注入 `"reasoning_effort": "<absent>"` 标记），
      供 reasoning_effort 断言）；
-   - `python3 scripts/e2e/fixtures/s2sql_mock.py 18001`（golden 回放：优先按 `fixtures/golden/llm-golden.json` 问法逐字段回放，
-     未覆盖问法退关键词兜底；请求体日志（系统临时目录下 `s2sql_mock_requests.log`，路径可用 E2E_S2SQL_MOCK_LOG 覆盖，HTTP 主链路与 join 探测助理用它）；
+   - `python3 scripts/e2e/fixtures/s2sql_mock.py 18001`（golden 精样回放版 mock：优先按
+     `fixtures/golden/llm-golden.json` 问法逐字段回放 S2SQL 与 REWRITE_MULTI_TURN 多轮改写
+     （恒等透传/非透传两种模式），未覆盖问法退关键词兜底，零真实 LLM；
+     请求体日志（系统临时目录下 `s2sql_mock.py_requests.log`，路径可用 E2E_S2SQL_MOCK_LOG 覆盖，
+     HTTP 主链路与 join 探测助理用它）；
    - 两个 mock 可用 `scripts/e2e/setup-env.sh mocks` 一键启动；
 3. join 探测夹具（「E2E join 探测数据集」+ 助理 6「E2E join 探测助手」+ 模型
    `e2e-s2sql-mock`，夹具模型在独立数据源 `e2e-join-mysql`＝容器 `supersonic-e2e-mysql`）

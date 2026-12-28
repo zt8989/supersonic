@@ -20,7 +20,12 @@ profile 只写差异：环境变量 `E2E_ENV_FILE=<profile 覆盖层路径>`（e
                                → winbuddy 模型/数据集/助理5 → join 模型/数据集/助理6 → 可见性授权
 - `grant_model_vis.java`     —— 按名称前缀授权夹具模型（admin 空 → 非管理员丢指标列，Q1 0 行根因）
 - `s2sql_mock.py`            —— golden 精样回放版 mock LLM（读 golden/llm-golden.json 逐字段回放
-                               thinking/SQL，多候选按调用次序轮替；无 golden 匹配退关键词兜底）
+                               thinking/SQL，多候选按调用次序轮替；无 golden 匹配退关键词兜底）。
+                               另回放 REWRITE_MULTI_TURN 多轮改写调用点（golden rewrites 段）：
+                               dev 指令形态从 #Current Question: 提取当前问题，夹具 {{current_question}}
+                               形态整条 user 消息即问题；mode=identity 恒等透传、mode=rewrite 非透传改写（改写文
+                               必须命中 questions 金样）；未命中恒等透传兜底（绝不回显指令文本污染 queryText），
+                               多轮场景零真实 LLM 可跑
 - `extract_golden.java`      —— LLM golden 精样提取（FIXTURE_DB_* 环境变量，从 s2_chat_parse/
                                s2_chat_node 提取 thinking/SQL 三段/候选/解析结果，生成
                                golden/llm-golden.json，环境无关不含 host/端口）

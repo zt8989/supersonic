@@ -160,7 +160,8 @@ export const env = {
   s2sqlMockLog: optionalEnv("E2E_S2SQL_MOCK_LOG") ?? join(tmpdir(), "s2sql_mock_requests.log"),
   thinkMockLog: optionalEnv("E2E_THINK_MOCK_LOG") ?? join(tmpdir(), "openai_mock_requests.log"),
   /** golden 精样文件（LLM 真实返回固化，extract_golden.java 生成、s2sql_mock.py 回放、
-   *  golden-replay.spec.ts 逐字段校验；缺省随仓库 fixtures/golden/llm-golden.json）。 */
+   *  golden-replay.spec.ts 逐字段校验；含 questions（S2SQL）与 rewrites（REWRITE_MULTI_TURN 改写：
+   *  identity 恒等透传 / rewrite 非透传）；缺省随仓库 fixtures/golden/llm-golden.json）。 */
   goldenFile: optionalEnv("E2E_LLM_GOLDEN_FILE")
     ?? resolve(PROJECT_DIR, "fixtures", "golden", "llm-golden.json"),
   /** mock 事件条件等待超时上限（毫秒；事件到达即返回，仅超时时报因）。默认 120s。 */

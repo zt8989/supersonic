@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "_comment": "LLM golden 精样：e2e 覆盖问法的真实 LLM 返回（thinking/SQL 三段/候选/解析结果）。由 scripts/e2e/fixtures/extract_golden.java 从夹具库提取；s2sql_mock.py 按 E2E_LLM_GOLDEN_FILE 回放；golden-replay.spec.ts 做逐字段一致性校验。环境无关：不含任何 host/端口。",
+  "version": 2,
+  "_comment": "LLM golden 精样：e2e 覆盖问法的真实 LLM 返回（thinking/SQL 三段/候选/解析结果）+ REWRITE_MULTI_TURN 多轮改写金样（恒等透传/非透传）。由 scripts/e2e/fixtures/extract_golden.java 从夹具库提取；s2sql_mock.py 按 E2E_LLM_GOLDEN_FILE 回放；golden-replay.spec.ts 做逐字段一致性校验。环境无关：不含任何 host/端口。rewrites.mode=identity 表示改写为恒等透传（rewritten==question，夹具 prompt {{current_question}} 口径），mode=rewrite 表示非透传改写（rewritten 为解析后的完整问法，且必须命中 questions 金样以保证改写后 S2SQL 仍可零真实 LLM 回放）。",
   "questions": [
     {
       "question": "哪位用户的消息最多?",
@@ -66,5 +66,15 @@
         { "parseId": 1, "score": 25.0, "queryMode": "LLM_S2SQL", "dataSet": "E2E 艺人信息数据集", "metrics": [ ], "sqlInfo": { "parsedS2SQL": "SELECT 艺人, SUM(粉丝数) FROM `E2E 艺人信息数据集` GROUP BY 艺人 LIMIT 200 OFFSET 0", "correctedS2SQL": "SELECT 艺人, SUM(粉丝数) FROM `E2E 艺人信息数据集` GROUP BY 艺人 LIMIT 200 OFFSET 0", "querySQL": "WITH t_1 AS (SELECT artist_name, fan_count FROM e2e_artist) SELECT artist_name, SUM(fan_count) FROM t_1 GROUP BY artist_name LIMIT 200 OFFSET 0" } }
       ]
     }
+  ],
+  "rewrites": [
+    { "question": "哪位用户的消息最多?", "rewritten": "哪位用户的消息最多?", "mode": "identity" },
+    { "question": "最近7天每天有多少会话？", "rewritten": "最近7天每天有多少会话？", "mode": "identity" },
+    { "question": "各公司名称的探测金额是多少", "rewritten": "各公司名称的探测金额是多少", "mode": "identity" },
+    { "question": "超音数总数是多少", "rewritten": "超音数总数是多少", "mode": "identity" },
+    { "question": "各公司名称的探测金额对比如何", "rewritten": "各公司名称的探测金额对比如何", "mode": "identity" },
+    { "question": "最近一天各用户消息条数是多少", "rewritten": "最近一天各用户消息条数是多少", "mode": "identity" },
+    { "question": "那对比呢", "rewritten": "各公司名称的探测金额对比如何", "mode": "rewrite" },
+    { "question": "那最近7天的会话数变化呢", "rewritten": "最近7天每天有多少会话？", "mode": "rewrite" }
   ]
 }
