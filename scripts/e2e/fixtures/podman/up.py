@@ -3,12 +3,15 @@
 
 用法：python up.py [--timeout 600]
   - SUPERSONIC_JWT_SECRET 自动从同目录 compose.env 读取
-  - 端口：webapp 19080（http://localhost:19080），pg 15432
+  - 端口：webapp 网关 E2E_APP_HOST_PORT（缺省 19080，与 podman-compose.yml 注入口径一致）、pg 15432
 """
 import argparse, json, os, subprocess, sys, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BASE = "http://localhost:19080"
+# 环境无关（item 9）：网关地址不再写死 19080——优先 PODMAN_GATEWAY_URL，
+# 其次按 PODMAN_GATEWAY_PORT 拼装，与 webapp-proxy.py 的注入口径一致
+BASE = os.environ.get("PODMAN_GATEWAY_URL") or (
+    f"http://localhost:{os.environ.get('PODMAN_GATEWAY_PORT', '19080')}")
 
 
 def load_jwt():

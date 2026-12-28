@@ -374,7 +374,8 @@ test.describe.serial("思考强度 E2E", () => {
 });
 
 test.afterAll(async () => {
-  // 兜底清理：无论前面是否失败，都按名称前缀删除本次与历史残留的测试助理与模型
+  // 兜底清理：无论前面是否失败，都按名称前缀删除本次与历史残留的测试助理与模型；
+  // 实例地址统一走 env.baseUrl（分层配置，环境无关——不写死 9080 回落）
   const state = JSON.parse(readFileSync(STORAGE_STATE_PATH, "utf8"));
   const token =
     state.origins
@@ -383,7 +384,7 @@ test.afterAll(async () => {
   if (!token) {
     return;
   }
-  const base = process.env.E2E_BASE_URL || "http://localhost:9080";
+  const base = env.baseUrl;
   const call = async (method: string, path: string) => {
     await fetch(`${base}${path}`, {
       method,

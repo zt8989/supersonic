@@ -83,8 +83,11 @@ def resolve_pg_jar() -> str:
     patterns = [
         os.path.expanduser("~/s2-*/lib/postgresql-*.jar"),
         os.path.expanduser("~/supersonic-deploy/supersonic-standalone*/lib/postgresql-*.jar"),
-        os.path.expandvars(r"%USERPROFILE%\Documents\workspace\supersonic_deploy"
-                           r"\release\supersonic-standalone-1.0.0-SNAPSHOT\lib\postgresql-*.jar"),
+        # 环境无关（item 9）：SUPERSONIC_DEPLOY_DIR 优先（与 setup-env.sh/webapp-proxy.py 同一约定），
+        # 再退 ~/Documents 部署目录约定（expanduser 跨平台，不再用 %USERPROFILE% Windows 展开式）
+        os.path.join(os.environ.get("SUPERSONIC_DEPLOY_DIR", os.path.expanduser(
+            os.path.join("~", "Documents", "workspace", "supersonic_deploy"))),
+            "release", "supersonic-standalone-1.0.0-SNAPSHOT", "lib", "postgresql-*.jar"),
     ]
     for pat in patterns:
         hits = sorted(glob.glob(pat))

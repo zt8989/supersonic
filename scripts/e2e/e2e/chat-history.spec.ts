@@ -43,21 +43,22 @@ test.beforeAll(async ({ browser }) => {
 
 test.describe.configure({ mode: "serial" });
 
-test("提问出图 → 刷新 → 历史卡片完整重建 A2UI surface", async ({ browser }) => {
+test("提问出图 → 刷新 → 历史卡片完整重建 A2UI surface", async ({ browser }, testInfo) => {
   const p = await browser.newPage();
   await openChatPage(p, Number(process.env.E2E_AG_UI_AGENT_ID ?? env.agentId ?? 6));
   const input = chatInput(p);
   await startNewConversation(p);
   await askQuestion(p, input, QUESTION);
   await waitForAnswerCard(p);
-  await p.screenshot({ path: "/tmp/e2e-history-before-refresh.png", fullPage: true });
+  // 环境无关（item 9）：截图落用例输出目录（testInfo.outputPath），不写 /tmp 平台路径
+  await p.screenshot({ path: testInfo.outputPath("history-before-refresh.png"), fullPage: true });
 
   await p.reload();
   const input2 = chatInput(p);
   await input2.waitFor({ state: "visible", timeout: 30_000 });
   // 条件等待（原固定 sleep 5s）：A2UI surface 重建完成后再截图
   await expect(p.locator(".a2ui-renderer").first()).toBeVisible({ timeout: 30_000 });
-  await p.screenshot({ path: "/tmp/e2e-history-after-refresh.png", fullPage: true });
+  await p.screenshot({ path: testInfo.outputPath("history-after-refresh.png"), fullPage: true });
 
   // 不再出现「数据查询失败」
   await expect(p.getByText("数据查询失败")).toHaveCount(0);
@@ -83,7 +84,7 @@ test("提问出图 → 刷新 → 历史卡片完整重建 A2UI surface", async 
   await p.close();
 });
 
-test("失败 run 刷新后显示真实原因", async ({ browser }) => {
+test("失败 run 刷新后显示真实原因", async ({ browser }, testInfo) => {
   const baseUrl = env.baseUrl;
   const token = await apiToken(baseUrl);
   const authHeaders = { Authorization: `Bearer ${token}` };
@@ -153,7 +154,7 @@ test("失败 run 刷新后显示真实原因", async ({ browser }) => {
     // 刷新：历史项按 FAILED 终态展示真实原因（条件等待，原固定 sleep 3s）
     await p.reload();
     await chatInput(p).waitFor({ state: "visible", timeout: 30_000 });
-    await p.screenshot({ path: "/tmp/e2e-failed-run-after-refresh.png", fullPage: true });
+    await p.screenshot({ path: testInfo.outputPath("failed-run-after-refresh.png"), fullPage: true });
     await expect(p.getByText("数据库繁忙")).toHaveCount(0);
     await expect(
       p.getByText(/解析过程发生异常|失败|错误/i).first(),

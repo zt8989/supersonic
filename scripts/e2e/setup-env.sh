@@ -10,6 +10,10 @@ set -euo pipefail
 
 DEPLOY_DIR="${SUPERSONIC_DEPLOY_DIR:-$HOME/Documents/workspace/supersonic_deploy}"
 ACTION="${1:-all}"
+# 环境无关（item 9）：mock 端口/日志路径可注入，缺省保持历史约定值（与 .env.e2e.example 同口径）
+OPENAI_MOCK_PORT="${E2E_OPENAI_MOCK_PORT:-18081}"
+S2SQL_MOCK_PORT="${E2E_S2SQL_MOCK_PORT:-18001}"
+RUN_LOG_DIR="${E2E_RUN_LOG_DIR:-${TMPDIR:-/tmp}}"
 # 夹具库容器就绪等待参数（环境无关，item 5：固定 sleep 条件化）
 MYSQL_READY_TIMEOUT_S="${MYSQL_READY_TIMEOUT_S:-120}"
 MYSQL_READY_POLL_INTERVAL_S="${MYSQL_READY_POLL_INTERVAL_S:-3}"
@@ -17,18 +21,20 @@ MYSQL_READY_POLL_INTERVAL_S="${MYSQL_READY_POLL_INTERVAL_S:-3}"
 REPO_FIXTURES_DIR="$(cd "$(dirname "$0")/fixtures" && pwd)"
 
 start_mocks() {
-  if ! lsof -iTCP:18081 -sTCP:LISTEN >/dev/null 2>&1; then
-    nohup python3 "$DEPLOY_DIR/openai_mock.py" 18081 >/tmp/openai_mock_18081.log 2>&1 &
-    echo "openai_mock.py started on 18081"
+  if ! (echo >/dev/tcp/127.0.0.1/$OPENAI_MOCK_PORT) >/dev/null 2>&1; then
+    nohup python3 "$DEPLOY_DIR/openai_mock.py" "$OPENAI_MOCK_PORT" \
+      >"$RUN_LOG_DIR/openai_mock_$OPENAI_MOCK_PORT.log" 2>&1 &
+    echo "openai_mock.py started on $OPENAI_MOCK_PORT"
   else
-    echo "openai_mock.py already listening on 18081"
+    echo "openai_mock.py already listening on $OPENAI_MOCK_PORT"
   fi
-  if ! lsof -iTCP:18001 -sTCP:LISTEN >/dev/null 2>&1; then
+  if ! (echo >/dev/tcp/127.0.0.1/$S2SQL_MOCK_PORT) >/dev/null 2>&1; then
     # golden 回放版 mock（随仓库，读 fixtures/golden/llm-golden.json），不再依赖部署目录副本
-    nohup python3 "$REPO_FIXTURES_DIR/s2sql_mock.py" 18001 >/tmp/s2sql_mock_18001.log 2>&1 &
-    echo "s2sql_mock.py (golden replay) started on 18001"
+    nohup python3 "$REPO_FIXTURES_DIR/s2sql_mock.py" "$S2SQL_MOCK_PORT" \
+      >"$RUN_LOG_DIR/s2sql_mock_$S2SQL_MOCK_PORT.log" 2>&1 &
+    echo "s2sql_mock.py (golden replay) started on $S2SQL_MOCK_PORT"
   else
-    echo "s2sql_mock.py already listening on 18001"
+    echo "s2sql_mock.py already listening on $S2SQL_MOCK_PORT"
   fi
 }
 

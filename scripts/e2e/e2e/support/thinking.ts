@@ -12,7 +12,7 @@ import { env } from "./env";
 
 type Scope = Locator | Page;
 
-/** openai_mock.py 的请求日志（路径经 env.ts 参数化，缺省 /tmp/openai_mock_requests.log）。 */
+/** openai_mock.py 的请求日志（路径经 env.ts 参数化，缺省系统临时目录下 openai_mock_requests.log）。 */
 export const MOCK_LOG = env.thinkMockLog;
 
 /** openai_mock.py 监听地址（经 env.ts 参数化：容器部署缺省 host.docker.internal，原生部署显式配 127.0.0.1；

@@ -9,7 +9,7 @@
 import argparse, json, os, urllib.request, urllib.error
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--base", default="http://localhost:9080")
+parser.add_argument("--base", default=os.environ.get("E2E_BASE_URL", "http://localhost:9080"))
 args = parser.parse_args()
 BASE = args.base.rstrip("/")
 

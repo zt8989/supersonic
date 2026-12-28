@@ -19,7 +19,8 @@
  *   E2E_Q1_MIN_COUNT     可选。Q1 期望的最小消息数（默认 410，数据只增不减）
  */
 import { existsSync, readFileSync } from "node:fs";
-import { delimiter, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 
 /** scripts/e2e 目录（本文件位于 scripts/e2e/e2e/support/）。 */
 export const PROJECT_DIR = resolve(__dirname, "..", "..");
@@ -142,9 +143,10 @@ export const env = {
    */
   s2sqlMockBaseUrl: (optionalEnv("E2E_S2SQL_MOCK_BASE_URL") ?? "http://host.docker.internal:18001/v1").replace(/\/+$/, ""),
   thinkMockBaseUrl: (optionalEnv("E2E_THINK_MOCK_BASE_URL") ?? "http://host.docker.internal:18081/v1").replace(/\/+$/, ""),
-  /** 两个 mock 的请求日志路径（openai_mock.py / s2sql_mock.py 写、用例读断言）。 */
-  s2sqlMockLog: optionalEnv("E2E_S2SQL_MOCK_LOG") ?? "/tmp/s2sql_mock_requests.log",
-  thinkMockLog: optionalEnv("E2E_THINK_MOCK_LOG") ?? "/tmp/openai_mock_requests.log",
+  /** 两个 mock 的请求日志路径（openai_mock.py / log_proxy.py / s2sql_mock.py 写、用例读断言）。
+   *  环境无关（item 9）：缺省落系统临时目录（与 log_proxy.py 同口径，跨平台一致），可用 env 文件/进程环境覆盖。 */
+  s2sqlMockLog: optionalEnv("E2E_S2SQL_MOCK_LOG") ?? join(tmpdir(), "s2sql_mock_requests.log"),
+  thinkMockLog: optionalEnv("E2E_THINK_MOCK_LOG") ?? join(tmpdir(), "openai_mock_requests.log"),
   /** golden 精样文件（LLM 真实返回固化，extract_golden.java 生成、s2sql_mock.py 回放、
    *  golden-replay.spec.ts 逐字段校验；缺省随仓库 fixtures/golden/llm-golden.json）。 */
   goldenFile: optionalEnv("E2E_LLM_GOLDEN_FILE")
