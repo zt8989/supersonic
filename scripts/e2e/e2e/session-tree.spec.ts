@@ -75,6 +75,69 @@ async function latestQueryId(baseUrl: string, token: string, chatId: number): Pr
   return list[0].questionId;
 }
 
+/**
+ * 夹具自检明细（② 快败时的归因证据）：直连夹具 mock 连发两次同问法，看是否交替返回两条 S2SQL
+ * （s2sql_mock.py 对含「对比」的问法按调用次数在 _SQL_A/_SQL_B 间轮替）；并携带树摘要，
+ * 供报告附件 fixture-selfcheck.json 与错误清单引用。仅在失败路径调用，不影响正常用例的轮替奇偶。
+ */
+async function fixtureSelfCheck(tree: TreeSummary, branchCount: number) {
+  const probe: {
+    mockReachable: boolean;
+    mockAlternates?: boolean;
+    mockSqls?: string[];
+    error?: string;
+  } = { mockReachable: false };
+  const PROMPT_TAIL =
+    '\nYou must answer strictly in the following JSON format: '
+    + '{"thought": (thought or remarks to tell users about the sql, make it short.; type: string),'
+    + '\n"sql": (sql to generate; type: string)\n'
+    + "}";
+  try {
+    const sqls: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const resp = await fetch(`${env.s2sqlMockBaseUrl}/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "s2sql-mock",
+          messages: [{
+            role: "user",
+            content: `#Query: Question:${QUESTION},Schema:数据集\n${PROMPT_TAIL}`,
+          }],
+        }),
+      });
+      const body = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      sqls.push(String(JSON.parse(body.choices?.[0]?.message?.content ?? "{}").sql ?? "<无 sql>"));
+    }
+    probe.mockReachable = true;
+    probe.mockAlternates = sqls[0] !== sqls[1];
+    probe.mockSqls = sqls;
+  } catch (err) {
+    probe.error = String(err);
+  }
+  return {
+    question: QUESTION,
+    chatId,
+    branchCount,
+    nodeCount: tree.nodeCount,
+    forkPointCount: (tree.forkPoints ?? []).length,
+    candidateForkFound: (tree.forkPoints ?? []).some((fork) =>
+      ((fork.branches as Array<Record<string, unknown>>) ?? []).some(
+        (b) => (b as { candidateId?: unknown }).candidateId !== undefined,
+      ),
+    ),
+    agentId: Number(process.env.E2E_AG_UI_AGENT_ID ?? env.agentId ?? 6),
+    s2sqlMockBaseUrl: env.s2sqlMockBaseUrl,
+    probe,
+    checklist: [
+      `夹具 mock 对「对比」问法交替返回两条 S2SQL（${env.s2sqlMockBaseUrl}）`,
+      "s2.parser.self-consistency.number>=2（fixtures/align_instance_db_config.java 幂等对齐）",
+      "助理绑夹具 mock 模型（fixtures/build_join_fixtures.py 幂等重建）",
+      "E2E_TREE_QUESTION 覆盖问法时同样能产出 >=2 候选",
+    ],
+  };
+}
+
 let page: Page;
 let token: string;
 let chatId: number;
@@ -113,7 +176,7 @@ test("① 提问出图 → 刷新重建完整卡片（从树重建）", async ({
   await expect(page.getByText("数据查询", { exact: true })).toBeVisible({ timeout: 30_000 });
 });
 
-test("② 多候选：tree 返回 ≥2 分支；切候选后旧分支保留", async () => {
+test("② 多候选：tree 返回 ≥2 分支；切候选后旧分支保留", async ({}, testInfo) => {
   const queryId = await latestQueryId(env.baseUrl, token, chatId);
   let tree = await apiGet<TreeSummary>(env.baseUrl, token, `/api/chat/session/${chatId}/tree`);
   const beforeCount = tree.nodeCount ?? 0;
@@ -127,6 +190,26 @@ test("② 多候选：tree 返回 ≥2 分支；切候选后旧分支保留", as
   const branchCount = candidateFork
     ? ((candidateFork.branches as Array<Record<string, unknown>>) ?? []).length
     : 0;
+  if (branchCount < 2) {
+    // 快败自检（Round C 复盘 item 4）：夹具产出 <2 候选时立即失败并给出夹具自检信息，
+    // 不进入重试循环（LLM 只给 1 候选是夹具问题，重跑只会重复烧时间——Round C ② 连坐
+    // 跳过 ③④⑤ ×2 尝试）。探针：直连夹具 mock 连发两次同问法，看是否交替返回两条 S2SQL
+    const selfCheck = await fixtureSelfCheck(tree, branchCount);
+    await testInfo.attach("fixture-selfcheck.json", {
+      body: JSON.stringify(selfCheck, null, 2),
+      contentType: "application/json",
+    });
+    throw new Error(
+      `[夹具自检] 候选分支数=${branchCount}（需 >=2），快败不重试。检查清单：\n` +
+        `1) 夹具 mock（E2E_S2SQL_MOCK_BASE_URL=${env.s2sqlMockBaseUrl}）对含「对比」问法应交替返回两条 S2SQL：` +
+        `探针结果 mockReachable=${selfCheck.probe.mockReachable}，mockAlternates=${selfCheck.probe.mockAlternates}` +
+        `${selfCheck.probe.error ? `，探针异常=${selfCheck.probe.error}` : ""}；\n` +
+        `2) 实例配置 s2.parser.self-consistency.number>=2 是否已对齐：跑 fixtures/align_instance_db_config.java（幂等）；\n` +
+        `3) 助理（E2E_AG_UI_AGENT_ID）是否绑夹具 mock 模型：跑 fixtures/build_join_fixtures.py（幂等）；\n` +
+        `4) 若用 E2E_TREE_QUESTION 覆盖问法，替换问法在当前夹具下同样要能产出 >=2 候选。\n` +
+        `明细（树摘要/mock 探针 SQL/配置指针）见附件 fixture-selfcheck.json`,
+    );
+  }
   expect(
     branchCount,
     `候选分支数=${branchCount}（需 >=2；前提：夹具 mock 对「对比」问法交替返回两条 S2SQL 且 ` +
