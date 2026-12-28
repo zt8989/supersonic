@@ -185,3 +185,18 @@ E2E_BASE_URL=http://localhost:9081 node scripts/e2e/http-main-chain.mjs
 - 助理 `enableFeedback=1` 且产生多个候选时，解析结果不落库，流式自动执行 top-1 会因
   找不到 parseInfo 而 500（NPE）。e2e 依赖的助理一律 `enableFeedback=0`
   （winbuddy 助理历史上被人工建模时改为 1，已改回 0）。
+
+## 8. 金样库与 manifest（item 3：llm/golden 两套格式归并）
+
+金样统一在 `fixtures/golden/manifest.json` 登记管理，每条金样 = 指纹+全文+元数据三元组：
+
+- `kind=llm-golden`：LLM 真实返回精样（`llm-golden.json`，extract_golden.java 提取、
+  s2sql_mock.py 回放、golden-replay.spec.ts 逐字段校验）；
+- `kind=agui-sse`：AG-UI SSE 全事件流金样（事件序契约固化物）。首个新事件序金样为
+  `sse/dump-stream-c1.sse`（Round C 容器化终验抓样，含 REASONING_* 思考块 + a2ui 三节点
+  workflow 分期）；事件序漂移的旧抓样（`agui-stream-sample-sse*.txt`）标记 `status=retired`
+  并写 retiredReason/supersededBy，不删除（考古用）。
+
+入库/换样流程：改了金样全文 → 同步更新 manifest 指纹（sha256，换行归一 LF）→
+`npm run golden:validate`（即 validate-golden-manifest.mjs，纯文件系统校验：指纹一致性、
+结构完整性、active 金样不得含 host/端口/协议串、retired 条目必须有淘汰原因）全绿后才可合入。
