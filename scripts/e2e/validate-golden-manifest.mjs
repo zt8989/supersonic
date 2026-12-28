@@ -137,18 +137,32 @@ for (const entry of entries) {
     // 一律扫描全部 data: 行，逐行尝试解析
     const dataLines = text.split(/\r?\n/)
       .filter((l) => l.trimStart().startsWith("data:"));
-    let firstType;
+    const eventTypes = [];
     let hasTerminal = false;
     for (const line of dataLines) {
       try {
         const ev = JSON.parse(line.slice(line.indexOf(":") + 1).trim());
-        firstType ??= ev.type;
+        if (typeof ev.type === "string") eventTypes.push(ev.type);
         if (ev.type === "RUN_FINISHED" || ev.type === "RUN_ERROR") hasTerminal = true;
       } catch { /* 跳过坏帧 */ }
     }
+    const firstType = eventTypes[0];
     record(firstType === "RUN_STARTED" && hasTerminal,
       `${label}：agui-sse 事件流完整（RUN_STARTED 起，FINISHED/ERROR 终）`,
       `首帧=${firstType ?? "<无事件帧>"}，终态帧=${hasTerminal ? "有" : "无"}`);
+    // 复审 MEDIUM-a：eventSequence 必须与文件实际事件序列逐事件一致（含连续重复帧，不折叠），
+    // 事件数相等——防止 manifest 声称的事件序与金样全文漂移
+    const actualSequence = eventTypes.join(">");
+    if (entry.meta?.eventSequence) {
+      const claimedCount = String(entry.meta.eventSequence).split(">").length;
+      record(
+        actualSequence === entry.meta.eventSequence,
+        `${label}：eventSequence 与文件实际事件序列逐事件一致（${eventTypes.length} 事件）`,
+        actualSequence === entry.meta.eventSequence
+          ? ""
+          : `manifest 声称 ${claimedCount} 事件，文件实际 ${eventTypes.length}（连续重复帧不得折叠；若为契约变更请重新从全文生成 manifest）`,
+      );
+    }
   }
 }
 

@@ -7,12 +7,17 @@
       "kind": "llm-golden",
       "format": "llm-json-v1",
       "status": "active",
-      "content": { "file": "llm-golden.json" },
+      "content": {
+        "file": "llm-golden.json"
+      },
       "fingerprint": "sha256:a348c0ffcae2bf516ac2ec70e170b3b009dcf7c682e7e6dcb6d25299e33105e3",
       "meta": {
         "description": "LLM 真实返回精样（thinking 文本 / SQL 三段 / 候选 / 解析结果），extract_golden.java 从夹具库提取",
         "generator": "scripts/e2e/fixtures/extract_golden.java",
-        "consumers": ["fixtures/s2sql_mock.py（按 E2E_LLM_GOLDEN_FILE 回放）", "e2e/golden-replay.spec.ts（逐字段一致性校验）"],
+        "consumers": [
+          "fixtures/s2sql_mock.py（按 E2E_LLM_GOLDEN_FILE 回放）",
+          "e2e/golden-replay.spec.ts（逐字段一致性校验）"
+        ],
         "capturedAt": "2026-12-27",
         "environmentAgnostic": true
       }
@@ -22,15 +27,18 @@
       "kind": "agui-sse",
       "format": "agui-sse-v1",
       "status": "active",
-      "content": { "file": "sse/dump-stream-c1.sse" },
+      "content": {
+        "file": "sse/dump-stream-c1.sse"
+      },
       "fingerprint": "sha256:224857eab7202e05c54807188c7719af2dffb7ff68c5ce4f102015759813d548",
       "meta": {
         "description": "Round C 首个新事件序 SSE 金样（REASONING_* 思考块 + a2ui v1.0 三节点 workflow 分期下发 + RESULT 终态组件表）",
         "question": "CSV 导出各公司名称的探测金额（e2e-dumpcsv 用例）",
-        "eventSequence": "RUN_STARTED>REASONING_START>REASONING_MESSAGE_START>REASONING_MESSAGE_END>REASONING_END>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>CUSTOM>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>CUSTOM>STATE_SNAPSHOT>TOOL_CALL_START>TOOL_CALL_ARGS>CUSTOM>TOOL_CALL_END>TOOL_CALL_RESULT>CUSTOM>STATE_DELTA>CUSTOM>RUN_FINISHED",
+        "eventSequence": "RUN_STARTED>REASONING_START>REASONING_MESSAGE_START>REASONING_MESSAGE_END>REASONING_END>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>CUSTOM>CUSTOM>CUSTOM>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>CUSTOM>CUSTOM>STATE_SNAPSHOT>TOOL_CALL_START>TOOL_CALL_ARGS>CUSTOM>CUSTOM>TOOL_CALL_END>TOOL_CALL_RESULT>CUSTOM>CUSTOM>STATE_DELTA>CUSTOM>CUSTOM>RUN_FINISHED",
         "source": "Round C 容器化终验 logs/dump-stream-c1.sse（runId=e2e-dumpcsv-c1，threadId=51）",
         "capturedAt": "2026-12-28",
-        "environmentAgnostic": true
+        "environmentAgnostic": true,
+        "eventCount": 38
       }
     },
     {
@@ -38,7 +46,9 @@
       "kind": "agui-sse",
       "format": "agui-sse-v0",
       "status": "retired",
-      "content": { "file": "../../agui-stream-sample-sse.txt" },
+      "content": {
+        "file": "../../agui-stream-sample-sse.txt"
+      },
       "fingerprint": "sha256:e60721bad6c830de0139ae3aaa3e06617e53e26d7177f8ecca445a365ab74dfe",
       "meta": {
         "description": "早期 LLM 路径 SSE 抓样（无 REASONING_* 事件、a2ui 分期批次与现行为不一致）",
@@ -52,7 +62,9 @@
       "kind": "agui-sse",
       "format": "agui-sse-v0",
       "status": "retired",
-      "content": { "file": "../../agui-stream-sample-sse-rule-path.txt" },
+      "content": {
+        "file": "../../agui-stream-sample-sse-rule-path.txt"
+      },
       "fingerprint": "sha256:f75f0cc45a3bcf18dd92591bf4b34303f9889388a3314fb32a9b7006ef82e411",
       "meta": {
         "description": "早期规则路径（disableLLM）SSE 抓样",
