@@ -15,7 +15,7 @@
 |---|------|------|--------|
 | 1 | `packages/supersonic-fe/config/defaultSettings.ts` | `//at.alicdn.com/t/c/font_4120566_x5c4www9bqm.js` | supersonic-fe 布局/菜单图标（ProLayout `iconfontUrl` + `src/components/IconFont`） |
 | 2 | `packages/chat-sdk/src/components/IconFont/index.tsx` | `//at.alicdn.com/t/c/font_4120566_7rwv3aw6wep.js` | chat-sdk 全部聊天组件图标（经 umi alias 打进 supersonic-fe bundle） |
-| 3 | npm 依赖 `supersonic-insights-flow-components@1.4.9` 的 `dist/icon-font/index.js` | `//at.alicdn.com/t/c/font_3201979_ngs9la147e.js` | Insights 页 TagGraph/头像等三方组件图标（随包打进 bundle） |
+| 3 | npm 依赖 `supersonic-insights-flow-components@1.4.9` 的 `dist/icon-font/index.js` | `//at.alicdn.com/t/c/font_3201979_ngs9la147e.js` | Insights 页 TagGraph/头像等三方组件图标（已用 pnpm patch 改为随 ICONFONT_MODE 切换，见下） |
 
 index.html 模板、`public/scripts/loading.js`、css（@import/@font-face）均无 at.alicdn.com 引用。
 
@@ -32,17 +32,18 @@ set ICONFONT_MODE=online && node scripts/build-webapp.mjs prod   # Windows cmd
 ICONFONT_MODE=online node scripts/build-webapp.mjs prod          # Linux/macOS
 ```
 
-- 取值：`ICONFONT_MODE=online` → CDN；**其余一切取值（含不设置）→ offline**。
-- 实现（三层）：
+- 取值：`ICONFONT_MODE=online` → 三处全部引用 CDN；**其余一切取值（含不设置）→ offline** → 三处全部引用本地资源。两种模式产物口径与本文档一致。
+- 实现（四层）：
   1. `config/defaultSettings.ts` 与 `chat-sdk/src/components/IconFont/index.tsx` 按 umi `define`
      注入的 `process.env.ICONFONT_MODE`（构建期常量）在两个常量 URL 间二选一；
-  2. offline 时 `scripts/build-webapp.mjs` 在 umi 构建后调用 `scripts/strip-iconfont-cdn.mjs`，
-     把产物里「未选中分支」残留的 CDN 死字符串原位改写为本地路径并自检（esbuild/terser 对跨变量
-     常量不折叠，不改写的话死分支字符串会留在产物文本里）；
-  3. 第三方包 `supersonic-insights-flow-components` 的硬编码 CDN 通过 pnpm patch
-     （`patches/supersonic-insights-flow-components@1.4.9.patch`，见 `package.json` 的
-     `pnpm.patchedDependencies`）改为同规则的本地路径；online 模式下 strip 步骤跳过，patch 的
-     死分支 CDN 字符串按原样保留（原 URL 字符串改写仅发生在 offline 清理步骤）。
+  2. 第三方包 `supersonic-insights-flow-components` 的硬编码 CDN 通过 pnpm patch v3
+     （`patches/supersonic-insights-flow-components@1.4.9.patch`，`package.json` 的
+     `pnpm.patchedDependencies`）改为同一个构建期常量三元：offline→本地路径，online→原 CDN；
+     define 直接内联进比较表达式，esbuild 同表达式字面量折叠后产物只含选中分支的 URL；
+  3. offline 时 `scripts/build-webapp.mjs` 在 umi 构建后调用 `scripts/strip-iconfont-cdn.mjs`
+     兼底：把产物里可能残留的「未选中分支」CDN 死字符串（如 defaultSettings 里经变量展开
+     未被折叠的三元）原位改写为本地路径并自检；online 跳过该步，CDN 引用按原样保留；
+  4. offline 的 strip 后自检：产物 grep `at.alicdn.com` 必须 0 命中，否则构建失败。
 - 本地路径为 `/webapp/icons/iconfont/<file>`，与 `publicPath`（`/webapp/`，见 `defaultSettings.ts`）一致。
 
 ## 本地化资产
@@ -53,7 +54,7 @@ ICONFONT_MODE=online node scripts/build-webapp.mjs prod          # Linux/macOS
 |------|------|--------|
 | `font_4120566_x5c4www9bqm.js` | `//at.alicdn.com/t/c/font_4120566_x5c4www9bqm.js` | supersonic-fe 菜单/布局图标 |
 | `font_4120566_7rwv3aw6wep.js` | `//at.alicdn.com/t/c/font_4120566_7rwv3aw6wep.js` | chat-sdk 聊天组件图标 |
-| `font_3201979_ngs9la147e.js` | `//at.alicdn.com/t/c/font_3201979_ngs9la147e.js` | insights 三方组件图标（patch 后指向此文件） |
+| `font_3201979_ngs9la147e.js` | `//at.alicdn.com/t/c/font_3201979_ngs9la147e.js` | insights 三方组件图标（pnpm patch v3：offline→此文件，online→CDN） |
 
 重新下载/更新（需能访问 at.alicdn.com 的网络）：
 
@@ -84,6 +85,18 @@ grep -rlo "at.alicdn.com/t/c/font_4120566_x5c4www9bqm.js" packages/supersonic-fe
 
 产物目录 `packages/supersonic-fe/supersonic-webapp/`（`RUN_TYPE=local`；非 local 为 `dist/`）。
 构建链自带 `verify-bundle.mjs`（chat-sdk 源码新鲜度 7 项校验）。
+
+## 9080 镜像构建与 USB 增量包约束
+
+- `docker/Dockerfile.standalone`（9080 standalone 全链路镜像）已在 fe-deps 层拷贝
+  `webapp/patches/` 并带 `--config.strict-store-pkg-content-check=false`，容器内
+  `pnpm install` 可直接应用 pnpm patch，不会因缺补丁或 path-to-regexp 内容校验失败。
+- USB 增量包（`apply-incremental.sh` 语义）**基线唯一**：只能从原版 528 文件基线 zip
+  （`supersonic-backup-20261221/supersonic-standalone-1.0.0-SNAPSHOT.zip`）起叠，或改用
+  全量包；**从任意中间态再叠加增量不收敛、不受支持**。manifest 的
+  `new_entry_count`/`new_fingerprint_sha256` 以 make-incremental-from-dir.py 的
+  「基线+增量合成模拟」为准，不做内存表手推。详见内网部署目录
+  `supersonic_deploy/README.md` 的「增量包（USB 差分包）口径与约束」章节。
 
 ## 注意事项
 
