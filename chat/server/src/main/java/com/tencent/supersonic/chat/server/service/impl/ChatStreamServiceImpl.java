@@ -28,6 +28,7 @@ import com.tencent.supersonic.chat.server.stream.AgUiEventSink;
 import com.tencent.supersonic.chat.server.stream.AgUiSerializer;
 import com.tencent.supersonic.chat.server.stream.ChatStreamReq;
 import com.tencent.supersonic.chat.server.stream.SessionTreeRecorder;
+import com.tencent.supersonic.common.e2e.E2eScenarioContext;
 import com.tencent.supersonic.common.pojo.DateConf;
 import com.tencent.supersonic.common.pojo.QueryColumn;
 import com.tencent.supersonic.common.pojo.User;
@@ -140,10 +141,15 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         emitter.onTimeout(cleanup);
         emitter.onError(t -> cleanup.run());
 
+        // e2e 场景透传：X-E2E-Scenario 在 HTTP 线程上由 E2eScenarioFilter 读入，解析在 STREAM_EXECUTOR
+        // 工作线程执行，提交前快照、任务内回填（LLM replay 按场景匹配金样，见 E2eLlmReplaySupport）
+        String e2eScenario = E2eScenarioContext.capture();
         STREAM_EXECUTOR.submit(() -> {
+            E2eScenarioContext.set(e2eScenario);
             try {
                 run(req, user, event -> sendEvent(emitter, closed, event));
             } finally {
+                E2eScenarioContext.clear();
                 completeQuietly(emitter);
             }
         });

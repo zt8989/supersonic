@@ -51,6 +51,9 @@ run-e2e-podman.bat                                    # 全量 E2E（BASE_URL=19
 
 ## 已知关键点（环境无关的坑，改环境必看）
 1. 夹具模型 admin 列为空 → 非管理员语义校验丢指标列（Q1 SUCCESS 但 0 行）—— grant_model_vis 必跑
+   （2026-12-26 修复：viewer/admin 为空串/'null'/空数组 [] 时旧追加逻辑会写出 [,"e2e_bot"] 坏 JSON
+   → getAgents 500 全套浏览器用例挂；现在空数组同样按空列写入完整数组、历史坏形态自愈，
+   授权后对三表两列做 ::jsonb 强转回归检查，非法 JSON 直接失败）
 2. 实例 chat-server jar 必须包含 d799aac（单指标+下钻维度表格形态），否则 Q1 用户值不进 DOM
    —— podman 官方镜像若过旧，需挂载/重建镜像
 3. agent 保存后菜单「助理管理」在 /agent 页渲染为 menuitem（无 link role）—— 已兼容
