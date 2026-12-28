@@ -9,8 +9,13 @@
  *
  * 前置（见 scripts/e2e/e2e-spec.md「思考强度」一节）：
  *   - 目标实例已启动（.env.e2e E2E_BASE_URL，admin 登录）；
- *   - 宿主机已起 openai_mock.py：python3 ~/supersonic-deploy/openai_mock.py 18081，
- *     实例容器可经 172.18.0.1:18081 访问；mock 请求日志写 /tmp/openai_mock_requests.log；
+ *   - 宿主机已起 openai_mock.py（脚本随仓库提供：python3 scripts/e2e/fixtures/openai_mock.py 18081，
+ *     或 scripts/e2e/setup-env.sh mocks）：本机原生实例经 127.0.0.1:18081/v1、实例容器经
+ *     host.docker.internal:18081/v1 访问；mock 请求日志缺省写系统临时目录
+ *     openai_mock_requests.log（E2E_THINK_MOCK_LOG 可覆盖）；
+ *   - 夹具已重建（scripts/e2e/setup-env.sh fixtures）：透传问答的前提是助理绑定了
+ *     含艺人语义的 E2E 艺人信息数据集（维度「艺人」+ 指标「粉丝数」），否则解析链路
+ *     不会发起 LLM 调用（Round C 缺口 #1）；
  *   - 运行：cd scripts/e2e && npm run test:e2e -- e2e/thinking-levels.spec.ts
  *
  * 说明：serial 组失败重试时整组重跑，且模块常量可能被重新求值——因此各用例的模型/助理
@@ -263,28 +268,35 @@ test.describe.serial("思考强度 E2E", () => {
     expect(await selectedValues(reopened)).toEqual(["xhigh"]);
     await screenshot("09-agent-reopen-xhigh.png");
 
-    // 记录助理 id（对话透传用），并复制既有助理的 toolConfig（数据集/工具），保证问答会真的调用解析 LLM。
-    // 复审 MEDIUM-b：夹具绑定前置断言——不再用 agent id=5 魔数、艺人/歌手名称正则、
-    // dataSetIds:[3] 硬编码兜底；绑定核对不过立即 fail-fast 并报绑定清单（环境无关硬性审查项）。
-    // 前提由夹具保证：setup-env.sh fixtures（build_join_fixtures.py 幂等重建）会创建带 toolConfig 的夹具助理。
+    // 记录助理 id（对话透传用），并把助理绑定到「含艺人语义」的夹具数据集，保证问答会真的调用解析 LLM。
+    // Round C 复盘缺口 #1 根因：绑定缺艺人语义的数据集时，「艺人的粉丝数是多少」schema 映射零命中，
+    // 解析链路不发 LLM 请求 → mock 请求日志零事件 → 透传断言 300s 空轮询。
+    // 复审 MEDIUM-b + 缺口 #1：按【数据集名称】发现夹具数据集（不用 agent id 魔数/名称正则/
+    // dataSetIds 硬编码兜底），绑定核对不过立即 fail-fast 并报绑定清单与修复指向（环境无关硬性审查项）。
+    // 前提由夹具保证：setup-env.sh fixtures（build_join_fixtures.py / build_local_fixtures.py 幂等重建）
+    // 会创建含维度「艺人」+指标「粉丝数」的 E2E 艺人信息数据集。
     const agents = (await api(page, "GET", "/api/chat/agent/getAgentList")).data as any[];
     const mine = agents.find((a) => a.name === agentName);
     expect(mine, "助理列表里应能找到新建助理").toBeTruthy();
     agentId = mine.id;
-    const boundAgents = agents.filter((a) => a.toolConfig);
-    const bindingList = JSON.stringify(
-      agents.map((a) => ({ id: a.id, name: a.name, toolConfig: Boolean(a.toolConfig) })),
-    );
+    const datasets: any[] = [];
+    for (const dom of ["1", "5"]) {
+      const resp = await api(page, "GET", `/api/semantic/dataSet/getDataSetList?domainId=${dom}`);
+      datasets.push(...((resp.data ?? []) as any[]));
+    }
+    const bindingList = JSON.stringify(datasets.map((d) => ({ id: d.id, name: d.name })));
+    const artistDs = datasets.find((d) => d.name === "E2E 艺人信息数据集");
     expect(
-      boundAgents.length,
-      `夹具绑定核对失败：实例中没有任何带 toolConfig（数据集/工具绑定）的助理，对话透传不会调用解析 LLM。\n` +
-        `绑定清单：${bindingList}\n` +
-        `修复：跑 scripts/e2e/setup-env.sh fixtures（build_join_fixtures.py 幂等重建绑数据集的夹具助理）后重跑`,
-    ).toBeGreaterThan(0);
-    const saved = await api(page, "PUT", "/api/chat/agent", {
-      ...mine,
-      toolConfig: boundAgents[0].toolConfig,
+      artistDs,
+      `夹具绑定核对失败：实例中找不到艺人语义夹具数据集「E2E 艺人信息数据集」（含维度「艺人」+指标「粉丝数」），` +
+        `透传问答不会发起解析 LLM 调用（Round C 缺口 #1 根因）。\n` +
+        `现有数据集清单：${bindingList}\n` +
+        `修复：跑 scripts/e2e/setup-env.sh fixtures（夹具脚本幂等重建艺人模型/数据集）后重跑`,
+    ).toBeTruthy();
+    const toolConfig = JSON.stringify({
+      tools: [{ id: "1", type: "DATASET", dataSetIds: [artistDs.id] }],
     });
+    const saved = await api(page, "PUT", "/api/chat/agent", { ...mine, toolConfig });
     expect(saved.code === 200 || saved.data?.id).toBeTruthy();
   });
 

@@ -150,6 +150,32 @@ if not ds:
 DS_ID = ds["id"]
 print("join dataset id:", DS_ID)
 
+# ---- 艺人夹具模型 + 数据集（thinking-levels 透传问答前提，Round C 复盘缺口 #1） ----
+# 透传问法「艺人的粉丝数是多少」只有命中含艺人语义（维度「艺人」+指标「粉丝数」）的数据集，
+# schema 映射才会产生候选、解析链路才会发起 LLM 调用（被 openai_mock 拦截）；绑定缺艺人语义
+# 的数据集时映射零命中 → 不发 LLM 请求 → mock 侧 300s 空轮询（Round C 实测根因）。
+M_ARTIST = ensure_model("E2E 艺人信息", "e2e_artist", "e2e_artist", {"artist_name": "艺人"},
+                        measure={"name": "粉丝数", "expr": "fan_count"})
+
+ds_artist = None
+for dom in ("1", "5"):
+    for d in call("GET", f"/api/semantic/dataSet/getDataSetList?domainId={dom}")["data"] or []:
+        if d.get("name") == "E2E 艺人信息数据集":
+            ds_artist = d
+if not ds_artist:
+    call("POST", "/api/semantic/dataSet", {
+        "name": "E2E 艺人信息数据集", "bizName": "e2e_artist_ds",
+        "description": "e2e 夹具：艺人语义数据集（thinking-levels 透传问答的前提绑定）",
+        "domainId": 1, "typeEnum": "DATASET",
+        "dataSetDetail": {"dataSetModelConfigs": [{"id": M_ARTIST, "includesAll": True}]}})
+    for dom in ("1", "5"):
+        for d in call("GET", f"/api/semantic/dataSet/getDataSetList?domainId={dom}")["data"] or []:
+            if d.get("name") == "E2E 艺人信息数据集":
+                ds_artist = d
+assert ds_artist and ds_artist.get("id"), "艺人夹具数据集创建失败"
+ARTIST_DS_ID = ds_artist["id"]
+print("artist dataset id:", ARTIST_DS_ID)
+
 # ---- chat model e2e-s2sql-mock ----
 models = call("GET", "/api/chat/model/getModelList")["data"] or []
 mock_model = find(models, name="e2e-s2sql-mock")
@@ -229,4 +255,5 @@ if agent1:
 
 print("DONE join fixtures:",
       json.dumps({"datasourceId": DB_ID, "datasetId": DS_ID,
+                  "artistDatasetId": ARTIST_DS_ID,
                   "mockModelId": MOCK_MODEL_ID, "agent6Id": agent6["id"]}, ensure_ascii=False))

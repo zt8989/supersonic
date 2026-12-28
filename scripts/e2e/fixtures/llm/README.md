@@ -78,6 +78,11 @@ java -jar ... --s2.e2e.llm.mode=replay --s2.e2e.llm.fixtures-dir=/path/to/fixtur
 | `seed-过去30天访问次数最高的部门top3.json` | 1 | demo 数据集（时间范围 + topN） |
 | `seed-近15天超音数访问次数汇总.json` | 4 | demo 数据集（时间范围聚合） |
 
+已知前提漂移：`rec-艺人的粉丝数是多少.json` 录制时助理误绑 winbuddy 数据集（缺艺人语义），
+响应为「无法生成有效SQL」；缺口 #1 修复（E2E 艺人信息数据集绑定）后该指纹对应的前提 prompt
+不再出现，保留作考古，待 record 轮按新绑定补录替换。运行时拦截由 `golden/llm-golden.json`
+的「艺人的粉丝数是多少」精样（python mock 按问法回放）承担。
+
 注意：种子金样按「无场景 key + prompt 指纹」即可命中（无需 X-E2E-Scenario）；
 但 OnePassSCSqlGenStrategy 的 prompt 含 Schema/SideInfo/动态 exemplar，语义层或夹具一旦变化指纹即漂移，
 验收侧应优先按用例补录 `X-E2E-Scenario` 场景金样（见 §3）。

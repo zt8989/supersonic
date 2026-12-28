@@ -10,9 +10,9 @@
       "content": {
         "file": "llm-golden.json"
       },
-      "fingerprint": "sha256:a348c0ffcae2bf516ac2ec70e170b3b009dcf7c682e7e6dcb6d25299e33105e3",
+      "fingerprint": "sha256:5499b841d48d797899f49e7d8ec9ec2bfffc3bf3688fc38614b270ef980bca2c",
       "meta": {
-        "description": "LLM 真实返回精样（thinking 文本 / SQL 三段 / 候选 / 解析结果），extract_golden.java 从夹具库提取",
+        "description": "LLM 真实返回精样（thinking 文本 / SQL 三段 / 候选 / 解析结果），extract_golden.java 从夹具库提取；艺人问法金样为缺口 #1 补样（e2e_artist 夹具库重跑 extract 后可刷新）",
         "generator": "scripts/e2e/fixtures/extract_golden.java",
         "consumers": [
           "fixtures/s2sql_mock.py（按 E2E_LLM_GOLDEN_FILE 回放）",

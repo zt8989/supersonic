@@ -241,6 +241,15 @@ agent6 = ensure_agent(6, "E2E join 探测助手",
                       "e2e 夹具：AG-UI 流 + join 图守卫用例（agui-stream.spec/chatbi Q3）",
                       DS_JOIN["id"], MAGPIE_MODEL_ID, viewers=["e2e_bot"])
 
+# ---- 艺人夹具模型 + 数据集（thinking-levels 透传问答前提，Round C 复盘缺口 #1） ----
+# 与 build_join_fixtures.py 同口径：维度「艺人」+ 指标「粉丝数」，透传问法
+# 「艺人的粉丝数是多少」只有命中该语义才会发起解析 LLM 调用。
+M_ARTIST = ensure_model("E2E 艺人信息", "e2e_artist", "e2e_artist", {"artist_name": "艺人"},
+                        measures=[{"name": "粉丝数", "bizName": "fan_count",
+                                   "fieldName": "fan_count", "agg": "SUM"}])
+DS_ARTIST = ensure_dataset("E2E 艺人信息数据集", "e2e_artist_ds", [M_ARTIST])
+assert DS_ARTIST and DS_ARTIST.get("id"), "艺人夹具数据集创建失败"
+
 # ---- http-main-chain.mjs 需要能看到 agent 1 的 toolConfig ----
 agents = call("GET", "/api/chat/agent/getAgentList")["data"] or []
 agent1 = find(agents, id=1)
@@ -254,4 +263,4 @@ if agent1:
 print("DONE local fixtures:",
       json.dumps({"datasourceId": DB_ID, "winbuddyModel": M_WB, "winbuddyDataset": DS_WB["id"],
                   "agent5Id": agent5.get("id"), "joinDataset": DS_JOIN["id"],
-                  "agent6Id": agent6.get("id")}, ensure_ascii=False))
+                  "agent6Id": agent6.get("id"), "artistDataset": DS_ARTIST["id"]}, ensure_ascii=False))

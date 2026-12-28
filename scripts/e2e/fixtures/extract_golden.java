@@ -27,6 +27,7 @@ public class extract_golden {
         "超音数总数是多少",
         "各公司名称的探测金额对比如何",
         "最近一天各用户消息条数是多少",
+        "艺人的粉丝数是多少",
     };
 
     public static void main(String[] args) throws Exception {

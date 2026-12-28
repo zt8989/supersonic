@@ -89,18 +89,22 @@ HTTP 级走实例 REST。目标实例地址用 `E2E_BASE_URL` 指定（默认 `h
 ### 前置
 
 1. 目标实例已启动且 `admin/123456` 可登录；
-2. 宿主机已启动两个自建 mock（脚本在本机 `~/Documents/workspace/supersonic_deploy/`，
+2. 宿主机已启动两个自建 mock（**脚本随仓库提供** `scripts/e2e/fixtures/`，不再依赖部署目录副本；
    实例容器经 `host.docker.internal:<port>` 访问；历史地址 `172.18.0.1:<port>` 在
    容器网络重建后不可达，勿再使用）：
-   - `python3 supersonic_deploy/openai_mock.py 18081`（返回普通对话内容，
+   - `python3 scripts/e2e/fixtures/openai_mock.py 18081`（返回普通对话内容，
      请求体日志（系统临时目录下 `openai_mock_requests.log`，路径可用 E2E_THINK_MOCK_LOG 覆盖；off 档注入 `"reasoning_effort": "<absent>"` 标记），
      供 reasoning_effort 断言）；
-   - `python3 supersonic_deploy/s2sql_mock.py 18001`（按问题关键词返回可出数的合法 S2SQL，
-     请求体日志（系统临时目录下 `s2sql_mock_requests.log`，路径可用 E2E_S2SQL_MOCK_LOG 覆盖，HTTP 主链路与 join 探测助理用它）；
+   - `python3 scripts/e2e/fixtures/s2sql_mock.py 18001`（golden 回放：优先按 `fixtures/golden/llm-golden.json` 问法逐字段回放，
+     未覆盖问法退关键词兜底；请求体日志（系统临时目录下 `s2sql_mock_requests.log`，路径可用 E2E_S2SQL_MOCK_LOG 覆盖，HTTP 主链路与 join 探测助理用它）；
    - 两个 mock 可用 `scripts/e2e/setup-env.sh mocks` 一键启动；
 3. join 探测夹具（「E2E join 探测数据集」+ 助理 6「E2E join 探测助手」+ 模型
    `e2e-s2sql-mock`，夹具模型在独立数据源 `e2e-join-mysql`＝容器 `supersonic-e2e-mysql`）
+   **及艺人语义夹具（「E2E 艺人信息数据集」，维度「艺人」+指标「粉丝数」，表 `e2e_artist`）**
    幂等重建：`scripts/e2e/setup-env.sh fixtures`（详见下文「夹具与环境」一节）。
+   艺人夹具是思考强度透传问答（「艺人的粉丝数是多少」）的前提绑定：助理只有绑定含艺人语义的
+   数据集，schema 映射才会产生候选、解析链路才会发起 LLM 调用被 openai_mock 拦截
+   （Round C 复盘缺口 #1：绑定缺艺人语义的数据集时映射零命中不发请求 → mock 日志零事件 → 300s 空轮询）。
 
 ### 浏览器级（Playwright）
 
