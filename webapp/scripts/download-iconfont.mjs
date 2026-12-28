@@ -9,12 +9,9 @@
  * 因此只需要下载两个 .js；两个 JS 与代码里 ICONFONT_CDN_URL 是同一个 iconfont.cn 项目的两份图标集合：
  *   - font_4120566_x5c4www9bqm.js  supersonic-fe（菜单/布局图标，defaultSettings.iconfontUrl）
  *   - font_4120566_7rwv3aw6wep.js  chat-sdk（聊天组件图标）
- *   - font_3201979_ngs9la147e.js   supersonic-insights-flow-components（Insights 页 TagGraph/头像等图标，
- *                                  npm 依赖内部写死 CDN，offline 模式下本地冗余备份，见下）
- *
- * 其中 font_3201979 目前仅作为冗余备份：insights 依赖 dist 里 scriptUrl 写死 CDN 数组，umi 打包后
- * 该 URL 仍会出现在产物文本中（依赖内部常量，构建期无法替换），运行时仍请求 CDN；本地文件可让
- * 后续在宿主侧覆盖其 IconFont scriptUrl 时零成本切换。
+ *   - font_3201979_ngs9la147e.js   supersonic-insights-flow-components（Insights 页 TagGraph/头像等图标；
+ *                                  npm 依赖内部写死 CDN，已通过 pnpm patch 本地化，
+ *                                  见 patches/supersonic-insights-flow-components@1.4.9.patch）
  *
  * 用法（在 webapp/ 目录下，需可访问 at.alicdn.com 的网络）：
  *   node scripts/download-iconfont.mjs
