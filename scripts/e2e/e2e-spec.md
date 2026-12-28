@@ -198,10 +198,15 @@ E2E_BASE_URL=http://localhost:9081 node scripts/e2e/http-main-chain.mjs
 
 - `kind=llm-golden`：LLM 真实返回精样（`llm-golden.json`，extract_golden.java 提取、
   s2sql_mock.py 回放、golden-replay.spec.ts 逐字段校验）；
-- `kind=agui-sse`：AG-UI SSE 全事件流金样（事件序契约固化物）。首个新事件序金样为
-  `sse/dump-stream-c1.sse`（Round C 容器化终验抓样，含 REASONING_* 思考块 + a2ui 三节点
-  workflow 分期）；事件序漂移的旧抓样（`agui-stream-sample-sse*.txt`）标记 `status=retired`
-  并写 retiredReason/supersededBy，不删除（考古用）。
+- `kind=llm-fingerprint`：fixtures/llm/ 指纹金样（场景 key + 归一 prompt 指纹，
+  S2_E2E_LLM_MODE=replay 时在 ModelProvider 边界拦截；缺口 #4 起全部 20 份登记入册，
+  含缺口 #3 新增的 5 份调用点种子）；
+- `kind=agui-sse`：AG-UI SSE 全事件流金样（事件序契约固化物）。新事件序金样：
+  `sse/dump-stream-c1.sse`（CSV 导出问法，38 事件）、`sse/dump-stream-1.sse`
+  （agui-stream/transition 标准问法「各公司名称的探测金额是多少」，39 事件）、
+  `sse/dump-stream-sv2.sse`（解析失败 RUN_ERROR 错误路径，5 事件）——均含
+  REASONING_* 思考块；事件序漂移的旧抓样（`agui-stream-sample-sse*.txt`）标记
+  `status=retired` 并写 retiredReason/supersededBy，不删除（考古用）。
 
 入库/换样流程：改了金样全文 → 同步更新 manifest 指纹（sha256，换行归一 LF）→
 `npm run golden:validate`（即 validate-golden-manifest.mjs，纯文件系统校验：指纹一致性、

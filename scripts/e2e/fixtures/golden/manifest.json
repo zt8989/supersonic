@@ -72,6 +72,462 @@
         "supersededBy": "agui-sse:dump-stream-c1",
         "capturedAt": "2026-12-2x"
       }
+    },
+    {
+      "id": "agui-sse:dump-stream-1",
+      "kind": "agui-sse",
+      "format": "agui-sse-v1",
+      "status": "active",
+      "content": {
+        "file": "sse/dump-stream-1.sse"
+      },
+      "fingerprint": "sha256:57c8d6ef9cefa2e5306e89351677eb5d804f1199ccf88093c69926a372794174",
+      "meta": {
+        "description": "Round C LLM 路径标准问法 SSE 金样（agui-stream/transition 标准问法，REASONING_* 思考块 + a2ui v1.0 三节点 workflow + RESULT 终态组件表）",
+        "question": "各公司名称的探测金额是多少",
+        "eventSequence": "RUN_STARTED>REASONING_START>REASONING_MESSAGE_START>REASONING_MESSAGE_CONTENT>REASONING_MESSAGE_END>REASONING_END>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>CUSTOM>CUSTOM>CUSTOM>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>TOOL_CALL_START>TOOL_CALL_ARGS>TOOL_CALL_END>CUSTOM>CUSTOM>STATE_SNAPSHOT>TOOL_CALL_START>TOOL_CALL_ARGS>CUSTOM>CUSTOM>TOOL_CALL_END>TOOL_CALL_RESULT>CUSTOM>CUSTOM>STATE_DELTA>CUSTOM>CUSTOM>RUN_FINISHED",
+        "eventCount": 39,
+        "source": "Round C 容器化终验 logs/dump-stream-1.sse（runId=e2e-dump-1，threadId=3）",
+        "capturedAt": "2026-12-28",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "agui-sse:dump-stream-sv2",
+      "kind": "agui-sse",
+      "format": "agui-sse-v1",
+      "status": "active",
+      "content": {
+        "file": "sse/dump-stream-sv2.sse"
+      },
+      "fingerprint": "sha256:39df8baef43c0f1460d2e8b240730988dc664a8b67e58ced8f430da54ef3a37f",
+      "meta": {
+        "description": "Round C 解析失败错误路径 SSE 金样（RUN_ERROR 终态；a2ui parseError / WorkflowNode errorText 渲染契约的最小事件序样例）",
+        "question": "超音数总数是多少（单值探测，解析失败路径）",
+        "eventSequence": "RUN_STARTED>CUSTOM>CUSTOM>CUSTOM>RUN_ERROR",
+        "eventCount": 5,
+        "source": "Round C 容器化终验 logs/dump-stream-sv2.sse（runId=e2e-dumpsv-sv2，threadId=17）",
+        "capturedAt": "2026-12-28",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:rec-data-interpret",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/rec-data-interpret.json"
+      },
+      "fingerprint": "sha256:c7d838dbda33d56c3208c10d84c7d8d95931de883d22dc680a87cff5f429b057",
+      "meta": {
+        "description": "DataInterpretProcessor（结果数据解读，agent DATA_INTERPRETER 启用后触发；非流式走 getChatModel，流式走 getChatStreamingModel）代表值金样种子",
+        "scenario": "rec-data-interpret",
+        "records": 1,
+        "generator": "dedup_llm_records_to_golden.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-28",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:rec-error-msg-rewrite",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/rec-error-msg-rewrite.json"
+      },
+      "fingerprint": "sha256:da02e85d9ae8b8ade430153cd2fa44dceb3c7b809303d198f6d4e12d58c8e07b",
+      "meta": {
+        "description": "ErrorMsgRewriteProcessor（异常提示改写，默认启用；解析失败且非 LLM_CALL_FAILED 时触发）代表值金样种子",
+        "scenario": "rec-error-msg-rewrite",
+        "records": 1,
+        "generator": "dedup_llm_records_to_golden.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-28",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:rec-llm-physical-sql-corrector",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/rec-llm-physical-sql-corrector.json"
+      },
+      "fingerprint": "sha256:3c97488e93e4d7561b83a4dcc575a362a2039cdcb25ba2ed544d1274602718ec",
+      "meta": {
+        "description": "LLMPhysicalSqlCorrector（物理SQL修正，APP_KEY=PHYSICAL_SQL_CORRECTOR，需 agent 启用且 text2SQLType.enableLLM）代表值金样种子",
+        "scenario": "rec-llm-physical-sql-corrector",
+        "records": 1,
+        "generator": "dedup_llm_records_to_golden.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-28",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:rec-llm-sql-corrector",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/rec-llm-sql-corrector.json"
+      },
+      "fingerprint": "sha256:10da1de2fde45c36407b7e541b568e3af67125943d0bce7f7483276cb2b3d835",
+      "meta": {
+        "description": "LLMSqlCorrector（语义SQL修正，APP_KEY=S2SQL_CORRECTOR，需 agent 启用且 text2SQLType.enableLLM；AiServices 结构化输出，指纹归一截断格式后缀）代表值金样种子",
+        "scenario": "rec-llm-sql-corrector",
+        "records": 1,
+        "generator": "dedup_llm_records_to_golden.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-28",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:rec-memory-review",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/rec-memory-review.json"
+      },
+      "fingerprint": "sha256:1c107b81c49b4728c4f23a59a0778f52301f07ec70714d52790ab1e92e878b34",
+      "meta": {
+        "description": "MemoryReviewTask（记忆启用评估，60s 后台定时；无 X-E2E-Scenario 线程上下文，靠指纹兜底匹配）代表值金样种子",
+        "scenario": "rec-memory-review",
+        "records": 1,
+        "generator": "dedup_llm_records_to_golden.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-28",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:rec-unscoped",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/rec-unscoped.json"
+      },
+      "fingerprint": "sha256:a5d20ffa2a51f16354d03e87acd014f8ab1a96f0c8dfbad67f3dc6c2967cc197",
+      "meta": {
+        "description": "recorded live during acceptance record round (dedup_llm_records_to_golden.py)；无 X-E2E-Scenario，按指纹匹配",
+        "scenario": "rec-unscoped",
+        "records": 1,
+        "generator": "dedup_llm_records_to_golden.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-26",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:rec-各公司名称的探测金额",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/rec-各公司名称的探测金额.json"
+      },
+      "fingerprint": "sha256:bffa215668c54396a3934c83c5b5bc89cb47fcd60e0ac26ba0bd1eb7e786e3b0",
+      "meta": {
+        "description": "recorded live during acceptance record round (dedup_llm_records_to_golden.py)；无 X-E2E-Scenario，按指纹匹配",
+        "scenario": "rec-各公司名称的探测金额",
+        "records": 1,
+        "generator": "dedup_llm_records_to_golden.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-26",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:rec-各公司名称的探测金额是多少",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/rec-各公司名称的探测金额是多少.json"
+      },
+      "fingerprint": "sha256:7332b1cba70888afb6efcfa6a000bec51be193bb8baa8fd1fbf4fa42e28b0326",
+      "meta": {
+        "description": "recorded live during acceptance record round (dedup_llm_records_to_golden.py)；无 X-E2E-Scenario，按指纹匹配",
+        "scenario": "rec-各公司名称的探测金额是多少",
+        "records": 13,
+        "generator": "dedup_llm_records_to_golden.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-26",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:rec-哪位用户的消息最多",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/rec-哪位用户的消息最多.json"
+      },
+      "fingerprint": "sha256:adb688eaf41b3665210e0284e565c79b45f37a864bae5dde1348f11339149a28",
+      "meta": {
+        "description": "recorded live during acceptance record round (dedup_llm_records_to_golden.py)；无 X-E2E-Scenario，按指纹匹配",
+        "scenario": "rec-哪位用户的消息最多？",
+        "records": 1,
+        "generator": "dedup_llm_records_to_golden.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-26",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:rec-最近7天每天有多少会话",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/rec-最近7天每天有多少会话.json"
+      },
+      "fingerprint": "sha256:810202aa1b26a6f59331cddce172a1f02902e7a51363be84d8ba6cbd0809e742",
+      "meta": {
+        "description": "recorded live during acceptance record round (dedup_llm_records_to_golden.py)；无 X-E2E-Scenario，按指纹匹配",
+        "scenario": "rec-最近7天每天有多少会话？",
+        "records": 1,
+        "generator": "dedup_llm_records_to_golden.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-26",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:rec-艺人的粉丝数是多少",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/rec-艺人的粉丝数是多少.json"
+      },
+      "fingerprint": "sha256:9a6d191e4db15f40d789fb65c9001281dd42c115c571516a7335b226d3d0d602",
+      "meta": {
+        "description": "recorded live during acceptance record round (dedup_llm_records_to_golden.py)；无 X-E2E-Scenario，按指纹匹配",
+        "scenario": "rec-艺人的粉丝数是多少",
+        "records": 1,
+        "generator": "dedup_llm_records_to_golden.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-26",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:rec-超音数总数是多少",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/rec-超音数总数是多少.json"
+      },
+      "fingerprint": "sha256:e5c9796c085d865560b7f0d9ca7e9d4049545c1e4c59e8f449a8d6425be8c6ab",
+      "meta": {
+        "description": "recorded live during acceptance record round (dedup_llm_records_to_golden.py)；无 X-E2E-Scenario，按指纹匹配",
+        "scenario": "rec-超音数总数是多少",
+        "records": 2,
+        "generator": "dedup_llm_records_to_golden.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-26",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:seed-各公司名称的探测金额是多少",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/seed-各公司名称的探测金额是多少.json"
+      },
+      "fingerprint": "sha256:9fe8e0e9f9a1b4602ccd27f9f5f42b420f351b8aac6ce9f22ccb9943efc095d8",
+      "meta": {
+        "description": "seeded from acceptance s2-llm.log (build_llm_golden_from_logs.py)；场景 key=seed-各公司名称的探测金额是多少，指纹优先匹配",
+        "scenario": "seed-各公司名称的探测金额是多少",
+        "records": 21,
+        "generator": "build_llm_golden_from_logs.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-28",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:seed-各公司员工都有多少人",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/seed-各公司员工都有多少人.json"
+      },
+      "fingerprint": "sha256:f4a43f78b57b84f51f87a8f505b3537a38abae2051d9f1f3d1608915e5caf073",
+      "meta": {
+        "description": "seeded from acceptance s2-llm.log (build_llm_golden_from_logs.py)；场景 key=seed-各公司员工都有多少人，指纹优先匹配",
+        "scenario": "seed-各公司员工都有多少人",
+        "records": 1,
+        "generator": "build_llm_golden_from_logs.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-28",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:seed-国风流派歌手",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/seed-国风流派歌手.json"
+      },
+      "fingerprint": "sha256:a46ad8e23f3db649c88ef9183dd9ae053a02d86147530b85ef566cd4a39f368f",
+      "meta": {
+        "description": "seeded from acceptance s2-llm.log (build_llm_golden_from_logs.py)；场景 key=seed-国风流派歌手，指纹优先匹配",
+        "scenario": "seed-国风流派歌手",
+        "records": 2,
+        "generator": "build_llm_golden_from_logs.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-28",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:seed-按部门统计超音数的访问人数",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/seed-按部门统计超音数的访问人数.json"
+      },
+      "fingerprint": "sha256:c9b05b5f140bb17aa2c62e3cd592b5ea80cd5cc1c2802c8da8e66709391bcd6e",
+      "meta": {
+        "description": "seeded from acceptance s2-llm.log (build_llm_golden_from_logs.py)；场景 key=seed-按部门统计超音数的访问人数，指纹优先匹配",
+        "scenario": "seed-按部门统计超音数的访问人数",
+        "records": 1,
+        "generator": "build_llm_golden_from_logs.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-28",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:seed-超音数总数是多少",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/seed-超音数总数是多少.json"
+      },
+      "fingerprint": "sha256:6949debfb65ec507c20e7302b5de78edd51761ea5c0bca84e5a4beb2e5d03861",
+      "meta": {
+        "description": "seeded from acceptance s2-llm.log (build_llm_golden_from_logs.py)；场景 key=seed-超音数总数是多少，指纹优先匹配",
+        "scenario": "seed-超音数总数是多少",
+        "records": 1,
+        "generator": "build_llm_golden_from_logs.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-28",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:seed-过去30天访问次数最高的部门top3",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/seed-过去30天访问次数最高的部门top3.json"
+      },
+      "fingerprint": "sha256:873e2ae5d28f365fd8875763ce6a15e40977c03e4a74f5395b6ec16bb43a38d8",
+      "meta": {
+        "description": "seeded from acceptance s2-llm.log (build_llm_golden_from_logs.py)；场景 key=seed-过去30天访问次数最高的部门top3，指纹优先匹配",
+        "scenario": "seed-过去30天访问次数最高的部门top3",
+        "records": 1,
+        "generator": "build_llm_golden_from_logs.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-28",
+        "environmentAgnostic": true
+      }
+    },
+    {
+      "id": "llm-fingerprint:seed-近15天超音数访问次数汇总",
+      "kind": "llm-fingerprint",
+      "format": "llm-fixture-v1",
+      "status": "active",
+      "content": {
+        "file": "../llm/seed-近15天超音数访问次数汇总.json"
+      },
+      "fingerprint": "sha256:0bb5ef1f24cad46328b3ad37994d082fb880a35bd8c0439432ea9af6391b0df9",
+      "meta": {
+        "description": "seeded from acceptance s2-llm.log (build_llm_golden_from_logs.py)；场景 key=seed-近15天超音数访问次数汇总，指纹优先匹配",
+        "scenario": "seed-近15天超音数访问次数汇总",
+        "records": 4,
+        "generator": "build_llm_golden_from_logs.py",
+        "consumers": [
+          "common E2eLlmFixtureStore（X-E2E-Scenario 场景 key / 归一指纹 replay）",
+          "E2eGoldenFixtureConsistencyTest / ChatLlmCallSiteGoldenTest / CorrectorLlmCallSiteGoldenTest"
+        ],
+        "capturedAt": "2026-12-28",
+        "environmentAgnostic": true
+      }
     }
   ]
 }
