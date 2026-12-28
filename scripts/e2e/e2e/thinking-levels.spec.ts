@@ -437,8 +437,9 @@ async function findRowAcrossPages(page: Page, text: string): Promise<Locator> {
       break;
     }
     await next.click();
-    await page.waitForTimeout(500);
     row = page.locator("tr", { hasText: text });
+    // 条件等待（原固定 sleep 500ms）：翻页后目标行出现即走；未出现则下一轮继续翻页
+    await row.waitFor({ state: "visible", timeout: 2_000 }).catch(() => {});
   }
   await expect(row).toBeVisible({ timeout: 30_000 });
   return row;

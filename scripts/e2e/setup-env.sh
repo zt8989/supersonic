@@ -10,6 +10,9 @@ set -euo pipefail
 
 DEPLOY_DIR="${SUPERSONIC_DEPLOY_DIR:-$HOME/Documents/workspace/supersonic_deploy}"
 ACTION="${1:-all}"
+# 夹具库容器就绪等待参数（环境无关，item 5：固定 sleep 条件化）
+MYSQL_READY_TIMEOUT_S="${MYSQL_READY_TIMEOUT_S:-120}"
+MYSQL_READY_POLL_INTERVAL_S="${MYSQL_READY_POLL_INTERVAL_S:-3}"
 
 REPO_FIXTURES_DIR="$(cd "$(dirname "$0")/fixtures" && pwd)"
 
@@ -29,6 +32,21 @@ start_mocks() {
   fi
 }
 
+wait_mysql_ready() {
+  # 条件等待（原固定 sleep 25）：容器就绪即走（mysqladmin ping），超时报因并指向容器日志
+  local deadline=$(( $(date +%s) + MYSQL_READY_TIMEOUT_S ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    if docker exec supersonic-e2e-mysql mysqladmin ping -ue2e -pe2e_pass --silent >/dev/null 2>&1; then
+      echo "supersonic-e2e-mysql ready"
+      return 0
+    fi
+    sleep "$MYSQL_READY_POLL_INTERVAL_S"
+  done
+  echo "ERROR: supersonic-e2e-mysql ${MYSQL_READY_TIMEOUT_S}s 内未就绪（轮询 ${MYSQL_READY_POLL_INTERVAL_S}s）；" \
+    "查容器日志：docker logs supersonic-e2e-mysql" >&2
+  return 1
+}
+
 ensure_mysql() {
   if ! docker network inspect docker_supersonic_network >/dev/null 2>&1; then
     echo "WARN: docker network docker_supersonic_network 不存在，请确认实例 compose 网络名后再试" >&2
@@ -40,8 +58,8 @@ ensure_mysql() {
       --restart unless-stopped \
       -e MYSQL_ROOT_PASSWORD=e2e_root -e MYSQL_DATABASE=e2e_join \
       -e MYSQL_USER=e2e -e MYSQL_PASSWORD=e2e_pass mysql:8.0 >/dev/null
-    sleep 25
   fi
+  wait_mysql_ready || exit 1
   docker exec supersonic-e2e-mysql mysql -ue2e -pe2e_pass e2e_join -e "
 CREATE TABLE IF NOT EXISTS e2e_join_company (id int PRIMARY KEY, company_name varchar(64));
 CREATE TABLE IF NOT EXISTS e2e_join_probe (id int AUTO_INCREMENT PRIMARY KEY, company_id int, probe_amount decimal(12,2), created_at date);
@@ -66,6 +84,6 @@ case "$ACTION" in
   mocks) start_mocks ;;
   mysql) ensure_mysql ;;
   fixtures) build_fixtures ;;
-  all) start_mocks; ensure_mysql; sleep 2; build_fixtures ;;
+  all) start_mocks; ensure_mysql; build_fixtures ;;
   *) echo "usage: $0 {mocks|mysql|fixtures|all}" >&2; exit 2 ;;
 esac

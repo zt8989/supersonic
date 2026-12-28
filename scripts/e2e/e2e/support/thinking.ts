@@ -104,14 +104,15 @@ export async function pickOptions(page: Page, dropdown: Locator, names: string[]
       const search = dropdown.locator("input");
       if (await search.isVisible().catch(() => false)) {
         await search.fill(name);
-        await page.waitForTimeout(300);
+        // 不再固定 sleep 300ms：过滤后选项的可见性由下面 option.click() 的自动等待兜底（actionTimeout 内条件等待）
       } else {
         const holder = dropdown.locator(".rc-virtual-list-holder");
         for (let i = 0; i < 20 && !(await option.isVisible().catch(() => false)); i++) {
           await holder.evaluate((el) => {
             el.scrollTop += 80;
           }).catch(() => {});
-          await page.waitForTimeout(100);
+          // 条件等待（原固定 sleep 100ms）：滚动后选项出现即走，单次 500ms 上限
+          await option.waitFor({ state: "visible", timeout: 500 }).catch(() => {});
         }
       }
     }
@@ -231,7 +232,13 @@ export async function expectDropdownTitles(
       return;
     }
     await page.keyboard.press("Escape");
-    await page.waitForTimeout(400);
+    // 条件等待（原固定 sleep 400ms）：下拉真正关闭后再重开，避免下轮 openDropdown 点到未关完的浮层
+    await page
+      .locator(".ant-select-dropdown")
+      .filter({ visible: true })
+      .first()
+      .waitFor({ state: "hidden", timeout: 2_000 })
+      .catch(() => {});
   }
   throw new Error(`下拉选项不匹配：期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(last)}`);
 }

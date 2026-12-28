@@ -302,7 +302,8 @@ test("HTTP：runId 幂等（重复 runId 落 RUN_ERROR）", async () => {
     chatId: 1,
     agentId: AGENT_ID,
   });
-  // 第二个请求不等第一个结束就发：runId 在途即拒绝
+  // 第二个请求不等第一个结束就发：runId 在途即拒绝。这个 300ms 是竞态触发器（错峰），
+  // 不是等待——不能改成条件等待，语义就是「第一个请求仍在途」
   await new Promise((resolve) => setTimeout(resolve, 300));
   const second = await runStream(token, {
     runId,
