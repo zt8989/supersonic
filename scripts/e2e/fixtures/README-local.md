@@ -9,7 +9,9 @@
 | LLM_BASE_URL_INSTANCE (实例侧视角) | http://127.0.0.1:3425/v1 | http://host.docker.internal:3425/v1 |
 | E2E_THINK_MOCK_BASE_URL | http://127.0.0.1:18081/v1 | http://host.docker.internal:18081/v1 |
 
-profile 切换：环境变量 `E2E_ENV_FILE=<绝对路径>`（env.ts / envfix.py / 两个 .java 都认）。
+profile 切换（分层加载，单一来源）：基础文件 `.env.e2e`（从仓库根 .env.e2e.example 复制）为单一来源，
+profile 只写差异：环境变量 `E2E_ENV_FILE=<profile 覆盖层路径>`（env.ts / envfix.py / 两个 .java 都认；
+可用系统路径分隔符叠加多层，后者优先；与机器相关的值写本机未入库覆盖层）。
 
 ## 文件
 - `envfix.py`                —— .env 加载器（进程环境 > env 文件 > 本机默认值）
@@ -42,7 +44,7 @@ cd .. && npm run test:e2e
 ```bash
 python fixtures/podman/up.py                          # 拉栈 + 等 19080 就绪（首跑拉镜像较久）
 # 确认 log_proxy 已在宿主机 18081 运行
-set E2E_ENV_FILE=<仓库绝对路径>\scripts\e2e\fixtures\.env.podman
+set E2E_ENV_FILE=<仓库绝对路径>\scripts\e2e\fixtures\.env.podman   # 叠加于仓库根 .env.e2e 之上
 python fixtures/build_profile_fixtures.py --base http://localhost:19080
 run-e2e-podman.bat                                    # 全量 E2E（BASE_URL=19080）
 ```

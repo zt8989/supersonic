@@ -7,7 +7,7 @@
 
 ```
 scripts/e2e/
-├── package.json          # @playwright/test + dotenv + typescript；scripts: test:e2e / test:e2e:ui / test:e2e:debug / test:e2e:report
+├── package.json          # @playwright/test + typescript；scripts: test:e2e / test:e2e:ui / test:e2e:debug / test:e2e:report
 ├── playwright.config.ts  # testDir ./e2e；use.baseURL 读 .env.e2e；chromium 单浏览器；trace on-first-retry；无 webServer
 ├── global-setup.ts       # 探测 E2E_BASE_URL 可达，不可达直接报错
 ├── tsconfig.json

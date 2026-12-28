@@ -1,8 +1,10 @@
 /**
- * .env.e2e 加载与校验：playwright.config.ts、global-setup 与各用例共用同一份配置。
+ * e2e 配置加载（单一来源分层版，Round C 复盘 item 6）：
  *
- * 文件定位：默认仓库根目录 .env.e2e（本目录 scripts/e2e 的上两级），可用环境变量 E2E_ENV_FILE 指定其它路径。
- * 优先级：进程环境变量 > .env.e2e（dotenv 不覆盖已存在的变量），便于 CI 用 secrets 覆盖。
+ * 分层与优先级：进程环境变量 > E2E_ENV_FILE（profile 覆盖层，可用系统路径分隔符给多个路径，
+ * 后面的覆盖前面的）> E2E_ENV_BASE（基础文件，默认仓库根 .env.e2e，从 .env.e2e.example 复制创建）。
+ * profile 只写与基础文件的差异，避免多份完整副本漂移；与机器相关的值（Chrome 路径、mock 日志路径等）
+ * 放在本机自己的未入库覆盖层里，不提交。
  *
  * 字段说明（模板见仓库根目录 .env.e2e.example）：
  *   E2E_BASE_URL         必填。目标 supersonic 实例地址（如 http://localhost:9080），实例须已启动（配置不含 webServer）
@@ -16,31 +18,82 @@
  *   E2E_Q1_USER          可选。Q1「哪位用户的消息最多？」期望命中的用户 id（默认 233151）
  *   E2E_Q1_MIN_COUNT     可选。Q1 期望的最小消息数（默认 410，数据只增不减）
  */
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
-import dotenv from "dotenv";
+import { existsSync, readFileSync } from "node:fs";
+import { delimiter, resolve } from "node:path";
 
 /** scripts/e2e 目录（本文件位于 scripts/e2e/e2e/support/）。 */
 export const PROJECT_DIR = resolve(__dirname, "..", "..");
 
-const ENV_FILE = process.env.E2E_ENV_FILE || resolve(PROJECT_DIR, "..", "..", ".env.e2e");
+/** 基础 env 文件（单一来源）：可用 E2E_ENV_BASE 指定其它路径。 */
+export const BASE_ENV_FILE = process.env.E2E_ENV_BASE || resolve(PROJECT_DIR, "..", "..", ".env.e2e");
 
-if (!existsSync(ENV_FILE)) {
-  throw new Error(`[E2E] 未找到配置文件 ${ENV_FILE}（请从 .env.e2e.example 复制创建并填入真实值）`);
+/** profile 覆盖层：可用 E2E_ENV_FILE 指定（可含多个路径，用系统路径分隔符分隔）。 */
+export const PROFILE_ENV_FILES = (process.env.E2E_ENV_FILE || "")
+  .split(delimiter)
+  .map((part) => part.trim())
+  .filter(Boolean)
+  .map((path) => resolve(path));
+
+/** KEY=VALUE 简易解析（dotenv 兼容最小实现：支持行内无引号/成对引号；不覆盖进程环境）。 */
+function readEnvFile(file: string): Record<string, string> {
+  const values: Record<string, string> = {};
+  if (!existsSync(file)) {
+    return values;
+  }
+  for (const rawLine of readFileSync(file, "utf8").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) {
+      continue;
+    }
+    const idx = line.indexOf("=");
+    if (idx <= 0) {
+      continue;
+    }
+    let value = line.slice(idx + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    values[line.slice(0, idx).trim()] = value;
+  }
+  return values;
 }
 
-dotenv.config({ path: ENV_FILE, quiet: true });
+const missingFiles = [
+  // 基础文件缺席时仅在没有任何覆盖层时报错（纯 profile 也能独立成套配置）
+  !existsSync(BASE_ENV_FILE) && PROFILE_ENV_FILES.length === 0 ? BASE_ENV_FILE : null,
+  ...PROFILE_ENV_FILES.filter((f) => !existsSync(f)),
+].filter(Boolean) as string[];
+if (missingFiles.length > 0) {
+  throw new Error(
+    `[E2E] 未找到配置文件：${missingFiles.join("；")}\n` +
+      "基础文件请从 .env.e2e.example 复制创建；profile 覆盖层用 E2E_ENV_FILE 指定，叠加于 E2E_ENV_BASE（默认仓库根 .env.e2e）之上",
+  );
+}
+
+/** 分层合并结果：base → 逐层 profile 覆盖；进程环境在读取时另行优先。 */
+const fileValues: Record<string, string> = { ...readEnvFile(BASE_ENV_FILE) };
+for (const file of PROFILE_ENV_FILES) {
+  Object.assign(fileValues, readEnvFile(file));
+}
+
+/** 单值读取：进程环境 > 合并后的文件层。 */
+function lookup(key: string): string | undefined {
+  return process.env[key]?.trim() || fileValues[key]?.trim() || undefined;
+}
 
 function requireEnv(key: string): string {
-  const value = process.env[key]?.trim();
+  const value = lookup(key);
   if (!value) {
-    throw new Error(`[E2E] ${ENV_FILE} 缺少必填字段 ${key}`);
+    throw new Error(
+      `[E2E] 缺少必填字段 ${key}（base=${BASE_ENV_FILE}` +
+        (PROFILE_ENV_FILES.length ? `；profile=${PROFILE_ENV_FILES.join(delimiter)}` : "") + "）",
+    );
   }
   return value;
 }
 
 function optionalEnv(key: string): string | undefined {
-  return process.env[key]?.trim() || undefined;
+  return lookup(key);
 }
 
 // 实例侧 LLM 配置：E2E 不直连，但要求配置完整（与集成测试共用 .env.e2e）

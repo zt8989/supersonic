@@ -44,19 +44,25 @@ def load_env_file(path):
 
 
 def get_cfg():
-    """返回合并后的配置 dict：进程环境 > env 文件 > 默认值。"""
-    env_file = os.environ.get("E2E_ENV_FILE")
-    if not env_file:
-        # 默认仓库根 .env.e2e（本文件位于 scripts/e2e/fixtures/，需上跳三级到仓库根）
-        env_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".env.e2e")
+    """返回合并后的配置 dict（单一来源分层版，与 e2e/support/env.ts 同口径）。
+
+    优先级：进程环境 > E2E_ENV_FILE（profile 覆盖层，可用 os.pathsep 分隔多个路径，后者优先）
+            > E2E_ENV_BASE（基础文件，默认仓库根 .env.e2e）> 内置默认值（本机 profile）。
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    base_file = os.environ.get("E2E_ENV_BASE") or os.path.normpath(
+        os.path.join(here, "..", "..", "..", ".env.e2e"))  # fixtures/ 上跳三级到仓库根
+    profile_files = [p for p in (os.environ.get("E2E_ENV_FILE") or "").split(os.pathsep)
+                     if p.strip()]
     file_values = {}
-    if os.path.exists(env_file):
-        file_values = load_env_file(env_file)
+    for path in [base_file] + profile_files:
+        if os.path.exists(path):
+            file_values.update(load_env_file(path))
     cfg = dict(DEFAULTS)
     for k in cfg:
         if k in file_values:
             cfg[k] = file_values[k]
         if k in os.environ:
             cfg[k] = os.environ[k]
-    cfg["_env_file"] = env_file
+    cfg["_env_file"] = profile_files[-1] if profile_files else base_file
     return cfg
