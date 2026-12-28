@@ -218,3 +218,18 @@ E2E_BASE_URL=http://localhost:9081 node scripts/e2e/http-main-chain.mjs
 - **record 补录**：金样缺失时实例以 record 模式跑一轮（请求带 `X-E2E-Scenario`），
   请求/响应对（含流式分片）自动落盘并脱敏，随后随仓库提交转 replay。
 - 金样清单、未覆盖场景清单、单测守护详见 `fixtures/llm/README.md`。
+
+### 8.3 thinking-status-transition 用例的 LLM 边界（Round C 复盘缺口 #2：零真实网关）
+
+thinking-status-transition 浏览器用例（「思考中」状态透传，thinking-token-stream/agui-think-card
+线自带，本分支仅负责其 LLM 边界夹具）的解析入口为 join 探测助理（`E2E_AG_UI_AGENT_ID`，默认
+agent 6「E2E join 探测助手」）。Round C 实测其绑 magpie 真实网关时首块静默间隙导致用例
+flaky（retry 才绿）。两条夹具脚本均已确保该入口脱离真实网关：
+
+- `build_join_fixtures.py`（容器拓扑）：agent 6 S2SQL 绑 `e2e-s2sql-mock`
+  （`E2E_S2SQL_MOCK_BASE_URL`，约定 18001，golden 回放版 mock）；
+- `build_local_fixtures.py`（本机原生拓扑）：同上（原误绑 magpie id=2，已改绑 mock 模型）。
+
+标准问法「各公司名称的探测金额是多少」的金样双层在位：`golden/llm-golden.json`（python mock
+按问法逐字段回放，首块即达、无静默间隙）+ `fixtures/llm/rec-各公司名称的探测金额是多少.json`
+（ModelProvider 边界指纹金样，S2_E2E_LLM_MODE=replay 时拦截）。
