@@ -48,9 +48,6 @@ public class ChatStreamReq {
     /** 重新查询 run：覆盖解析的维度筛选 */
     private java.util.Set<com.tencent.supersonic.headless.api.pojo.request.QueryFilter> dimensionFilters;
 
-    /** 重新查询 run：修正 S2SQL 重新执行（服务端重查已落库解析，SQL 不经前端下发） */
-    private String editedStatement;
-
     /** AG-UI RunAgentInput.forwardedProps：官方 SDK 客户端把应用参数放在这里 */
     private java.util.Map<String, Object> forwardedProps;
 
@@ -94,9 +91,8 @@ public class ChatStreamReq {
             dimensionFilters = mapper.convertValue(forwardedProps.get("dimensionFilters"),
                     new com.fasterxml.jackson.core.type.TypeReference<java.util.Set<com.tencent.supersonic.headless.api.pojo.request.QueryFilter>>() {});
         }
-        if (editedStatement == null && forwardedProps.get("editedStatement") != null) {
-            editedStatement = str(forwardedProps.get("editedStatement"));
-        }
+        // 注意：不接受前端下发的 editedStatement/SQL 文本，服务端永远执行已落库解析，
+        // 不存在任意 SQL 执行入口（对齐上游，聊天卡片不提供编辑/执行 SQL 功能）
     }
 
     private static String str(Object value) {

@@ -11,7 +11,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { A2uiSurface, MarkdownComponentContext } from '@a2ui/react';
 import { MessageProcessor } from '@a2ui/web_core';
 import type { A2uiMessage } from '../../service/agUiStateMachine';
-import { supersonicChatCatalog, CandidateSelectorContext, SqlReexecuteContext, WorkflowActionsContext, ThinkingStreamContext } from './supersonicCatalog';
+import { supersonicChatCatalog, CandidateSelectorContext, WorkflowActionsContext, ThinkingStreamContext } from './supersonicCatalog';
 import MarkDown from '../ChatMsg/MarkDown';
 
 type Props = {
@@ -20,9 +20,6 @@ type Props = {
   /** 候选切换（切换候选 run：入参只带 parseId） */
   onSwitchCandidate?: (parseId: number) => void;
   activeParseId?: number;
-  /** 修正 S2SQL 重新执行（走 REST execute，保持原行为） */
-  onReexecuteEditedSql?: (editedSql: string, queryId?: number) => void;
-  sqlReexecuting?: boolean;
   /** 重新查询（意图解析筛选行/日期快捷范围） */
   onRequery?: (range?: { startDate: string; endDate: string }) => void;
   /** Workflow 节点按钮动作（导出日志等） */
@@ -42,8 +39,6 @@ const A2uiRenderer: React.FC<Props> = ({
   messages,
   onSwitchCandidate,
   activeParseId,
-  onReexecuteEditedSql,
-  sqlReexecuting,
   onRequery,
   onNodeAction,
   requeryLoading,
@@ -95,25 +90,21 @@ const A2uiRenderer: React.FC<Props> = ({
   }
   return (
     <CandidateSelectorContext.Provider value={{ onSwitchCandidate, activeParseId }}>
-      <SqlReexecuteContext.Provider
-        value={{ onReexecute: onReexecuteEditedSql, executing: sqlReexecuting }}
+      <WorkflowActionsContext.Provider
+        value={{ onRequery, onNodeAction, requeryLoading }}
       >
-        <WorkflowActionsContext.Provider
-          value={{ onRequery, onNodeAction, requeryLoading }}
-        >
         <ThinkingStreamContext.Provider
           value={{ liveText: streamingThinking, active: thinkingActive }}
         >
-        <MarkdownComponentContext.Provider value={ChatMarkdown}>
-          <div className="a2ui-renderer">
-            {surfaces.map(surface => (
-              <A2uiSurface key={surface.id} surface={surface} />
-            ))}
-          </div>
-        </MarkdownComponentContext.Provider>
+          <MarkdownComponentContext.Provider value={ChatMarkdown}>
+            <div className="a2ui-renderer">
+              {surfaces.map(surface => (
+                <A2uiSurface key={surface.id} surface={surface} />
+              ))}
+            </div>
+          </MarkdownComponentContext.Provider>
         </ThinkingStreamContext.Provider>
-        </WorkflowActionsContext.Provider>
-      </SqlReexecuteContext.Provider>
+      </WorkflowActionsContext.Provider>
     </CandidateSelectorContext.Provider>
   );
 };

@@ -1,0 +1,119 @@
+/**
+ * A2UI 卡片宽度锁定（响应式）：卡片宽度只跟随浏览器/容器宽度，与内容无关。
+ *
+ * 规则：
+ * - a2ui 自定义元素宿主（basic 目录 a2ui-basic-*、React 实现 a2ui-react-*）浏览器默认按
+ *   inline 渲染，统一改 block 并锁 100% 宽、min-width: 0，内容过宽时换行，不允许撑宽卡片；
+ * - SQL 代码块等 pre 内容 white-space: pre-wrap + 断行（长 token 中断行）；
+ * - 表格等天然宽内容：内层容器 overflow-x: auto 在卡片内部滚动，不撑宽外层卡片；
+ * - .a2ui-renderer overflow-x: hidden 兜底，任何内容不得产生横向溢出。
+ */
+
+.a2ui-renderer {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+// a2ui 自定义元素宿主：锁宽 + 块级布局（inline 默认值会导致卡片被内容撑开/错位）
+.a2ui-renderer a2ui-basic-text,
+.a2ui-renderer a2ui-basic-image,
+.a2ui-renderer a2ui-basic-icon,
+.a2ui-renderer a2ui-basic-video,
+.a2ui-renderer a2ui-basic-audioplayer,
+.a2ui-renderer a2ui-basic-row,
+.a2ui-renderer a2ui-basic-column,
+.a2ui-renderer a2ui-basic-list,
+.a2ui-renderer a2ui-basic-card,
+.a2ui-renderer a2ui-basic-tabs,
+.a2ui-renderer a2ui-basic-modal,
+.a2ui-renderer a2ui-basic-divider,
+.a2ui-renderer a2ui-basic-button,
+.a2ui-renderer a2ui-basic-textfield,
+.a2ui-renderer a2ui-basic-checkbox,
+.a2ui-renderer a2ui-basic-choicepicker,
+.a2ui-renderer a2ui-basic-slider,
+.a2ui-renderer a2ui-basic-datetimeinput,
+.a2ui-react-chart,
+.a2ui-react-table,
+.a2ui-react-metriccard,
+.a2ui-react-candidateselector,
+.a2ui-react-recallinfo,
+.a2ui-react-sqlview,
+.a2ui-react-workflownode,
+.a2ui-react-thinkingprocess,
+.a2ui-react-intentsummary,
+.a2ui-react-queryfilterrow,
+.a2ui-react-schemamap,
+.a2ui-react-fewshotlist,
+.a2ui-react-resultview {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+// 卡片本体（WorkflowNode antd Card / 意图解析 chips / 指标卡等）：不超出容器宽度
+.a2ui-renderer .a2ui-workflow-node,
+.a2ui-renderer .a2ui-metric-card,
+.a2ui-renderer .a2ui-intent-summary,
+.a2ui-renderer .a2ui-query-filter-row,
+.a2ui-renderer .a2ui-recall-info,
+.a2ui-renderer .a2ui-result-view,
+.a2ui-renderer .a2ui-sql-view,
+.a2ui-renderer .a2ui-schema-map,
+.a2ui-renderer .a2ui-fewshot-list {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+// antd Card 内部：标题行与正文都不得把卡片撑宽；正文文本换行
+.a2ui-renderer .ant-card-head-wrapper {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.a2ui-renderer .ant-card-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+// SQL 代码块：pre-wrap + 长 token 断行，不产生横向滚动
+.a2ui-renderer pre {
+  white-space: pre-wrap;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+// 表格等天然宽内容：卡片内层横向滚动（不撑宽外层卡片）
+.a2ui-renderer .ant-table-wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+// 图表容器：跟随容器宽度，不撑开卡片
+.a2ui-renderer .a2ui-result-view-chart,
+.a2ui-renderer .a2ui-result-view-table {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+// 验收核验补充：长 SQL（超长无空格 token）与超宽表格在卡片内部消化，外层零横向溢出
+.a2ui-renderer .a2ui-sql-view-code {
+  max-width: 100%;
+  overflow-x: auto; // 极端长 token 时 pre 内部滚动，兜底不撑破卡片
+}
+.a2ui-renderer .a2ui-result-view .ant-table-wrapper {
+  max-width: 100%;
+}
+.a2ui-renderer .a2ui-result-view .ant-table-container,
+.a2ui-renderer .a2ui-result-view .ant-table-content {
+  overflow-x: auto; // 表格内滚（卡片宽=容器宽，表格超出部分卡片内横向滚动）
+}

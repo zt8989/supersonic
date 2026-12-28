@@ -34,6 +34,7 @@ import com.tencent.supersonic.headless.api.pojo.SchemaElementMatch;
 import com.tencent.supersonic.headless.api.pojo.SemanticParseInfo;
 import com.tencent.supersonic.headless.api.pojo.response.ParseResp;
 import com.tencent.supersonic.headless.api.pojo.response.ParseTimeCostResp;
+import com.tencent.supersonic.headless.api.pojo.response.QueryState;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -182,8 +183,7 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             guarded.send(new RunStartedEvent(String.valueOf(chatId), runId));
 
             if (req.getParseId() != null && req.getQueryId() != null
-                    && (req.getDateInfo() != null || isNotEmpty(req.getDimensionFilters())
-                            || StringUtils.isNotBlank(req.getEditedStatement()))) {
+                    && (req.getDateInfo() != null || isNotEmpty(req.getDimensionFilters()))) {
                 // 重新查询 run（聊天 UI 同步重查唯一入口）：已落库解析 + 服务端覆盖日期/筛选后重查
                 runRequery(req, user, guarded, queryIdRef);
             } else if (req.getParseId() != null && req.getQueryId() != null
@@ -294,7 +294,8 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         }
     }
 
-    /** 重新查询 run：已落库解析 + 服务端覆盖日期/维度筛选后重查（聊天 UI 不再走同步 queryData） */
+    /** 重新查询 run：已落库解析 + 服务端覆盖日期/维度筛选后重查（聊天 UI 不再走同步 queryData；
+     * SQL 编辑一律不接受，永远执行服务端已落库解析，无任意 SQL 执行入口） */
     private void runRequery(ChatStreamReq req, User user, AgUiEventSink sink,
             AtomicReference<Long> queryIdRef) {
         SemanticParseInfo parseInfo =
@@ -336,6 +337,15 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             sink.send(runError(req.getRunId(), "requery_failed", "重新查询失败：无执行结果"));
             return;
         }
+        // 底层执行失败（errorMsg 带数据库真实错误，如 ORA-00907）：数据查询节点渲染失败态，
+        // 不再按成功空结果渲染导致前端永远"数据查询中"
+        if (isQueryFailed(queryResult)) {
+            String message = String.format("重新查询失败：%s", describeQueryFailure(queryResult));
+            composer.emitResultError(message, sink);
+            markRunFailed(req.getQueryId(), message);
+            sink.send(runError(req.getRunId(), "requery_failed", message));
+            return;
+        }
         queryResult.setQueryId(req.getQueryId());
         sink.send(new ToolCallEndEvent(toolCallId));
         Map<String, Object> content = new LinkedHashMap<>();
@@ -357,6 +367,34 @@ public class ChatStreamServiceImpl implements ChatStreamService {
 
     private boolean isNotEmpty(java.util.Collection<?> collection) {
         return collection != null && !collection.isEmpty();
+    }
+
+    /**
+     * 底层查询失败判定（包可见便于单测）：JdbcExecutor 会把 SQL 执行异常放进 errorMsg 后正常返回
+     * （queryState 可能仍被上游标成 SUCCESS），此时不能当空结果渲染。有数据行则视为部分成功（如
+     * 附带翻译告警的查询），仍按数据展示。
+     */
+    static boolean isQueryFailed(QueryResult queryResult) {
+        if (queryResult == null) {
+            return true;
+        }
+        if (CollectionUtils.isNotEmpty(queryResult.getQueryResults())) {
+            return false;
+        }
+        return queryResult.getQueryState() != QueryState.SUCCESS
+                || StringUtils.isNotBlank(queryResult.getErrorMsg());
+    }
+
+    /** 执行失败的可读原因（包可见便于单测）：优先透出数据库真实错误（如 ORA-00907） */
+    static String describeQueryFailure(QueryResult queryResult) {
+        if (queryResult == null) {
+            return "服务端执行 top-1 候选失败：无执行结果";
+        }
+        if (StringUtils.isNotBlank(queryResult.getErrorMsg())) {
+            return String.format("SQL 执行失败：%s", queryResult.getErrorMsg());
+        }
+        return String.format("执行失败（queryState=%s）",
+                queryResult.getQueryState() == null ? "UNKNOWN" : queryResult.getQueryState().name());
     }
 
     /** 切换候选 run：只信任服务端落库的解析（同样按 思考/意图解析 → SQL 生成 → 数据查询 逐节点下发） */
@@ -532,6 +570,15 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             sink.send(runError(runId, "execute_failed", "服务端执行 top-1 候选失败：无执行结果"));
             return;
         }
+        // 底层执行失败（JdbcExecutor 吞掉 SQL 异常放进 errorMsg 正常返回，如 ORA-00907）：
+        // 数据查询节点渲染失败态与真实原因，不再按成功空结果渲染导致前端永远"数据查询中"
+        if (isQueryFailed(queryResult)) {
+            String message = describeQueryFailure(queryResult);
+            composer.emitResultError(message, sink);
+            markRunFailed(queryId, message);
+            sink.send(runError(runId, "execute_failed", message));
+            return;
+        }
         // 执行成功才收 TOOL_CALL_END，随后 TOOL_CALL_RESULT
         sink.send(new ToolCallEndEvent(sqlExecuteToolCallId));
 
@@ -630,8 +677,15 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             components.add(workflowNode("intent_node_" + queryId, "意图解析", "file-search", costMs,
                     false, false, null, bodyId,
                     parseError == null ? null : binding("/parseError")));
-            components.add(column(bodyId, List.of("intent_summary_" + queryId,
-                    "intent_filter_" + queryId, "intent_tabs_" + queryId)));
+            // 筛选条件行：仅当解析确实带日期区间时才下发（无筛选不渲染整行，避免空筛选行常显）
+            boolean hasDateFilter = dataModel.get("parseInfo") instanceof Map
+                    && ((Map<?, ?>) dataModel.get("parseInfo")).get("dateInfo") != null;
+            List<String> intentChildren = new ArrayList<>(
+                    List.of("intent_summary_" + queryId, "intent_tabs_" + queryId));
+            if (hasDateFilter) {
+                intentChildren.add(1, "intent_filter_" + queryId);
+            }
+            components.add(column(bodyId, intentChildren));
 
             Map<String, Object> summary =
                     a2uiComponent("IntentSummary", "intent_summary_" + queryId);
@@ -641,11 +695,13 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             summary.put("dimensions", binding("/parseInfo/dimensions"));
             components.add(summary);
 
-            Map<String, Object> filter =
-                    a2uiComponent("QueryFilterRow", "intent_filter_" + queryId);
-            filter.put("queryText", binding("/queryText"));
-            filter.put("dateInfo", binding("/parseInfo/dateInfo"));
-            components.add(filter);
+            if (hasDateFilter) {
+                Map<String, Object> filter =
+                        a2uiComponent("QueryFilterRow", "intent_filter_" + queryId);
+                filter.put("queryText", binding("/queryText"));
+                filter.put("dateInfo", binding("/parseInfo/dateInfo"));
+                components.add(filter);
+            }
 
             Map<String, Object> recall = a2uiComponent("RecallInfo", "recall_" + queryId);
             recall.put("queryId", queryId);
@@ -731,7 +787,7 @@ public class ChatStreamServiceImpl implements ChatStreamService {
                         (Map<String, Object>) dataModel.get("parseInfo"), top1, null));
             }
             List<Map<String, Object>> actions = new ArrayList<>();
-            actions.add(nodeAction("LLM解析S2SQL", "tab:parsed_sql_" + queryId));
+            // 卡片头部不再放「LLM解析S2SQL」入口：与下方同名 Tab 重复（只保留导出日志；收起由 collapsible 提供）
             actions.add(nodeAction("导出日志", "export_log"));
 
             String tabsId = "sql_tabs_" + queryId;
@@ -756,7 +812,7 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             correctedSql.put("queryId", queryId);
             correctedSql.put("label", "修正S2SQL");
             correctedSql.put("sql", binding("/parseInfo/correctedS2SQL"));
-            correctedSql.put("editable", true);
+            // 对齐上游：修正S2SQL 只展示/复制，不提供编辑与执行入口（无 editable）
             components.add(correctedSql);
 
             Map<String, Object> finalSql = a2uiComponent("SqlView", "final_sql_" + queryId);

@@ -52,6 +52,35 @@ class SqlDialectFactoryTest {
     }
 
     @Test
+    void oracleDerivedTableAliasMustNotUseAs() throws Exception {
+        // Oracle 不接受派生表 AS 别名（ORA-00907 缺失右括号）：dialect.allowsAs() 必须为 false，
+        // FROM (SELECT ...) AS t2 要渲染成 FROM (SELECT ...) t2
+        assertFalse(((SemanticOracleDialect) SqlDialectFactory.getSqlDialect(EngineType.ORACLE))
+                .allowsAs(), "Oracle dialect must not allow AS for table aliases");
+        String sql = toSql(EngineType.ORACLE,
+                "SELECT t2.field_a, t3.field_b FROM (SELECT * FROM db_a.model_a) AS t2 "
+                        + "LEFT JOIN (SELECT * FROM db_b.model_b) AS t3 ON t2.id = t3.id");
+        String normalized = sql.replaceAll("\\s+", " ");
+        assertFalse(sql.toUpperCase().contains(" AS "), "derived table alias must not use AS: " + sql);
+        assertTrue(normalized.contains("FROM (SELECT * FROM db_a.model_a) t2"), sql);
+        assertTrue(normalized.contains("LEFT JOIN (SELECT * FROM db_b.model_b) t3"), sql);
+        // 列别名不受影响（Oracle 接受无 AS 的列别名）
+        String columnAliasSql = toSql(EngineType.ORACLE,
+                "SELECT field_a AS alias_a FROM t_1");
+        assertFalse(columnAliasSql.toUpperCase().contains(" AS "), columnAliasSql);
+        assertTrue(columnAliasSql.contains("alias_a"), columnAliasSql);
+        // WITH 子句仍保留 AS（Oracle WITH 语法要求 AS，与派生表别名无关）
+        String withSql = toSql(EngineType.ORACLE,
+                "WITH t_5 AS (SELECT field_a FROM (SELECT * FROM t_1) t2) SELECT field_a FROM t_5");
+        assertTrue(withSql.replaceAll("\\s+", " ").toUpperCase().contains("WITH T_5 AS"), withSql);
+        assertFalse(withSql.toUpperCase().contains(") AS T2"), withSql);
+        // 生成的 SQL 仍可被 JSqlParser 解析（Oracle 行数改写链路依赖重新解析）
+        String rewritten = OracleSqlRewriteUtil.rewriteRowLimit(sql, 200);
+        assertFalse(rewritten.toUpperCase().contains("LIMIT"), rewritten);
+        assertTrue(rewritten.toUpperCase().contains("ROWNUM"), rewritten);
+    }
+
+    @Test
     void oracleGeneratedSqlShouldKeepPlainIdentifiersUnquoted() throws Exception {
         String sql = toSql(EngineType.ORACLE, "SELECT field_a, COUNT(1) FROM t_1 GROUP BY field_a");
         assertTrue(sql.contains("SELECT field_a, COUNT(1)"), sql);

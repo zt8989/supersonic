@@ -25,6 +25,16 @@ public class SemanticOracleDialect extends SemanticSqlDialect {
         super(context);
     }
 
+    /**
+     * Oracle 不接受派生表/表别名的 AS（FROM (SELECT ...) AS t2 报 ORA-00907 缺失右括号），
+     * 与 Calcite 官方 OracleSqlDialect 对齐返回 false；SqlAsOperator 按 dialect.allowsAs()
+     * 决定是否输出 AS，列别名（无 AS 形式）与 WITH 子句（SqlWithItem 固定输出 AS）均合法。
+     */
+    @Override
+    public boolean allowsAs() {
+        return false;
+    }
+
     @Override
     protected boolean identifierNeedsQuote(String name) {
         return DialectIdentifierQuoting.identifierNeedsQuoting(name, ORACLE_RESERVED);

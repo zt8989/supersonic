@@ -30,8 +30,6 @@ export interface AgUiChatArgs {
   dateInfo?: any;
   /** 重新查询 run：覆盖解析的维度筛选 */
   dimensionFilters?: any[];
-  /** 重新查询 run：修正 S2SQL 重新执行（服务端重查已落库解析） */
-  editedStatement?: string;
 }
 
 export interface AgUiChatResult {

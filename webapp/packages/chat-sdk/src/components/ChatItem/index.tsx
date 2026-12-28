@@ -425,9 +425,10 @@ const ChatItem: React.FC<Props> = ({
     });
   };
 
-  /** 重新查询/修正S2SQL 重新执行的流式统一入口：queryId+parseId + 服务端覆盖条件（聊天 UI 不再走同步 REST） */
+  /** 重新查询的流式统一入口：queryId+parseId + 服务端覆盖条件（聊天 UI 不再走同步 REST；
+   * 不提供 SQL 编辑执行入口，永远执行服务端已落库解析） */
   const runRequeryStream = async (
-    overrides: { dateInfo?: any; dimensionFilters?: any[]; editedStatement?: string },
+    overrides: { dateInfo?: any; dimensionFilters?: any[] },
     settleLoading: 'execute' | 'switch' = 'execute'
   ) => {
     const targetChatId = conversationIdRef.current;
@@ -468,11 +469,6 @@ const ChatItem: React.FC<Props> = ({
         setExecuteLoading(false);
       }
     }
-  };
-
-  /** 修正 S2SQL 编辑后重新执行（A2UI SqlView「重新执行」入口）：走流式重新查询 run */
-  const executeEditedSql = async (editedSql: string) => {
-    await runRequeryStream({ editedStatement: editedSql });
   };
 
   /** 重新查询（ParseTip/ExpandParseTip 刷新）：按当前筛选与日期范围走流式重查 */
@@ -748,8 +744,6 @@ const ChatItem: React.FC<Props> = ({
                     <A2uiRenderer
                       messages={a2uiMessages}
                       activeParseId={parseInfo?.id}
-                      sqlReexecuting={executeLoading}
-                      onReexecuteEditedSql={executeEditedSql}
                       onSwitchCandidate={candidateParseId => {
                         if (parseInfo?.queryId) {
                           onExpandSelectParseInfo({
