@@ -158,9 +158,11 @@ class OracleAdaptorTest {
                         + "ORDER BY field_a DESC) WHERE ROWNUM <= 1000",
                 adaptor.appendLimit("SELECT field_a, COUNT(1) FROM t_1 GROUP BY field_a "
                         + "ORDER BY field_a DESC", 1000));
+        // WITH 子句必须提升到语句顶层（Oracle 不允许 WITH 出现在子查询里，ORA-32034），
+        // 包裹只作用于 WITH 之后的主体 SELECT
         assertEquals(
-                "SELECT * FROM (WITH t AS (SELECT field_a FROM t_1) SELECT field_a FROM t) "
-                        + "WHERE ROWNUM <= 1000",
+                "WITH t AS (SELECT field_a FROM t_1) "
+                        + "SELECT * FROM (SELECT field_a FROM t) WHERE ROWNUM <= 1000",
                 adaptor.appendLimit("WITH t AS (SELECT field_a FROM t_1) SELECT field_a FROM t",
                         1000));
     }

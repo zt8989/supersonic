@@ -160,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
             parsed = json.loads(body)
         except Exception:
             parsed = {}
-        with open(_REQUEST_LOG, 'a') as f:
+        with open(_REQUEST_LOG, 'a', encoding='utf-8') as f:
             f.write(body[:800] + '\n---\n')
             f.write(json.dumps({'reasoning_effort': parsed.get('reasoning_effort', '<absent>'),
                                 'model': parsed.get('model'), 'stream': parsed.get('stream')},
@@ -180,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
                     content = m.get("content") or ""
             content = content[:400]
             from_golden = False
-        with open(_REQUEST_LOG, 'a') as f:
+        with open(_REQUEST_LOG, 'a', encoding='utf-8') as f:
             f.write(json.dumps({'golden': from_golden,
                                 'callSite': answer_call_site(body) is not None,
                                 'question': _question_text(parsed) if S2SQL_FORMAT_MARK in body else None},
