@@ -3,7 +3,8 @@
 
 用法：python up.py [--timeout 600]
   - SUPERSONIC_JWT_SECRET 自动从同目录 compose.env 读取
-  - 端口：webapp 网关 E2E_APP_HOST_PORT（缺省 19080，与 podman-compose.yml 注入口径一致）、pg 15432
+  - 端口：本脚本等待的是网关（webapp-proxy.py）地址：PODMAN_GATEWAY_URL/PODMAN_GATEWAY_PORT（缺省 19080）；
+    注意这与 podman-compose.yml 的 E2E_APP_HOST_PORT（直连后端容器端口，缺省 19081）是两个不同变量，勿混淆
 """
 import argparse, json, os, subprocess, sys, time, urllib.request
 

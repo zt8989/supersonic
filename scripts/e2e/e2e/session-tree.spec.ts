@@ -155,17 +155,25 @@ async function waitForTree(
   const intervalMs = Math.min(opts?.intervalMs ?? env.mockPollIntervalMs, 5_000);
   const deadline = Date.now() + timeoutMs;
   let last: TreeSummary | undefined;
+  // 复审 MINOR：轮询中的瞬时错误（网关 502/连接重置等）不中止等待——容忍并继续下一轮，
+  // 超时报因时带错误计数；只有超时本身才失败
+  let transientErrors = 0;
   while (Date.now() < deadline) {
-    last = await apiGet<TreeSummary>(env.baseUrl, token, `/api/chat/session/${chatId}/tree`);
-    if (predicate(last)) {
-      return last;
+    try {
+      last = await apiGet<TreeSummary>(env.baseUrl, token, `/api/chat/session/${chatId}/tree`);
+      if (predicate(last)) {
+        return last;
+      }
+    } catch {
+      transientErrors += 1;
     }
     await new Promise<void>((resolve) => setTimeout(resolve, intervalMs));
   }
   throw new Error(
     `[条件等待超时] ${label}：${timeoutMs}ms 内未满足（轮询 ${intervalMs}ms）\n` +
       `- 未到事件：GET ${env.baseUrl}/api/chat/session/${chatId}/tree 持续未满足期望条件` +
-      `（最后 nodeCount=${last?.nodeCount}，nodes=${(last?.nodes ?? []).length} 条）\n` +
+      `（最后 nodeCount=${last?.nodeCount}，nodes=${(last?.nodes ?? []).length} 条` +
+      `${transientErrors ? `；轮询中容忍瞬时错误 ${transientErrors} 次（网关/连接类）` : ""}）\n` +
       `- 排查指向：实例侧日志（容器栈 compose logs rc-app / 部署目录 logs/）；` +
       `本用例只等待服务端事件，不重试请求`,
   );
