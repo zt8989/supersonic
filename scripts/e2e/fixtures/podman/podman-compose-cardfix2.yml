@@ -1,0 +1,56 @@
+# card-fix2 独立验收栈 v2（镜像内嵌 release，不走 bind-mount——规避 9p 挂起）
+#   pg:        25432 -> 5432，独立新建库 supersonic_cardfix2_e2e
+#   standalone: 19089 -> 9080（前台直跑 java，镜像内嵌 release）
+# 启动：
+#   set SUPERSONIC_JWT_SECRET=<compose-cardfix2.env 中的值>
+#   podman-compose -f podman-compose-cardfix2.yml up -d
+services:
+  supersonic_cardfix2_postgres:
+    image: registry.cn-hangzhou.aliyuncs.com/fastgpt/pgvector:0.8.0-pg15
+    privileged: true
+    container_name: e2e_cardfix2_postgres
+    environment:
+      LANG: 'C.UTF-8'
+      POSTGRES_ROOT_PASSWORD: root_password
+      POSTGRES_DATABASE: postgres
+      POSTGRES_USER: supersonic_user
+      POSTGRES_PASSWORD: supersonic_password
+    ports:
+      - "25432:5432"
+    networks:
+      - supersonic_cardfix2_network
+    healthcheck:
+      test: ["CMD-SHELL", "sh -c 'pg_isready -U supersonic_user -d postgres'"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  supersonic_cardfix2_standalone:
+    image: localhost/supersonic-standalone:cardfix2
+    privileged: true
+    container_name: e2e_cardfix2_standalone
+    environment:
+      S2_DB_TYPE: postgres
+      SUPERSONIC_JWT_SECRET: ${SUPERSONIC_JWT_SECRET:?Set SUPERSONIC_JWT_SECRET}
+      S2_DB_HOST: supersonic_cardfix2_postgres
+      S2_DB_PORT: 5432
+      S2_DB_DATABASE: supersonic_cardfix2_e2e
+      S2_DB_USER: supersonic_user
+      S2_DB_PASSWORD: supersonic_password
+    ports:
+      - "19089:9080"
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 3072M
+    depends_on:
+      supersonic_cardfix2_postgres:
+        condition: service_healthy
+    networks:
+      - supersonic_cardfix2_network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+networks:
+  supersonic_cardfix2_network:

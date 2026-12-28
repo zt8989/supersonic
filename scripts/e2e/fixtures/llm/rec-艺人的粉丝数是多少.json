@@ -1,0 +1,82 @@
+{
+  "scenario": "rec-艺人的粉丝数是多少",
+  "description": "recorded live during acceptance record round (dedup_llm_records_to_golden.py)；无 X-E2E-Scenario，按指纹匹配",
+  "records": [
+    {
+      "fingerprint": "4a343edd8d1b965fa34d0834289cba1684f8c577c711588c3c5d0ff8964042ef",
+      "recordedAt": "2026-12-26T13:58:15.654172900Z",
+      "source": "record",
+      "messages": [
+        {
+          "role": "USER",
+          "text": "#Role: You are a data analyst experienced in SQL languages.\n#Task: You will be provided with a natural language question asked by users,please convert it to a SQL query so that relevant data could be returned by executing the SQL query against underlying database.\n#Rules:\n1.SQL columns and values must be mentioned in the `Schema`, DO NOT hallucinate.\n2.ALWAYS specify time range using `>`,`<`,`>=`,`<=` operator.\n3.DO NOT include time range in the where clause if not explicitly expressed in the `Question`.\n4.DO NOT calculate date range using functions.\n5.ALWAYS use `with` statement if nested aggregation is needed.\n6.ALWAYS enclose alias declared by `AS` command in underscores.\n7.Alias created by `AS` command must be in the same language ast the `Question`.\n#Exemplars: \nQuestion:超音数近12个月访问人数 按部门,Schema:DatabaseType=[h2], Table=[超音数产品], PartitionTimeField=[数据日期 FORMAT 'yyyy-MM-dd'], Metrics=[<访问次数 ALIAS 'pv' COMMENT '一段时间内用户的访问次数' AGGREGATE 'SUM'>,<访问用户数 ALIAS 'UV,访问人数,' COMMENT '访问的用户个数' AGGREGATE 'COUNT'>,<人均访问次数 ALIAS '平均访问次数,' COMMENT '每个用户平均访问的次数'>], Dimensions=[<部门>,<数据日期>], Values=[],SideInfo:CurrentDate=[2022-11-06],SQL:SELECT 部门, 数据日期, 访问人数 FROM 超音数产品 WHERE 数据日期 >= '2021-11-06' AND 数据日期 <= '2022-11-06'\nQuestion:超音数访问时长小于1小时，且来自美术部的用户是哪些,Schema:DatabaseType=[h2], Table:[超音数产品], PartitionTimeField=[数据日期 FORMAT 'yyyy-MM-dd'], Metrics:[<访问时长 COMMENT '一段时间内用户的访问时长' AGGREGATE 'SUM'>], Dimensions:[<用户>,<数据日期>], Values:[<部门='美术部'>],SideInfo:CurrentDate=[2023-07-31],DomainTerms=[<核心用户 COMMENT '用户为tom和lucy'>],SQL:SELECT 用户 FROM 超音数产品 WHERE 部门 = '美术部' AND 访问时长 < 1\nQuestion:过去半个月忠实用户有哪一些,Schema:DatabaseType=[h2], Table=[超音数产品], PartitionTimeField=[数据日期 FORMAT 'yyyy-MM-dd'], Metrics=[<访问次数 ALIAS 'pv' COMMENT '一段时间内用户的访问次数' AGGREGATE 'SUM'>], Dimensions=[<用户>,<数据日期>], Values=[],SideInfo:CurrentDate=[2023-09-15],DomainTerms=[<忠实用户 COMMENT '一段时间内总访问次数大于100的用户'>],SQL:SELECT 用户 FROM 超音数产品 WHERE 数据日期 >= '2023-09-01' AND 数据日期 <= '2023-09-15' GROUP BY 用户 HAVING SUM(访问次数) > 100\nQuestion:过去半个月核心用户的访问次数,Schema:DatabaseType=[h2], Table=[超音数产品], PartitionTimeField=[数据日期 FORMAT 'yyyy-MM-dd'], Metrics=[<访问次数 ALIAS 'pv' COMMENT '一段时间内用户的访问次数' AGGREGATE 'SUM'>], Dimensions=[<部门>,<数据日期>], Values=[],SideInfo:CurrentDate=[2023-09-15],DomainTerms=[<核心用户 COMMENT '用户为alice'>],SQL:SELECT 用户,SUM(访问次数) FROM 超音数产品 WHERE 用户='alice' AND 数据日期 >= '2023-09-01' AND 数据日期 <= '2023-09-15' GROUP BY 用户\nQuestion:超音数访问次数大于1k的部门是哪些,Schema:DatabaseType=[h2], Table=[超音数产品], PartitionTimeField=[数据日期 FORMAT 'yyyy-MM-dd'], Metrics=[<访问次数 ALIAS 'pv' COMMENT '一段时间内用户的访问次数' AGGREGATE 'SUM'>], Dimensions=[<部门>,<数据日期>], Values=[],SideInfo:CurrentDate=[2023-09-14],SQL:SELECT 部门 FROM 超音数产品 WHERE 访问次数 > 1000\n#Query: Question:艺人的粉丝数是多少,Schema:DatabaseType=[POSTGRESQL], DatabaseVersion=[], Table=[winbuddy 数据集], PartitionTimeField=[消息时间 FORMAT 'yyyy-MM-dd'], PrimaryKeyField=[], Metrics=[], Dimensions=[<消息时间 DATATYPE 'TIMESTAMP' FORMAT 'yyyy-MM-dd' COMMENT '消息时间;此维度支持按天/按月聚合'>], Values=[],SideInfo:<system-reminder>\nCurrentDate=[2026-12-26]\n</system-reminder>\nYou must answer strictly in the following JSON format: {\n\"thought\": (thought or remarks to tell users about the sql, make it short.; type: string),\n\"sql\": (sql to generate; type: string)\n}"
+        }
+      ],
+      "messagesJson": "[{\"contents\":[{\"text\":\"#Role: You are a data analyst experienced in SQL languages.\\n#Task: You will be provided with a natural language question asked by users,please convert it to a SQL query so that relevant data could be returned by executing the SQL query against underlying database.\\n#Rules:\\n1.SQL columns and values must be mentioned in the `Schema`, DO NOT hallucinate.\\n2.ALWAYS specify time range using `>`,`<`,`>=`,`<=` operator.\\n3.DO NOT include time range in the where clause if not explicitly expressed in the `Question`.\\n4.DO NOT calculate date range using functions.\\n5.ALWAYS use `with` statement if nested aggregation is needed.\\n6.ALWAYS enclose alias declared by `AS` command in underscores.\\n7.Alias created by `AS` command must be in the same language ast the `Question`.\\n#Exemplars: \\nQuestion:超音数近12个月访问人数 按部门,Schema:DatabaseType=[h2], Table=[超音数产品], PartitionTimeField=[数据日期 FORMAT 'yyyy-MM-dd'], Metrics=[<访问次数 ALIAS 'pv' COMMENT '一段时间内用户的访问次数' AGGREGATE 'SUM'>,<访问用户数 ALIAS 'UV,访问人数,' COMMENT '访问的用户个数' AGGREGATE 'COUNT'>,<人均访问次数 ALIAS '平均访问次数,' COMMENT '每个用户平均访问的次数'>], Dimensions=[<部门>,<数据日期>], Values=[],SideInfo:CurrentDate=[2022-11-06],SQL:SELECT 部门, 数据日期, 访问人数 FROM 超音数产品 WHERE 数据日期 >= '2021-11-06' AND 数据日期 <= '2022-11-06'\\nQuestion:超音数访问时长小于1小时，且来自美术部的用户是哪些,Schema:DatabaseType=[h2], Table:[超音数产品], PartitionTimeField=[数据日期 FORMAT 'yyyy-MM-dd'], Metrics:[<访问时长 COMMENT '一段时间内用户的访问时长' AGGREGATE 'SUM'>], Dimensions:[<用户>,<数据日期>], Values:[<部门='美术部'>],SideInfo:CurrentDate=[2023-07-31],DomainTerms=[<核心用户 COMMENT '用户为tom和lucy'>],SQL:SELECT 用户 FROM 超音数产品 WHERE 部门 = '美术部' AND 访问时长 < 1\\nQuestion:过去半个月忠实用户有哪一些,Schema:DatabaseType=[h2], Table=[超音数产品], PartitionTimeField=[数据日期 FORMAT 'yyyy-MM-dd'], Metrics=[<访问次数 ALIAS 'pv' COMMENT '一段时间内用户的访问次数' AGGREGATE 'SUM'>], Dimensions=[<用户>,<数据日期>], Values=[],SideInfo:CurrentDate=[2023-09-15],DomainTerms=[<忠实用户 COMMENT '一段时间内总访问次数大于100的用户'>],SQL:SELECT 用户 FROM 超音数产品 WHERE 数据日期 >= '2023-09-01' AND 数据日期 <= '2023-09-15' GROUP BY 用户 HAVING SUM(访问次数) > 100\\nQuestion:过去半个月核心用户的访问次数,Schema:DatabaseType=[h2], Table=[超音数产品], PartitionTimeField=[数据日期 FORMAT 'yyyy-MM-dd'], Metrics=[<访问次数 ALIAS 'pv' COMMENT '一段时间内用户的访问次数' AGGREGATE 'SUM'>], Dimensions=[<部门>,<数据日期>], Values=[],SideInfo:CurrentDate=[2023-09-15],DomainTerms=[<核心用户 COMMENT '用户为alice'>],SQL:SELECT 用户,SUM(访问次数) FROM 超音数产品 WHERE 用户='alice' AND 数据日期 >= '2023-09-01' AND 数据日期 <= '2023-09-15' GROUP BY 用户\\nQuestion:超音数访问次数大于1k的部门是哪些,Schema:DatabaseType=[h2], Table=[超音数产品], PartitionTimeField=[数据日期 FORMAT 'yyyy-MM-dd'], Metrics=[<访问次数 ALIAS 'pv' COMMENT '一段时间内用户的访问次数' AGGREGATE 'SUM'>], Dimensions=[<部门>,<数据日期>], Values=[],SideInfo:CurrentDate=[2023-09-14],SQL:SELECT 部门 FROM 超音数产品 WHERE 访问次数 > 1000\\n#Query: Question:艺人的粉丝数是多少,Schema:DatabaseType=[POSTGRESQL], DatabaseVersion=[], Table=[winbuddy 数据集], PartitionTimeField=[消息时间 FORMAT 'yyyy-MM-dd'], PrimaryKeyField=[], Metrics=[], Dimensions=[<消息时间 DATATYPE 'TIMESTAMP' FORMAT 'yyyy-MM-dd' COMMENT '消息时间;此维度支持按天/按月聚合'>], Values=[],SideInfo:<system-reminder>\\nCurrentDate=[2026-12-26]\\n</system-reminder>\\nYou must answer strictly in the following JSON format: {\\n\\\"thought\\\": (thought or remarks to tell users about the sql, make it short.; type: string),\\n\\\"sql\\\": (sql to generate; type: string)\\n}\",\"type\":\"TEXT\"}],\"type\":\"USER\"}]",
+      "response": {
+        "text": "{\n\"thought\": \"无法生成有效SQL：当前Schema（winbuddy 数据集）中仅包含'消息时间'维度，缺少'艺人'、'粉丝数'相关字段，按照规则不进行字段幻觉。\",\n\"sql\": \"\"\n}",
+        "aiMessageJson": "{\"text\":\"{\\n\\\"thought\\\": \\\"无法生成有效SQL：当前Schema（winbuddy 数据集）中仅包含'消息时间'维度，缺少'艺人'、'粉丝数'相关字段，按照规则不进行字段幻觉。\\\",\\n\\\"sql\\\": \\\"\\\"\\n}\",\"toolExecutionRequests\":[],\"type\":\"AI\"}",
+        "finishReason": "STOP",
+        "tokenUsage": {
+          "inputTokenCount": 1090,
+          "outputTokenCount": 636,
+          "totalTokenCount": 1726
+        }
+      },
+      "streamChunks": [
+        "{\n",
+        "\"",
+        "thought",
+        "\":",
+        " \"",
+        "无法",
+        "生成",
+        "有效",
+        "SQL",
+        "：",
+        "当前",
+        "Schema",
+        "（",
+        "win",
+        "b",
+        "uddy",
+        " 数据",
+        "集",
+        "）",
+        "中",
+        "仅",
+        "包含",
+        "'",
+        "消息",
+        "时间",
+        "'",
+        "维度",
+        "，",
+        "缺少",
+        "'",
+        "艺人",
+        "'",
+        "、",
+        "'",
+        "粉丝",
+        "数",
+        "'",
+        "相关",
+        "字段",
+        "，",
+        "按照",
+        "规则",
+        "不",
+        "进行",
+        "字段",
+        "幻觉",
+        "。\",\n",
+        "\"",
+        "sql",
+        "\":",
+        " \"\"\n",
+        "}"
+      ]
+    }
+  ]
+}

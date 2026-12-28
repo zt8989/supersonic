@@ -10,6 +10,14 @@ const { REACT_APP_ENV = 'dev', RUN_TYPE } = process.env;
 
 import ENV_CONFIG from './envConfig';
 
+/**
+ * iconfont 离线/在线开关（构建期决定，缺省 offline；与 defaultSettings 保持同一规则）：
+ * - online：iconfont.cn CDN；offline：本地 public/icons/iconfont/ 资源。
+ * 下面 define 里把归一化后的 ICONFONT_MODE 和宿主 PUBLIC_PATH 注入 bundle，
+ * 供 chat-sdk 源码（经 alias 直引）在打包期读到同样的开关。
+ */
+const ICONFONT_MODE = process.env.ICONFONT_MODE === 'online' ? 'online' : 'offline';
+
 export default defineConfig({
   define: {
     // 添加这个自定义的环境变量
@@ -20,6 +28,8 @@ export default defineConfig({
       CHAT_API_BASE_URL: '/api/chat/',
       AUTH_API_BASE_URL: '/api/auth/',
       SHOW_TAG: false,
+      ICONFONT_MODE,
+      PUBLIC_PATH: publicPath,
       ...ENV_CONFIG,
     },
   },

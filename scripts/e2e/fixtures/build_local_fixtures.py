@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
 """本机 e2e 夹具构建（改造自 build_join_fixtures.py，适配本机部署）。
 
-与原版的差异（本机无 docker/mysql/mock，统一走 magpie + 本地 PostgreSQL）：
+与原版的差异（本机无 docker/mysql，统一走本地 PostgreSQL）：
 - 数据源：复用/创建指向 127.0.0.1:5432/postgres 的 POSTGRESQL 数据源（表已由 make_local_tables.java 灌好）
 - winbuddy 助理（agent 5）：winbuddy 用户消息模型 + winbuddy 数据集，S2SQL 绑 magpie 模型（id=2）
-- join 探测夹具（agent 6）：company/probe/isolated 三模型 + join 数据集，S2SQL 同样绑 magpie
-- 不再创建 e2e-s2sql-mock 模型（原指向 mock 18001，现直接复用 magpie 模型）
+- join 探测夹具（agent 6）：company/probe/isolated 三模型 + join 数据集，S2SQL 绑 e2e-s2sql-mock
+  （Round C 复盘缺口 #2：agent 6 是 agui-stream 与 thinking-status-transition 浏览器用例的
+  解析入口（E2E_AG_UI_AGENT_ID 默认 6），原绑 magpie 真实网关时首块静默间隙导致 transition
+  浏览器用例 flaky（retry 才绿）；改绑 golden 回放 mock 后解析确定性、零真实网关依赖；
+  golden/llm-golden.json 已含其标准问法「各公司名称的探测金额是多少」）
+- e2e-s2sql-mock 模型：创建/复用（baseUrl 由 E2E_S2SQL_MOCK_BASE_URL 注入，
+  缺省 127.0.0.1:18001/v1 本机原生口径）
 
 用法：python3 fixtures/build_local_fixtures.py [--base http://localhost:9080]
-前置：实例已启动；make_local_tables.java 已执行（表与数据就位）。
+前置：实例已启动；make_local_tables.java 已执行（表与数据就位）；fixtures/s2sql_mock.py 已启动。
 """
 import argparse, json, os, urllib.request, urllib.error
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--base", default="http://localhost:9080")
+parser.add_argument("--base", default=os.environ.get("E2E_BASE_URL", "http://localhost:9080"))
 args = parser.parse_args()
 BASE = args.base.rstrip("/")
 
@@ -24,6 +29,9 @@ if PASSWORD != "123456":
     raise SystemExit("本脚本仅支持 E2E_ADMIN_PASSWORD=123456（密文常量口径，见 account.ts）")
 
 MAGPIE_MODEL_ID = 2  # s2_chat_model id=2 "magpie"，baseUrl 127.0.0.1:3425/v1
+# S2SQL 解析 mock（golden 回放版，仓库内 fixtures/s2sql_mock.py）；
+# 环境无关：baseUrl 必须可按环境注入，缺省仅本机原生部署口径
+S2SQL_MOCK_BASE_URL = os.environ.get("E2E_S2SQL_MOCK_BASE_URL", "http://127.0.0.1:18001/v1")
 
 
 def http(method, path, body=None, token=None):
@@ -237,9 +245,33 @@ else:
 
 DS_JOIN = ensure_dataset("E2E join 探测数据集", "e2e_join_probe_ds",
                          [M_COMPANY, M_PROBE, M_ISOLATED])
+# ---- e2e-s2sql-mock 模型（agent 6 解析用；缺口 #2：脱离 magpie 真实网关） ----
+mock_models = call("GET", "/api/chat/model/getModelList")["data"] or []
+mock_model = find(mock_models, name="e2e-s2sql-mock")
+if not mock_model:
+    call("POST", "/api/chat/model", {
+        "name": "e2e-s2sql-mock",
+        "config": {"provider": "OPEN_AI",
+                   "baseUrl": S2SQL_MOCK_BASE_URL,
+                   "apiKey": "sk-e2e", "modelName": "e2e-s2sql-mock",
+                   "temperature": 0, "timeOut": 60}})
+    mock_model = find(call("GET", "/api/chat/model/getModelList")["data"], name="e2e-s2sql-mock")
+MOCK_MODEL_ID = mock_model and mock_model.get("id")
+assert MOCK_MODEL_ID, "e2e-s2sql-mock 模型创建失败"
+print("mock chat model e2e-s2sql-mock id:", MOCK_MODEL_ID, "baseUrl:", S2SQL_MOCK_BASE_URL)
+
 agent6 = ensure_agent(6, "E2E join 探测助手",
                       "e2e 夹具：AG-UI 流 + join 图守卫用例（agui-stream.spec/chatbi Q3）",
-                      DS_JOIN["id"], MAGPIE_MODEL_ID, viewers=["e2e_bot"])
+                      DS_JOIN["id"], MOCK_MODEL_ID, viewers=["e2e_bot"])
+
+# ---- 艺人夹具模型 + 数据集（thinking-levels 透传问答前提，Round C 复盘缺口 #1） ----
+# 与 build_join_fixtures.py 同口径：维度「艺人」+ 指标「粉丝数」，透传问法
+# 「艺人的粉丝数是多少」只有命中该语义才会发起解析 LLM 调用。
+M_ARTIST = ensure_model("E2E 艺人信息", "e2e_artist", "e2e_artist", {"artist_name": "艺人"},
+                        measures=[{"name": "粉丝数", "bizName": "fan_count",
+                                   "fieldName": "fan_count", "agg": "SUM"}])
+DS_ARTIST = ensure_dataset("E2E 艺人信息数据集", "e2e_artist_ds", [M_ARTIST])
+assert DS_ARTIST and DS_ARTIST.get("id"), "艺人夹具数据集创建失败"
 
 # ---- http-main-chain.mjs 需要能看到 agent 1 的 toolConfig ----
 agents = call("GET", "/api/chat/agent/getAgentList")["data"] or []
@@ -254,4 +286,4 @@ if agent1:
 print("DONE local fixtures:",
       json.dumps({"datasourceId": DB_ID, "winbuddyModel": M_WB, "winbuddyDataset": DS_WB["id"],
                   "agent5Id": agent5.get("id"), "joinDataset": DS_JOIN["id"],
-                  "agent6Id": agent6.get("id")}, ensure_ascii=False))
+                  "agent6Id": agent6.get("id"), "artistDataset": DS_ARTIST["id"]}, ensure_ascii=False))

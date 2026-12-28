@@ -19,7 +19,6 @@ import {
   Button,
   Card,
   DatePicker,
-  Input,
   List,
   message,
   Select,
@@ -52,13 +51,6 @@ export const CandidateSelectorContext = React.createContext<{
   activeParseId?: number;
 }>({});
 
-/** 修正 S2SQL 重新执行回调（应用注入：走 REST execute，保持原行为） */
-export const SqlReexecuteContext = React.createContext<{
-  onReexecute?: (editedSql: string, queryId?: number) => void;
-  /** 重新执行中（按钮 loading） */
-  executing?: boolean;
-}>({});
-
 /** 思考过程流式上下文：流式期间的增量文本由状态机经应用注入（优先于 dataModel 绑定） */
 export const ThinkingStreamContext = React.createContext<{
   /** 进行中的流式思考文本（TOOL_CALL_ARGS 增量累积） */
@@ -76,15 +68,9 @@ export const WorkflowActionsContext = React.createContext<{
 
 export const A2UI_CATALOG_ID = 'supersonic:chat';
 
-/** SQL 代码块（含复制按钮）；editable 时为可编辑 TextArea + 重新执行按钮 */
-const SqlCode: React.FC<{ label?: string; sql?: string; editable?: boolean }> = ({
-  label,
-  sql,
-  editable,
-}) => {
-  const { onReexecute, executing } = useContext(SqlReexecuteContext);
-  const [edited, setEdited] = useState<string>();
-  const value = edited ?? (sql || '');
+/** SQL 代码块（只读展示 + 复制；对齐上游：不提供编辑/执行 SQL 入口） */
+const SqlCode: React.FC<{ label?: string; sql?: string }> = ({ label, sql }) => {
+  const value = sql || '';
   return (
     <div className="a2ui-sql-view" data-label={label}>
       <div
@@ -104,40 +90,19 @@ const SqlCode: React.FC<{ label?: string; sql?: string; editable?: boolean }> = 
           </Button>
         </CopyToClipboard>
       </div>
-      {editable ? (
-        <Input.TextArea
-          className="a2ui-sql-view-editable"
-          value={value}
-          onChange={e => setEdited(e.target.value)}
-          autoSize={{ minRows: 3, maxRows: 12 }}
-        />
-      ) : (
-        <pre
-          className="a2ui-sql-view-code"
-          style={{
-            background: '#f6f6f6',
-            padding: 8,
-            borderRadius: 4,
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-all',
-            margin: 0,
-          }}
-        >
-          {value}
-        </pre>
-      )}
-      {editable && (
-        <Button
-          size="small"
-          type="primary"
-          style={{ marginTop: 8 }}
-          loading={executing}
-          disabled={!value?.trim()}
-          onClick={() => onReexecute?.(value)}
-        >
-          重新执行
-        </Button>
-      )}
+      <pre
+        className="a2ui-sql-view-code"
+        style={{
+          background: '#f6f6f6',
+          padding: 8,
+          borderRadius: 4,
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-all',
+          margin: 0,
+        }}
+      >
+        {value}
+      </pre>
     </div>
   );
 };
@@ -278,6 +243,43 @@ export const CandidateSelectorComponent = createComponentImplementation(
   }
 );
 
+/** RecallInfo 展示组件（独立导出便于单测）：召回指标/召回维度各一个标签后跟多个值 tag */
+export const RecallInfoView: React.FC<{
+  metrics?: string[];
+  dimensions?: string[];
+}> = ({ metrics, dimensions }) => {
+  const metricItems = (metrics || []).filter(
+    item => typeof item === 'string' && item.length > 0,
+  );
+  const dimensionItems = (dimensions || []).filter(
+    item => typeof item === 'string' && item.length > 0,
+  );
+  return (
+    <div className="a2ui-recall-info" style={{ lineHeight: 2 }}>
+      <div>
+        <Typography.Text type="secondary">召回指标：</Typography.Text>
+        {metricItems.length > 0 ? (
+          metricItems.map((name: string) => (
+            <Tag key={`m-${name}`} color="blue">{name}</Tag>
+          ))
+        ) : (
+          <Typography.Text type="secondary">无</Typography.Text>
+        )}
+      </div>
+      <div>
+        <Typography.Text type="secondary">召回维度：</Typography.Text>
+        {dimensionItems.length > 0 ? (
+          dimensionItems.map((name: string) => (
+            <Tag key={`d-${name}`}>{name}</Tag>
+          ))
+        ) : (
+          <Typography.Text type="secondary">无</Typography.Text>
+        )}
+      </div>
+    </div>
+  );
+};
+
 /** RecallInfo：按问题召回的指标/维度（Schema 映射） */
 export const RecallInfoComponent = createComponentImplementation(
   {
@@ -288,34 +290,12 @@ export const RecallInfoComponent = createComponentImplementation(
       dimensions: CommonSchemas.DynamicValue.optional(),
     }),
   },
-  ({ props }) => {
-    const metrics = (props.metrics as string[] | undefined) || [];
-    const dimensions = (props.dimensions as string[] | undefined) || [];
-    return (
-      <div className="a2ui-recall-info" style={{ lineHeight: 2 }}>
-        <div>
-          <Typography.Text type="secondary">召回指标：</Typography.Text>
-          {metrics.length > 0 ? (
-            metrics.map((name: string) => (
-              <Tag key={`m-${name}`} color="blue">{name}</Tag>
-            ))
-          ) : (
-            <Typography.Text type="secondary">无</Typography.Text>
-          )}
-        </div>
-        <div>
-          <Typography.Text type="secondary">召回维度：</Typography.Text>
-          {dimensions.length > 0 ? (
-            dimensions.map((name: string) => (
-              <Tag key={`d-${name}`}>{name}</Tag>
-            ))
-          ) : (
-            <Typography.Text type="secondary">无</Typography.Text>
-          )}
-        </div>
-      </div>
-    );
-  }
+  ({ props }) => (
+    <RecallInfoView
+      metrics={props.metrics as string[] | undefined}
+      dimensions={props.dimensions as string[] | undefined}
+    />
+  )
 );
 
 /** SqlView：SQL 信息 Tab（LLM 解析 S2SQL / 修正 S2SQL / 最终执行 SQL） */
@@ -326,12 +306,9 @@ export const SqlViewComponent = createComponentImplementation(
       queryId: z.number().optional(),
       label: CommonSchemas.DynamicString.optional(),
       sql: CommonSchemas.DynamicString.optional(),
-      editable: CommonSchemas.DynamicBoolean.optional(),
     }),
   },
-  ({ props }) => (
-    <SqlCode label={props.label} sql={props.sql} editable={props.editable === true} />
-  )
+  ({ props }) => <SqlCode label={props.label} sql={props.sql} />
 );
 
 /** Workflow 节点标题图标（A2UI icon 名 → 组件） */
@@ -555,6 +532,23 @@ const ViewSwitchExtra: React.FC<{ value?: string }> = ({ value }) => {
   );
 };
 
+/** IntentSummary 展示组件（独立导出便于单测）：数据集 / 查询模式 / 指标 / 下钻维度 */
+export const IntentSummaryView: React.FC<{
+  dataSet?: string;
+  queryMode?: string;
+  metrics?: string[];
+  dimensions?: string[];
+}> = ({ dataSet, queryMode, metrics, dimensions }) => (
+  <Space wrap size={12} className="a2ui-intent-summary">
+    <InfoChip label="数据集" values={dataSet ? [dataSet] : []} />
+    <InfoChip label="查询模式" values={queryMode ? [queryMode] : []} color="cyan" />
+    {/* 一个标签后跟多个指标值 tag，不再每个指标各带一个"指标:"标签 */}
+    <InfoChip label="指标" values={metrics} color="green" />
+    {/* 下钻维度同样只渲染一个标签后跟多个维度值 */}
+    <InfoChip label="下钻维度" values={dimensions} color="purple" />
+  </Space>
+);
+
 /** IntentSummary：意图解析首行 chips（数据集 / 查询模式 / 指标 / 下钻维度） */
 export const IntentSummaryComponent = createComponentImplementation(
   {
@@ -566,37 +560,37 @@ export const IntentSummaryComponent = createComponentImplementation(
       dimensions: CommonSchemas.DynamicValue.optional(),
     }),
   },
-  ({ props }) => {
-    const metrics = (props.metrics as string[] | undefined) || [];
-    const dimensions = (props.dimensions as string[] | undefined) || [];
-    return (
-      <Space wrap size={12} className="a2ui-intent-summary">
-        <InfoChip label="数据集" value={props.dataSet} />
-        <InfoChip label="查询模式" value={props.queryMode} color="cyan" />
-        {metrics.map(metric => (
-          <InfoChip key={`m-${metric}`} label="指标" value={metric} color="green" />
-        ))}
-        {dimensions.map(dimension => (
-          <InfoChip key={`d-${dimension}`} label="下钻维度" value={dimension} color="purple" />
-        ))}
-      </Space>
-    );
-  }
+  ({ props }) => (
+    <IntentSummaryView
+      dataSet={props.dataSet as string | undefined}
+      queryMode={props.queryMode as string | undefined}
+      metrics={props.metrics as string[] | undefined}
+      dimensions={props.dimensions as string[] | undefined}
+    />
+  )
 );
 
-const InfoChip: React.FC<{ label?: string; value?: string; color?: string }> = ({
+/** 带标签的值 chip：一个 label 后跟多个值 tag（values 全空时整组不渲染） */
+const InfoChip: React.FC<{ label?: string; values?: string[]; color?: string }> = ({
   label,
-  value,
+  values,
   color,
-}) =>
-  value ? (
+}) => {
+  const items = (values || []).filter(item => typeof item === 'string' && item.length > 0);
+  if (items.length === 0) {
+    return null;
+  }
+  return (
     <Space size={4} className="a2ui-info-chip">
       <Typography.Text type="secondary">{label}：</Typography.Text>
-      <Tag color={color || 'geekblue'} style={{ marginRight: 0 }}>
-        {value}
-      </Tag>
+      {items.map(item => (
+        <Tag key={item} color={color || 'geekblue'} style={{ marginRight: 0 }}>
+          {item}
+        </Tag>
+      ))}
     </Space>
-  ) : null;
+  );
+};
 
 const DATE_SHORTCUTS = [
   { label: '近7天', days: 7 },
@@ -606,6 +600,62 @@ const DATE_SHORTCUTS = [
 ];
 
 const toDayjs = (value?: string) => (value ? dayjs(value) : undefined);
+
+/** QueryFilterRow 展示组件（独立导出便于单测）：仅当确实存在筛选条件（日期区间）时渲染整行 */
+export const QueryFilterRowView: React.FC<{
+  dateInfo?: { startDate?: string; endDate?: string };
+  onRequery?: (range?: { startDate: string; endDate: string }) => void;
+  requeryLoading?: boolean;
+}> = ({ dateInfo, onRequery, requeryLoading }) => {
+  const range = (dateInfo || {}) || {};
+  const startDate = range.startDate;
+  const endDate = range.endDate;
+  // 无筛选条件（无日期区间/空区间）时整行不渲染，不再常显空「筛选条件」行
+  const hasFilter = Boolean(startDate || endDate);
+  const [picked, setPicked] = useState<[Dayjs | undefined, Dayjs | undefined]>([
+    toDayjs(startDate),
+    toDayjs(endDate),
+  ]);
+  // 重新查询/切换候选后服务端会以新 dateInfo 原地刷新组件：props 变化时同步本地选择，
+  // 避免复用旧状态（重渲染后仍显示旧日期区间）
+  const dateInfoKey = `${startDate ?? ''}~${endDate ?? ''}`;
+  useEffect(() => {
+    setPicked([toDayjs(startDate), toDayjs(endDate)]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateInfoKey]);
+  if (!hasFilter) {
+    return null;
+  }
+  return (
+    <Space wrap size={8} className="a2ui-query-filter-row">
+      <Typography.Text type="secondary">筛选条件：</Typography.Text>
+      <DatePicker.RangePicker
+        size="small"
+        value={picked as any}
+        onChange={value => setPicked([value?.[0] ?? undefined, value?.[1] ?? undefined])}
+        allowClear={false}
+      />
+      <Button
+        size="small"
+        className="a2ui-query-filter-requery"
+        icon={<SearchOutlined />}
+        loading={requeryLoading}
+        onClick={() =>
+          onRequery?.(
+            picked?.[0] && picked?.[1]
+              ? {
+                  startDate: picked[0].format('YYYY-MM-DD'),
+                  endDate: picked[1].format('YYYY-MM-DD'),
+                }
+              : undefined
+          )
+        }
+      >
+        重新查询
+      </Button>
+    </Space>
+  );
+};
 
 /** QueryFilterRow：意图解析第二行筛选条件（日期范围）+ 重新查询 */
 export const QueryFilterRowComponent = createComponentImplementation(
@@ -619,38 +669,12 @@ export const QueryFilterRowComponent = createComponentImplementation(
   ({ props }) => {
     const { onRequery, requeryLoading } = useContext(WorkflowActionsContext);
     const dateInfo = (props.dateInfo as { startDate?: string; endDate?: string } | undefined) || {};
-    const [range, setRange] = useState<[Dayjs | undefined, Dayjs | undefined]>([
-      toDayjs(dateInfo.startDate),
-      toDayjs(dateInfo.endDate),
-    ]);
     return (
-      <Space wrap size={8} className="a2ui-query-filter-row">
-        <Typography.Text type="secondary">筛选条件：</Typography.Text>
-        <DatePicker.RangePicker
-          size="small"
-          value={range as any}
-          onChange={value => setRange([value?.[0] ?? undefined, value?.[1] ?? undefined])}
-          allowClear={false}
-        />
-        <Button
-          size="small"
-          className="a2ui-query-filter-requery"
-          icon={<SearchOutlined />}
-          loading={requeryLoading}
-          onClick={() =>
-            onRequery?.(
-              range?.[0] && range?.[1]
-                ? {
-                    startDate: range[0].format('YYYY-MM-DD'),
-                    endDate: range[1].format('YYYY-MM-DD'),
-                  }
-                : undefined
-            )
-          }
-        >
-          重新查询
-        </Button>
-      </Space>
+      <QueryFilterRowView
+        dateInfo={dateInfo}
+        onRequery={onRequery}
+        requeryLoading={requeryLoading}
+      />
     );
   }
 );
@@ -774,6 +798,39 @@ const CHART_TYPE_OPTIONS = [
   { value: 'pie', label: '饼图' },
 ];
 
+/** 执行失败错误面板（红色错误 + 再试一次）；与加载态互斥，失败时不渲染"数据查询中…" */
+export const ResultErrorPanel: React.FC<{ errorText?: string; onRetry?: () => void }> = ({
+  errorText,
+  onRetry,
+}) =>
+  errorText ? (
+    <div
+      className="a2ui-result-view-error"
+      style={{
+        background: '#fff2f0',
+        border: '1px solid #ffccc7',
+        borderRadius: 6,
+        padding: '8px 12px',
+        marginBottom: 8,
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        gap: 12,
+      }}
+    >
+      <Typography.Text type="danger" style={{ whiteSpace: 'pre-wrap' }}>
+        {errorText}
+      </Typography.Text>
+      <Button size="small" className="a2ui-result-retry" onClick={() => onRetry?.()}>
+        再试一次
+      </Button>
+    </div>
+  ) : null;
+
+/** rows 为空时的正文占位：执行失败（errorText）时不显示"数据查询中…"假加载态 */
+export const emptyResultPlaceholder = (errorText?: string): React.ReactNode =>
+  errorText ? null : <Typography.Text type="secondary">数据查询中…</Typography.Text>;
+
 /** ResultView：数据查询节点内容（图表/表格 Switch 二选一，默认图表） */
 export const ResultViewComponent = createComponentImplementation(
   {
@@ -859,9 +916,11 @@ export const ResultViewComponent = createComponentImplementation(
       link.click();
     };
 
+    const errorText = typeof props.errorText === 'string' ? props.errorText : '';
     const chartBody = (() => {
+      // 执行失败：错误面板已在正文顶部渲染，不再叠加"数据查询中…"假加载态
       if (rows.length === 0) {
-        return <Typography.Text type="secondary">数据查询中…</Typography.Text>;
+        return emptyResultPlaceholder(errorText);
       }
       if (chartType === 'pie' && metricField) {
         return (
@@ -897,7 +956,6 @@ export const ResultViewComponent = createComponentImplementation(
       return <Typography.Text type="secondary">暂无图表数据</Typography.Text>;
     })();
 
-    const errorText = typeof props.errorText === 'string' ? props.errorText : '';
     const exportButtons = (extra?: React.ReactNode) => (
       <Space style={{ marginTop: 8 }}>
         <Button size="small" icon={<DownloadOutlined />} className="a2ui-export-data" disabled={!!errorText} onClick={exportData}>
@@ -911,29 +969,7 @@ export const ResultViewComponent = createComponentImplementation(
     );
     return (
       <div className="a2ui-result-view">
-        {errorText ? (
-          <div
-            className="a2ui-result-view-error"
-            style={{
-              background: '#fff2f0',
-              border: '1px solid #ffccc7',
-              borderRadius: 6,
-              padding: '8px 12px',
-              marginBottom: 8,
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 12,
-            }}
-          >
-            <Typography.Text type="danger" style={{ whiteSpace: 'pre-wrap' }}>
-              {errorText}
-            </Typography.Text>
-            <Button size="small" className="a2ui-result-retry" onClick={() => onRequery?.()}>
-              再试一次
-            </Button>
-          </div>
-        ) : null}
+        <ResultErrorPanel errorText={errorText} onRetry={() => onRequery?.()} />
         {isTable ? (
           // 数据视图：问题标题 + 表格 + 导出数据/导出图片（原型 v6 对齐，无图表）
           <div className="a2ui-result-view-table">

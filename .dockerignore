@@ -1,7 +1,28 @@
+# 构建上下文裁剪：只保留构建所需源码/清单，保证上下文小、缓存判定准
 .git
 .gitignore
+**/.git
 .pi
 **/node_modules
 **/target
 docker/supersonic_pg
-*.log
+**/dist
+webapp/packages/*/supersonic-webapp
+webapp-dist-out
+**/*.log
+logs
+/evaluation
+/benchmark
+/scripts
+/.idea
+/.vscode
+/orca
+*.bak
+
+# Windows 保留设备名残留（cmd 重定向产生；tar stat 0B 必炸构建上下文上传，Round C c3 实证）
+NUL
+NUL.*
+# e2e 本地产物不入构建上下文
+scripts/e2e/test-results
+scripts/e2e/playwright-report
+scripts/e2e/e2e/.auth

@@ -1,6 +1,7 @@
 package dev.langchain4j.provider;
 
 import com.tencent.supersonic.common.config.EmbeddingModelParameterConfig;
+import com.tencent.supersonic.common.e2e.E2eLlmReplaySupport;
 import com.tencent.supersonic.common.pojo.ChatApp;
 import com.tencent.supersonic.common.pojo.ChatModelConfig;
 import com.tencent.supersonic.common.pojo.EmbeddingModelConfig;
@@ -37,7 +38,8 @@ public class ModelProvider {
         }
         ModelFactory modelFactory = factories.get(modelConfig.getProvider().toUpperCase());
         if (modelFactory != null) {
-            return modelFactory.createChatModel(modelConfig);
+            // e2e 验收 LLM 边界：record/replay 模式包装（live 原样透传，见 E2eLlmReplaySupport）
+            return E2eLlmReplaySupport.wrapChatModel(modelFactory.createChatModel(modelConfig));
         }
 
         throw new RuntimeException(
@@ -82,7 +84,9 @@ public class ModelProvider {
         }
         ModelFactory modelFactory = factories.get(modelConfig.getProvider().toUpperCase());
         if (modelFactory != null) {
-            return modelFactory.createChatStreamingModel(modelConfig);
+            // e2e 验收 LLM 边界：流式模型同样包装（不支持流式返回 null 的语义不变）
+            return E2eLlmReplaySupport
+                    .wrapStreamingModel(modelFactory.createChatStreamingModel(modelConfig));
         }
         return null;
     }
@@ -94,7 +98,9 @@ public class ModelProvider {
         }
         ModelFactory modelFactory = factories.get(modelConfig.getProvider().toUpperCase());
         if (modelFactory != null) {
-            return modelFactory.createChatStreamingModel(modelConfig);
+            // e2e 验收 LLM 边界：流式模型同样包装
+            return E2eLlmReplaySupport
+                    .wrapStreamingModel(modelFactory.createChatStreamingModel(modelConfig));
         }
 
         throw new RuntimeException(

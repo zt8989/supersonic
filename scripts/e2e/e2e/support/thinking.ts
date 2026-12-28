@@ -12,11 +12,12 @@ import { env } from "./env";
 
 type Scope = Locator | Page;
 
-/** openai_mock.py 的请求日志（路径经 env.ts 参数化，缺省 /tmp/openai_mock_requests.log）。 */
+/** openai_mock.py 的请求日志（路径经 env.ts 参数化，缺省系统临时目录下 openai_mock_requests.log）。 */
 export const MOCK_LOG = env.thinkMockLog;
 
-/** openai_mock.py 监听地址（经 env.ts 参数化：容器部署缺省 host.docker.internal，原生部署显式配 127.0.0.1；
- *  历史地址 172.18.0.1 在容器网络重建后不可达，见 e2e-spec.md「夹具与环境恢复」）。 */
+/** openai_mock.py 监听地址（必填，env.ts requireEnv 注入，无 host 兑底——缺失即 fail-fast 报变量名；
+ *  容器部署常见值 host.docker.internal、原生部署常见值 127.0.0.1，历史地址 172.18.0.1 在容器网络重建后
+ *  不可达，见 e2e-spec.md「夹具与环境恢复」）。 */
 export const MOCK_BASE_URL = env.thinkMockBaseUrl;
 
 /** 取浏览器登录态中的 token（与前端 AUTH_TOKEN_KEY 一致）。 */
@@ -104,14 +105,15 @@ export async function pickOptions(page: Page, dropdown: Locator, names: string[]
       const search = dropdown.locator("input");
       if (await search.isVisible().catch(() => false)) {
         await search.fill(name);
-        await page.waitForTimeout(300);
+        // 不再固定 sleep 300ms：过滤后选项的可见性由下面 option.click() 的自动等待兜底（actionTimeout 内条件等待）
       } else {
         const holder = dropdown.locator(".rc-virtual-list-holder");
         for (let i = 0; i < 20 && !(await option.isVisible().catch(() => false)); i++) {
           await holder.evaluate((el) => {
             el.scrollTop += 80;
           }).catch(() => {});
-          await page.waitForTimeout(100);
+          // 条件等待（原固定 sleep 100ms）：滚动后选项出现即走，单次 500ms 上限
+          await option.waitFor({ state: "visible", timeout: 500 }).catch(() => {});
         }
       }
     }
@@ -158,6 +160,64 @@ export async function expectToast(page: Page, text: string): Promise<void> {
   ).toBeVisible({ timeout: 15_000 });
 }
 
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** mock 日志中是否已有某 CASE 标记（超时归因用）。 */
+export async function mockLogHasTag(tag: string): Promise<boolean> {
+  const text = await readFile(MOCK_LOG, "utf8");
+  return text.includes(`== CASE ${tag} `);
+}
+
+/** 读取 mock 日志尾部（超时归因用）。 */
+export async function readMockLogTail(maxLines = 40): Promise<string> {
+  const text = await readFile(MOCK_LOG, "utf8");
+  const lines = text.split("\n");
+  return lines.slice(Math.max(0, lines.length - maxLines)).join("\n");
+}
+
+/**
+ * 条件等待：mock 日志里 CASE 标记之后出现指定模型的 reasoning_effort 事件即返回
+ * （事件到达即返回，不空等；Round C 复盘 item 2：替换 300s×2 空轮询，占套件 59%）。
+ *
+ * 超时必须透传归因，不得静默空等：抛错时给出——哪个事件没来（标记 + 模型名）、
+ * mock 日志在哪（路径 + 标记是否已写入）、日志尾部，以及三条排查指向。
+ */
+export async function waitForEffortEvents(
+  tag: string,
+  modelName: string,
+  opts?: { timeoutMs?: number; intervalMs?: number },
+): Promise<string[]> {
+  const timeoutMs = opts?.timeoutMs ?? env.mockEventTimeoutMs;
+  const intervalMs = Math.min(opts?.intervalMs ?? env.mockPollIntervalMs, 5_000);
+  const deadline = Date.now() + timeoutMs;
+  let efforts: string[] = [];
+  let firstReadError: unknown;
+  while (Date.now() < deadline) {
+    try {
+      efforts = await readEffortsAfter(tag, modelName);
+      if (efforts.length > 0) {
+        return efforts;
+      }
+    } catch (err) {
+      // 日志尚未创建/标记尚未写入：继续轮询，超时归因时带上首次读取异常
+      firstReadError ??= err;
+    }
+    await sleep(intervalMs);
+  }
+  const hasTag = await mockLogHasTag(tag).catch(() => false);
+  const tail = await readMockLogTail().catch(() => "<日志不可读>");
+  throw new Error(
+    `[透传归因] 等待 reasoning_effort 事件超时（上限 ${timeoutMs}ms，轮询 ${intervalMs}ms）\n` +
+      `- 未到事件：CASE 标记 "${tag}" 之后一直没出现模型 "${modelName}" 的请求\n` +
+      `- mock 请求日志：${MOCK_LOG}${hasTag ? "（CASE 标记已写入）" : "（CASE 标记不存在——markMockLog 未生效或写入的是别的日志文件）"}\n` +
+      `- 日志尾部（最近 40 行）：\n${tail}\n` +
+      `- 排查指向：① 实例是否真的发起 LLM 调用（看实例侧日志：解析链路是否走到 chat model 调用）；` +
+      `② E2E_THINK_MOCK_BASE_URL 指向的 mock/代理进程是否存活、实例容器能否可达该地址；` +
+      `③ 助理绑定的 chatModelId 是否为本用例模型（用例模型被删/改名后落库指针悬空）\n` +
+      (firstReadError ? `- 首次读取日志异常：${String(firstReadError)}` : ""),
+  );
+}
+
 /** 反复开合下拉直到选项与期望一致（联动渲染有一拍延迟），返回最终下拉；失败时抛出最后一次读取。 */
 export async function expectDropdownTitles(
   page: Page,
@@ -173,7 +233,13 @@ export async function expectDropdownTitles(
       return;
     }
     await page.keyboard.press("Escape");
-    await page.waitForTimeout(400);
+    // 条件等待（原固定 sleep 400ms）：下拉真正关闭后再重开，避免下轮 openDropdown 点到未关完的浮层
+    await page
+      .locator(".ant-select-dropdown")
+      .filter({ visible: true })
+      .first()
+      .waitFor({ state: "hidden", timeout: 2_000 })
+      .catch(() => {});
   }
   throw new Error(`下拉选项不匹配：期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(last)}`);
 }

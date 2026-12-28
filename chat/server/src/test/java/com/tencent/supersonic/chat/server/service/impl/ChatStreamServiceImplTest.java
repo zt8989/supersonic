@@ -277,8 +277,9 @@ class ChatStreamServiceImplTest {
         assertEquals(Boolean.TRUE, sqlNode.get("collapsible"));
         assertEquals(Boolean.TRUE, sqlNode.get("defaultCollapsed"));
         List<Map<String, Object>> sqlActions = (List<Map<String, Object>>) sqlNode.get("actions");
-        assertEquals(2, sqlActions.size());
-        assertEquals("导出日志", sqlActions.get(1).get("label"));
+        // 卡片头部只保留「导出日志」：「LLM解析S2SQL」入口与下方同名 Tab 重复，已删除
+        assertEquals(1, sqlActions.size());
+        assertEquals("导出日志", sqlActions.get(0).get("label"));
         Map<String, Object> sqlTabs = findComponent(sqlComponents, "sql_tabs_100");
         assertNotNull(sqlTabs);
         List<String> sqlTabTitles = ((List<Map<String, Object>>) sqlTabs.get("tabs")).stream()
@@ -320,9 +321,9 @@ class ChatStreamServiceImplTest {
         assertEquals("ResultView", resultView.get("component"));
         assertEquals(Map.of("@path", "/chartType"), resultView.get("chartType"));
         assertEquals(Map.of("@path", "/rows"), resultView.get("rows"));
-        // 修正 S2SQL 可编辑（可编辑 + 重新执行入口）；各 SQL Tab 通过 dataModel 绑定
+        // 修正 S2SQL 只读展示（对齐上游：无编辑/执行 SQL 入口，不下发 editable）
         Map<String, Object> correctedSqlView = findComponent(components, "corrected_sql_100");
-        assertEquals(Boolean.TRUE, correctedSqlView.get("editable"));
+        assertFalse(correctedSqlView.containsKey("editable"));
         assertEquals(Map.of("@path", "/parseInfo/correctedS2SQL"), correctedSqlView.get("sql"));
         // parseInfo 节点：召回指标/维度 + 各阶段 SQL
         Map<String, Object> parseInfo = (Map<String, Object>) dataModel.get("parseInfo");
@@ -436,6 +437,38 @@ class ChatStreamServiceImplTest {
         }
         assertEquals(Arrays.asList("sql_execute"), toolNames);
         assertEquals("RUN_FINISHED", type(events.get(events.size() - 1)));
+    }
+
+    @Test
+    void streamPropagatesE2eScenarioIntoExecutorThreadAndCleansUp() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> seenInExecutor =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        // 断言点在 STREAM_EXECUTOR 工作线程上：X-E2E-Scenario 从 HTTP 线程传播到位
+        when(chatQueryService.parse(any())).thenAnswer(inv -> {
+            seenInExecutor.set(com.tencent.supersonic.common.e2e.E2eScenarioContext.get());
+            return completedParseResp();
+        });
+        when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
+
+        com.tencent.supersonic.common.e2e.E2eScenarioContext.set("ut-scenario");
+        try {
+            org.springframework.web.servlet.mvc.method.annotation.SseEmitter emitter =
+                    service.stream(ChatStreamReq.builder().runId("run-e2e-scenario")
+                            .queryText("各部门访问量").chatId(3).agentId(1).build(), user);
+            long deadline = System.currentTimeMillis() + 10_000;
+            while (seenInExecutor.get() == null && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+            emitter.complete();
+            org.junit.jupiter.api.Assertions.assertEquals("ut-scenario", seenInExecutor.get(),
+                    "X-E2E-Scenario 必须透传到流式工作线程（LLM replay 场景匹配依据）");
+            // 清理发生在工作线程任务 finally（E2eScenarioContext.clear），主线程上下文由本测试自行兜底
+            org.junit.jupiter.api.Assertions.assertEquals("ut-scenario",
+                    com.tencent.supersonic.common.e2e.E2eScenarioContext.get(),
+                    "HTTP 线程上下文在请求生命周期内保持，由过滤器 finally 清理");
+        } finally {
+            com.tencent.supersonic.common.e2e.E2eScenarioContext.clear();
+        }
     }
 
     @Test
@@ -568,6 +601,109 @@ class ChatStreamServiceImplTest {
         verify(chatManageService).updateParseResult(captor.capture());
         assertEquals(ParseResp.ParseState.FAILED, captor.getValue().getState());
         assertTrue(captor.getValue().getErrorMsg().contains("服务端执行失败"));
+    }
+
+    /** 底层 SQL 执行失败（JdbcExecutor 吞掉异常放进 errorMsg 正常返回，如 ORA-00907）：
+     * 数据查询节点必须渲染失败态与真实原因，不能按成功空结果渲染导致前端永远"数据查询中" */
+    @Test
+    void swallowedSqlFailureEmitsResultErrorInsteadOfEmptySuccess() throws Exception {
+        when(chatQueryService.parse(any())).thenReturn(completedParseResp());
+        QueryResult failed = new QueryResult();
+        failed.setQueryId(100L);
+        // 上游 SqlExecutor 历史 bug 口径：errorMsg 才是真实失败信号，queryState 可能仍被标成 SUCCESS
+        failed.setQueryState(QueryState.SUCCESS);
+        failed.setQuerySql("WITH t_5 AS (SELECT * FROM db_a.model_a) t2 SELECT * FROM t_5");
+        failed.setQueryColumns(new ArrayList<>());
+        failed.setQueryResults(new ArrayList<>());
+        failed.setErrorMsg("ORA-00907: missing right parenthesis");
+        when(chatQueryService.execute(any())).thenReturn(failed);
+
+        List<Event> events = run(ChatStreamReq.builder().runId("run-ora")
+                .queryText("各部门访问量").chatId(3).agentId(1).build());
+
+        // RUN_ERROR 终态带数据库真实错误（ORA 原文透传）
+        RunErrorEvent last = (RunErrorEvent) events.get(events.size() - 1);
+        assertEquals("RUN_ERROR", last.type().name());
+        assertTrue(last.message().contains("ORA-00907"));
+        // 数据查询节点渲染失败态：result_node / result_view 带 errorText 绑定
+        List<CustomEvent> a2ui = a2uiEvents(events);
+        List<Map<String, Object>> errorComponents = (List<Map<String, Object>>) a2uiPayload(a2ui,
+                a2ui.size() - 1).get("components");
+        Map<String, Object> resultNode = findComponent(errorComponents, "result_node_100");
+        assertEquals(Map.of("@path", "/resultError"), resultNode.get("errorText"));
+        Map<String, Object> resultView = findComponent(errorComponents, "result_view_100");
+        assertEquals(Map.of("@path", "/resultError"), resultView.get("errorText"));
+        // 修正 S2SQL 无编辑/执行入口（不下发 editable）
+        Map<String, Object> correctedSql = findComponent(errorComponents, "corrected_sql_100");
+        assertFalse(correctedSql.containsKey("editable"));
+        // 不下发成功终态：无 TOOL_CALL_RESULT、无耗时刷新
+        assertTrue(events.stream().noneMatch(e -> e instanceof ToolCallResultEvent));
+        assertTrue(resultNode.get("costMs") == null);
+        // FAILED 终态落库带真实原因
+        ArgumentCaptor<ChatParseResp> captor = ArgumentCaptor.forClass(ChatParseResp.class);
+        verify(chatManageService).updateParseResult(captor.capture());
+        assertEquals(ParseResp.ParseState.FAILED, captor.getValue().getState());
+        assertTrue(captor.getValue().getErrorMsg().contains("ORA-00907"));
+    }
+
+    /** 重新查询遇到底层 SQL 失败：同样渲染失败态 + RUN_ERROR，不按成功空结果渲染 */
+    @Test
+    void requerySqlFailureEmitsResultError() throws Exception {
+        SemanticParseInfo parseInfo = new SemanticParseInfo();
+        parseInfo.setId(2);
+        parseInfo.setQueryMode("METRIC_AGGREGATE");
+        SqlInfo sqlInfo = new SqlInfo();
+        sqlInfo.setCorrectedS2SQL("SELECT department, SUM(pv) FROM t GROUP BY department");
+        parseInfo.setSqlInfo(sqlInfo);
+        when(chatManageService.getParseInfo(100L, 2)).thenReturn(parseInfo);
+        QueryResult failed = new QueryResult();
+        failed.setQueryId(100L);
+        failed.setQueryState(QueryState.SUCCESS);
+        failed.setQueryResults(new ArrayList<>());
+        failed.setQueryColumns(new ArrayList<>());
+        failed.setErrorMsg("ORA-00907: missing right parenthesis");
+        when(chatQueryService.queryData(any(), any())).thenReturn(failed);
+
+        List<Event> events = run(ChatStreamReq.builder().runId("run-requery-ora").queryId(100L)
+                .parseId(2).chatId(3).agentId(1)
+                .dateInfo(new com.tencent.supersonic.common.pojo.DateConf()).build());
+
+        RunErrorEvent last = (RunErrorEvent) events.get(events.size() - 1);
+        assertEquals("RUN_ERROR", last.type().name());
+        assertTrue(last.message().contains("ORA-00907"));
+        List<CustomEvent> a2ui = a2uiEvents(events);
+        List<Map<String, Object>> errorComponents = (List<Map<String, Object>>) a2uiPayload(a2ui,
+                a2ui.size() - 1).get("components");
+        Map<String, Object> resultNode = findComponent(errorComponents, "result_node_100");
+        assertEquals(Map.of("@path", "/resultError"), resultNode.get("errorText"));
+    }
+
+    /** 底层查询失败判定：有数据行视为部分成功；无行 + errorMsg/非 SUCCESS 视为失败 */
+    @Test
+    void queryFailureDetectionContract() {
+        assertTrue(ChatStreamServiceImpl.isQueryFailed(null));
+        // 有数据行：即使带 errorMsg（如翻译告警）也按数据展示
+        QueryResult withRows = executedQueryResult();
+        withRows.setErrorMsg("warn");
+        assertFalse(ChatStreamServiceImpl.isQueryFailed(withRows));
+        // 无行 + SUCCESS + 无 errorMsg：空结果不是失败
+        QueryResult emptySuccess = new QueryResult();
+        emptySuccess.setQueryState(QueryState.SUCCESS);
+        emptySuccess.setQueryResults(new ArrayList<>());
+        assertFalse(ChatStreamServiceImpl.isQueryFailed(emptySuccess));
+        // 无行 + SUCCESS + errorMsg（ORA 案例）：失败
+        QueryResult oraLike = new QueryResult();
+        oraLike.setQueryState(QueryState.SUCCESS);
+        oraLike.setQueryResults(new ArrayList<>());
+        oraLike.setErrorMsg("ORA-00907: missing right parenthesis");
+        assertTrue(ChatStreamServiceImpl.isQueryFailed(oraLike));
+        assertEquals("SQL 执行失败：ORA-00907: missing right parenthesis",
+                ChatStreamServiceImpl.describeQueryFailure(oraLike));
+        // 无行 + 非 SUCCESS：失败
+        QueryResult invalid = new QueryResult();
+        invalid.setQueryState(QueryState.INVALID);
+        assertTrue(ChatStreamServiceImpl.isQueryFailed(invalid));
+        assertTrue(ChatStreamServiceImpl.describeQueryFailure(invalid).contains("INVALID"));
     }
 
     /** #71：单指标+下钻维度（仅 1 行）不能折叠成指标卡，维度值必须走 ResultView 表格/图表形态进 DOM */

@@ -113,8 +113,13 @@ test("Q2 最近7天每天有多少会话？：按天聚合多行、每行含日�
   // 图表：v3 布局数据查询节点默认图表视图，时间维度序列默认折线图（图表类型下拉显示「折线图」）
   await expect(visible(page.locator("canvas")).first()).toBeVisible({ timeout: 60_000 });
   await expect(visible(page.getByText("折线图")).first()).toBeVisible();
-  // 只等 ECharts 入场动画结束，让截图完整；不是正确性等待
-  await page.waitForTimeout(1500);
+  // 条件等待 ECharts option 就绪（原固定 sleep 1.5s 只是为了入场动画结束；结构断言只依赖 option）
+  await expect
+    .poll(async () => trendChartShape(await readEChartsOption(page)).seriesCount, {
+      timeout: 15_000,
+      intervals: [1_000],
+    })
+    .toBeGreaterThan(0);
 
   // 图表形态（#36 回归）：日期是 X 轴类目、指标只有一条系列、没有图例。
   // 修复前的形态是 series=各日期、图例=日期、X 轴只剩一个点

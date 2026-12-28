@@ -1,7 +1,10 @@
 # podman 1:1 环境（复刻 docker/docker-compose.yml，端口重映射避开宿主机 9080 实例）
-# 启动：powershell 由 fixtures/podman/up.ps1 或手动
+# 启动：python fixtures/podman/up.py（或手动 podman-compose -f podman-compose.yml up -d）
 #   export SUPERSONIC_JWT_SECRET=$(cat compose.env | cut -d= -f2)
-#   podman-compose -f podman-compose.yml up -d
+# 环境无关（Round C 复盘 item 9）：宿主机 bind-mount 源、宿主机端口全部环境注入，本文件不含机器路径：
+#   SUPERSONIC_RELEASE_DIR   必填。宿主机 release 目录（内含 supersonic-standalone-1.0.0-SNAPSHOT）
+#   E2E_PG_HOST_PORT         可选。pg 宿主机端口（默认 15432）
+#   E2E_APP_HOST_PORT        可选。webapp 宿主机端口（默认 19081，容器内仍 9080）
 services:
   supersonic_postgres:
     image: registry.cn-hangzhou.aliyuncs.com/fastgpt/pgvector:0.8.0-pg15
@@ -14,7 +17,7 @@ services:
       POSTGRES_USER: supersonic_user
       POSTGRES_PASSWORD: supersonic_password
     ports:
-      - "15432:5432"
+      - "${E2E_PG_HOST_PORT:-15432}:5432"
     networks:
       - supersonic_network
     healthcheck:
@@ -36,11 +39,11 @@ services:
       S2_DB_USER: supersonic_user
       S2_DB_PASSWORD: supersonic_password
     ports:
-      - "19081:9080"
+      - "${E2E_APP_HOST_PORT:-19081}:9080"
     volumes:
       # 容器内跑主线程最新构建：本地 release 直接 bind-mount（long 语法避开 Windows 盘符冒号）
       - type: bind
-        source: "C:/Users/1/Documents/workspace/supersonic_deploy/release/supersonic-standalone-1.0.0-SNAPSHOT"
+        source: "${SUPERSONIC_RELEASE_DIR:?Set SUPERSONIC_RELEASE_DIR (host path of supersonic-standalone-1.0.0-SNAPSHOT)}"
         target: /usr/src/app/supersonic-standalone-1.0.0-SNAPSHOT
     command: >-
       bash -c "cd /usr/src/app/supersonic-standalone-1.0.0-SNAPSHOT &&

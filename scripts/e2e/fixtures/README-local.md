@@ -9,7 +9,9 @@
 | LLM_BASE_URL_INSTANCE (实例侧视角) | http://127.0.0.1:3425/v1 | http://host.docker.internal:3425/v1 |
 | E2E_THINK_MOCK_BASE_URL | http://127.0.0.1:18081/v1 | http://host.docker.internal:18081/v1 |
 
-profile 切换：环境变量 `E2E_ENV_FILE=<绝对路径>`（env.ts / envfix.py / 两个 .java 都认）。
+profile 切换（分层加载，单一来源）：基础文件 `.env.e2e`（从仓库根 .env.e2e.example 复制）为单一来源，
+profile 只写差异：环境变量 `E2E_ENV_FILE=<profile 覆盖层路径>`（env.ts / envfix.py / 两个 .java 都认；
+可用系统路径分隔符叠加多层，后者优先；与机器相关的值写本机未入库覆盖层）。
 
 ## 文件
 - `envfix.py`                —— .env 加载器（进程环境 > env 文件 > 本机默认值）
@@ -47,13 +49,16 @@ cd .. && npm run test:e2e
 ```bash
 python fixtures/podman/up.py                          # 拉栈 + 等 19080 就绪（首跑拉镜像较久）
 # 确认 log_proxy 已在宿主机 18081 运行
-set E2E_ENV_FILE=<仓库绝对路径>\scripts\e2e\fixtures\.env.podman
+set E2E_ENV_FILE=<仓库绝对路径>\scripts\e2e\fixtures\.env.podman   # 叠加于仓库根 .env.e2e 之上
 python fixtures/build_profile_fixtures.py --base http://localhost:19080
 run-e2e-podman.bat                                    # 全量 E2E（BASE_URL=19080）
 ```
 
 ## 已知关键点（环境无关的坑，改环境必看）
 1. 夹具模型 admin 列为空 → 非管理员语义校验丢指标列（Q1 SUCCESS 但 0 行）—— grant_model_vis 必跑
+   （2026-12-26 修复：viewer/admin 为空串/'null'/空数组 [] 时旧追加逻辑会写出 [,"e2e_bot"] 坏 JSON
+   → getAgents 500 全套浏览器用例挂；现在空数组同样按空列写入完整数组、历史坏形态自愈，
+   授权后对三表两列做 ::jsonb 强转回归检查，非法 JSON 直接失败）
 2. 实例 chat-server jar 必须包含 d799aac（单指标+下钻维度表格形态），否则 Q1 用户值不进 DOM
    —— podman 官方镜像若过旧，需挂载/重建镜像
 3. agent 保存后菜单「助理管理」在 /agent 页渲染为 menuitem（无 link role）—— 已兼容

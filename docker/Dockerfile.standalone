@@ -1,0 +1,217 @@
+# =====================================================================
+# SuperSonic standalone 全链路镜像（前端 pnpm/umi + 后端 Maven 逐模块分层缓存多阶段构建）
+#
+# 构建（仓库根目录执行；标准 Docker 与 Podman 命令等价，同一 Dockerfile 通用）：
+#   docker build -t supersonic-standalone:local -f docker/Dockerfile.standalone .
+#   podman build --layers -t supersonic-standalone:local -f docker/Dockerfile.standalone .
+# 或用 compose（镜像源参数走 build.args/.env，见 docker/docker-compose.build.yml + docker/build.env）：
+#   podman compose --env-file docker/build.env -f docker/docker-compose.build.yml build
+#   docker compose --env-file docker/build.env -f docker/docker-compose.build.yml build
+#
+# 镜像源一律 ARG 参数化（不在 Dockerfile 硬编码）：
+#   --build-arg NPM_REGISTRY=…          npm/pnpm/corepack 仓库源（默认官方 registry.npmjs.org）
+#   --build-arg MAVEN_MIRROR_URL=…      Maven 镜像（默认不写 mirror=官方 central）
+#   --build-arg APT_MIRROR=…            debian 源替换（默认空=官方 deb.debian.org）
+#
+# 分层缓存策略（源码不变时绝不重拉依赖、绝不重新编译）：
+#   fe-deps        只 COPY package.json + pnpm-lock.yaml + pnpm-workspace.yaml + patches/（源自
+#                  webapp/patches/，目标相对 WORKDIR）+ 各包 package.json，`pnpm install --frozen-lockfile`；
+#                  前端源码变更不失效依赖层。
+#   fe-build       COPY 前端源码 → umi 构建（只重建该层）。
+#   be-deps        只 COPY 所有 pom.xml → `mvn dependency:go-offline + resolve-plugins`；
+#                  后端源码变更不失效依赖层。
+#   be-m-common    COPY common/           → mvn -pl common install（顶层公共模块）
+#   be-m-auth      COPY auth/             → mvn -pl auth/api,auth/authentication,auth/authorization install
+#   be-m-headless-api COPY headless/api/  → mvn -pl headless/api install
+#   be-m-chat-api  COPY chat/api/         → mvn -pl chat/api install
+#   be-m-headless  COPY headless/（其余） → mvn -pl headless/core,headless/chat,headless/server install
+#   be-m-chat-server COPY chat/（其余）    → mvn -pl chat/server install
+#   be-build       COPY launchers/        → mvn -pl launchers/* install + copy-dependencies（产出运行 jar）
+#
+#   逐模块 install 把上游构件落入本层 /root/.m2，下游层直接复用（不重复编译上游）；
+#   改任一模块源码只失效该层及下游层，上游层全部 CACHED。
+#   模块拓扑（与根 pom Reactor 顺序一致）：
+#     common → auth(api→authentication→authorization) → headless-api → chat-api
+#     → headless(core→chat→server) → chat-server → launchers(common→chat→headless→standalone)
+#
+# 运行镜像布局与 native 部署目录一致：
+#   /app/lib    launchers-standalone jar + 全部 runtime 依赖 jar
+#   /app/conf   launchers/standalone/src/main/resources（application*.yaml、s2-config.yaml、db 初始化脚本等）
+#   /app/webapp 前端静态资源（umi 构建产物 supersonic-webapp）
+#   classpath = /app:/app/webapp:/app/lib/*:/app/conf（与 native start-supersonic.bat 一致）
+#
+# 运行时可配置项（compose/environment 注入）：
+#   S2_DB_TYPE   spring.profiles.active，默认 postgres（对应 conf/application-postgres.yaml）
+#   S2_PORT      server.port，默认 9080
+#   JAVA_OPTS    JVM 参数，默认 -Xms512m -Xmx2048m
+#   SUPERSONIC_JWT_SECRET  JWT 密钥（s2-config.yaml 的 ${SUPERSONIC_JWT_SECRET} 占位符）
+#   S2_DB_HOST / S2_DB_PORT / S2_DB_DATABASE / S2_DB_USER / S2_DB_PASSWORD  数据库连接
+# =====================================================================
+
+# ------------------------- 前端：基础镜像 -------------------------
+FROM docker.io/library/node:18-slim AS fe-base
+ARG PNPM_VERSION=9.15.9
+# 镜像源参数化：默认官方 registry.npmjs.org，国内由 build.args 注入（如 https://registry.npmmirror.com）
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ENV COREPACK_NPM_REGISTRY=${NPM_REGISTRY} \
+    npm_config_registry=${NPM_REGISTRY}
+# debian apt 源参数化：默认空=官方 deb.debian.org，非空才替换
+ARG APT_MIRROR=""
+RUN if [ -n "${APT_MIRROR}" ]; then \
+        sed -i "s/deb.debian.org/${APT_MIRROR}/g" /etc/apt/sources.list.d/debian.sources 2>/dev/null || true; \
+        sed -i "s/deb.debian.org/${APT_MIRROR}/g" /etc/apt/sources.list 2>/dev/null || true; \
+    fi
+# 经 corepack 固定 pnpm 版本（取自 webapp/package.json 的 packageManager）
+RUN corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
+WORKDIR /build/webapp
+
+# ------------------------- 前端：依赖层 -------------------------
+FROM fe-base AS fe-deps
+# 只拷贝清单文件 + pnpm patch 补丁：前端源码变更不会使本层缓存失效，绝不重新拉依赖。
+# patches/ 必须在本层就位：package.json 的 patchedDependencies 在 install 时即时生效，
+# 缺了它 9080 镜像构建会在 pnpm install 处直接失败。目标路径是相对 WORKDIR /build/webapp
+# 的 patches/（package.json 同级），不能带 webapp/ 前缀。
+COPY webapp/package.json webapp/pnpm-lock.yaml webapp/pnpm-workspace.yaml ./
+COPY webapp/patches/ patches/
+COPY webapp/packages/chat-sdk/package.json packages/chat-sdk/package.json
+COPY webapp/packages/supersonic-fe/package.json packages/supersonic-fe/package.json
+# strict-store-pkg-content-check=false：path-to-regexp@1.8.0 的 npmmirror tarball 实际内容是
+# 1.9.0（官方 deprecation 引流，lockfile integrity 即 1.9.0 tarball 的），pnpm 9.15 严格校验会
+# 报 ERR_PNPM_UNEXPECTED_PKG_CONTENT_IN_STORE；与 build-webapp.mjs / README_CN.md 口径一致。
+RUN pnpm install --frozen-lockfile --config.strict-store-pkg-content-check=false
+
+# ------------------------- 前端：构建层 -------------------------
+FROM fe-deps AS fe-build
+# 拷贝前端源码：仅当源码变化才重建本层
+COPY webapp/ ./
+ENV NODE_OPTIONS=--max-old-space-size=2048
+RUN node scripts/build-webapp.mjs prod --skip-install --skip-tar \
+    && test -f packages/supersonic-fe/supersonic-webapp/index.html \
+    && echo "FRONTEND_BUILD_OK"
+
+# ------------------------- 后端：基础镜像 -------------------------
+FROM docker.io/library/maven:3.9-eclipse-temurin-17 AS be-base
+# Maven 镜像参数化：默认不写 mirror（官方 central），国内由 build.args 注入
+ARG MAVEN_MIRROR_URL=""
+RUN if [ -n "${MAVEN_MIRROR_URL}" ]; then \
+        mkdir -p /root/.m2 && printf '<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">\n  <mirrors>\n    <mirror>\n      <id>maven-mirror</id>\n      <mirrorOf>central</mirrorOf>\n      <url>%s</url>\n    </mirror>\n  </mirrors>\n</settings>\n' "${MAVEN_MIRROR_URL}" > /root/.m2/settings.xml; \
+    fi \
+ && echo "MAVEN_SETTINGS_READY url=${MAVEN_MIRROR_URL:-official-central}"
+WORKDIR /build
+
+# ------------------------- 后端：依赖层 -------------------------
+FROM be-base AS be-deps
+# 只拷贝 pom 清单：后端源码变更不会使本层缓存失效，绝不重新下载依赖
+COPY pom.xml ./
+COPY common/pom.xml common/pom.xml
+COPY auth/pom.xml auth/pom.xml
+COPY auth/api/pom.xml auth/api/pom.xml
+COPY auth/authentication/pom.xml auth/authentication/pom.xml
+COPY auth/authorization/pom.xml auth/authorization/pom.xml
+COPY chat/pom.xml chat/pom.xml
+COPY chat/api/pom.xml chat/api/pom.xml
+COPY chat/server/pom.xml chat/server/pom.xml
+COPY headless/pom.xml headless/pom.xml
+COPY headless/api/pom.xml headless/api/pom.xml
+COPY headless/chat/pom.xml headless/chat/pom.xml
+COPY headless/core/pom.xml headless/core/pom.xml
+COPY headless/server/pom.xml headless/server/pom.xml
+COPY launchers/pom.xml launchers/pom.xml
+COPY launchers/common/pom.xml launchers/common/pom.xml
+COPY launchers/chat/pom.xml launchers/chat/pom.xml
+COPY launchers/headless/pom.xml launchers/headless/pom.xml
+COPY launchers/standalone/pom.xml launchers/standalone/pom.xml
+# 依赖全部落到本层 /root/.m2
+RUN mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.7.1:go-offline \
+        org.apache.maven.plugins:maven-dependency-plugin:3.7.1:resolve-plugins \
+ && echo "MAVEN_DEPS_OFFLINE_OK"
+
+# Maven 编译公共参数：跳测试/格式化/assembly，各模块层共用
+# （写进每个 RUN 以保持层缓存键稳定）
+
+# ------------------------- 后端：模块层 1 common -------------------------
+FROM be-deps AS be-m-common
+COPY common/ common/
+RUN mvn -B -pl common -DskipTests -Dmaven.test.skip=true -Dspotless.skip=true -Dassembly.skipAssembly=true install \
+ && echo "BE_MODULE_OK=common"
+
+# ------------------------- 后端：父 POM 安装层 -------------------------
+# 逐模块 -pl 构建时，上游构件从 /root/.m2 解析；父/聚合 POM 必须先 install 进本地仓库。
+FROM be-m-common AS be-mod-parent
+RUN mvn -B -q -N -DskipTests -Dmaven.test.skip=true -Dspotless.skip=true -Dassembly.skipAssembly=true install && echo "BE_PARENT_POM_OK"
+
+# ------------------------- 后端：模块层 2 auth -------------------------
+FROM be-mod-parent AS be-m-auth
+COPY auth/ auth/
+RUN mvn -B -pl auth,auth/api,auth/authentication,auth/authorization \
+        -DskipTests -Dmaven.test.skip=true -Dspotless.skip=true -Dassembly.skipAssembly=true install \
+ && echo "BE_MODULE_OK=auth"
+
+# ------------------------- 后端：模块层 3 headless-api -------------------------
+FROM be-m-auth AS be-m-headless-api
+COPY headless/api/ headless/api/
+RUN mvn -B -pl headless,headless/api \
+        -DskipTests -Dmaven.test.skip=true -Dspotless.skip=true -Dassembly.skipAssembly=true install \
+ && echo "BE_MODULE_OK=headless-api"
+
+# ------------------------- 后端：模块层 4 chat-api -------------------------
+FROM be-m-headless-api AS be-m-chat-api
+COPY chat/api/ chat/api/
+RUN mvn -B -pl chat,chat/api \
+        -DskipTests -Dmaven.test.skip=true -Dspotless.skip=true -Dassembly.skipAssembly=true install \
+ && echo "BE_MODULE_OK=chat-api"
+
+# ------------------------- 后端：模块层 5 headless core/chat/server -------------------------
+FROM be-m-chat-api AS be-m-headless
+COPY headless/ headless/
+RUN mvn -B -pl headless/core,headless/chat,headless/server \
+        -DskipTests -Dmaven.test.skip=true -Dspotless.skip=true -Dassembly.skipAssembly=true install \
+ && echo "BE_MODULE_OK=headless-server"
+
+# ------------------------- 后端：模块层 6 chat-server -------------------------
+FROM be-m-headless AS be-m-chat-server
+COPY chat/ chat/
+RUN mvn -B -pl chat/server \
+        -DskipTests -Dmaven.test.skip=true -Dspotless.skip=true -Dassembly.skipAssembly=true install \
+ && echo "BE_MODULE_OK=chat-server"
+
+# ------------------------- 后端：模块层 7 launchers（含 standalone 运行 jar） -------------------------
+FROM be-m-chat-server AS be-build
+# launchers/* 的 maven-assembly-plugin 硬编码 skipAssembly=false，包阶段会读 ../../assembly/build/build.xml
+# （需 assembly 描述符与 bin 脚本在场，否则 make-assembly 失败）
+COPY assembly/ assembly/
+COPY launchers/ launchers/
+RUN mvn -B -pl launchers,launchers/common,launchers/chat,launchers/headless,launchers/standalone \
+        -DskipTests -Dmaven.test.skip=true -Dspotless.skip=true -Dassembly.skipAssembly=true install \
+ && mvn -B -q org.apache.maven.plugins:maven-dependency-plugin:3.7.1:copy-dependencies \
+        -f launchers/standalone/pom.xml -DincludeScope=runtime \
+        -DoutputDirectory=/build/runtime/lib \
+ && test -f launchers/standalone/target/launchers-standalone-1.0.0-SNAPSHOT.jar \
+ && echo "BACKEND_BUILD_OK"
+
+# ------------------------- 运行镜像 -------------------------
+FROM docker.io/library/eclipse-temurin:17-jre AS runtime
+# debian apt 源参数化：默认空=官方，非空才替换（本镜像当前无 apt-get 调用，保留参数化以便扩展）
+ARG APT_MIRROR=""
+RUN if [ -n "${APT_MIRROR}" ]; then \
+        sed -i "s/deb.debian.org/${APT_MIRROR}/g" /etc/apt/sources.list.d/debian.sources 2>/dev/null || true; \
+        sed -i "s/deb.debian.org/${APT_MIRROR}/g" /etc/apt/sources.list 2>/dev/null || true; \
+    fi
+LABEL org.opencontainers.image.title="supersonic-standalone" \
+      org.opencontainers.image.description="SuperSonic standalone (backend jar + webapp static + conf), built with per-module layered cache" \
+      org.opencontainers.image.source="https://github.com/tencentmusic/supersonic"
+ENV TZ=Asia/Shanghai \
+    LANG=C.UTF-8 \
+    S2_DB_TYPE=postgres \
+    S2_PORT=9080 \
+    JAVA_OPTS="-Xms512m -Xmx2048m"
+WORKDIR /app
+COPY --from=be-build /build/runtime/lib/ /app/lib/
+COPY --from=be-build /build/launchers/standalone/target/launchers-standalone-1.0.0-SNAPSHOT.jar /app/lib/
+COPY --from=be-build /build/launchers/standalone/src/main/resources/ /app/conf/
+COPY --from=fe-build /build/webapp/packages/supersonic-fe/supersonic-webapp/ /app/webapp/
+EXPOSE 9080
+# 与 native 启动方式一致：classpath = /app:/app/webapp:/app/lib/*:/app/conf
+CMD ["sh", "-c", "exec java -Dfile.encoding=UTF-8 -Duser.language=zh -Duser.region=CN -Duser.timezone=GMT+08 \
+  -Dspring.profiles.active=${S2_DB_TYPE} -Dserver.port=${S2_PORT} ${JAVA_OPTS} \
+  -cp \"/app:/app/webapp:/app/lib/*:/app/conf\" com.tencent.supersonic.StandaloneLauncher"]

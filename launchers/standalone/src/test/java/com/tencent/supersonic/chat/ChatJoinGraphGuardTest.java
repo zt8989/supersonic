@@ -20,6 +20,7 @@ import com.tencent.supersonic.headless.server.service.DataSetService;
 import com.tencent.supersonic.headless.server.service.DatabaseService;
 import com.tencent.supersonic.headless.server.service.DatasourceMetadataService;
 import com.tencent.supersonic.headless.server.service.ModelRelaService;
+import com.tencent.supersonic.headless.server.service.ModelService;
 import com.tencent.supersonic.util.DataUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -64,6 +65,8 @@ public class ChatJoinGraphGuardTest extends BaseApplication {
     @Autowired
     private ChatLayerService chatLayerService;
     @Autowired
+    private ModelService modelService;
+    @Autowired
     private DataSourceProperties dataSourceProperties;
 
     private final List<Runnable> cleanups = new ArrayList<>();
@@ -96,11 +99,13 @@ public class ChatJoinGraphGuardTest extends BaseApplication {
 
     private ModelResp createModel(DatabaseResp database, String name, String bizName, String sql)
             throws Exception {
-        ModelResp model = datasourceMetadataService.createModel(database.getId(), // 清理见
-                                                                                  // deleteDatabase
+        ModelResp model = datasourceMetadataService.createModel(database.getId(),
                 new java.util.HashMap<>(
                         java.util.Map.of("name", name, "bizName", bizName, "sql", sql)),
                 DataUtils.getUser());
+        // 显式删除模型：deleteDatabase 不级联清理模型，残留模型会泄漏进共享 H2 里
+        // 其它测试的模型列表断言（如 SchemaAuthTest.test_getModelList_jack）
+        cleanups.add(() -> modelService.deleteModel(model.getId(), DataUtils.getUser()));
         return model;
     }
 

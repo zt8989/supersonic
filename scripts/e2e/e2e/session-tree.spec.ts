@@ -75,9 +75,109 @@ async function latestQueryId(baseUrl: string, token: string, chatId: number): Pr
   return list[0].questionId;
 }
 
+/**
+ * 夹具自检明细（② 快败时的归因证据）：直连夹具 mock 连发两次同问法，看是否交替返回两条 S2SQL
+ * （s2sql_mock.py 对含「对比」的问法按调用次数在 _SQL_A/_SQL_B 间轮替）；并携带树摘要，
+ * 供报告附件 fixture-selfcheck.json 与错误清单引用。仅在失败路径调用，不影响正常用例的轮替奇偶。
+ */
+async function fixtureSelfCheck(tree: TreeSummary, branchCount: number) {
+  const probe: {
+    mockReachable: boolean;
+    mockAlternates?: boolean;
+    mockSqls?: string[];
+    error?: string;
+  } = { mockReachable: false };
+  const PROMPT_TAIL =
+    '\nYou must answer strictly in the following JSON format: '
+    + '{"thought": (thought or remarks to tell users about the sql, make it short.; type: string),'
+    + '\n"sql": (sql to generate; type: string)\n'
+    + "}";
+  try {
+    const sqls: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const resp = await fetch(`${env.s2sqlMockBaseUrl}/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "s2sql-mock",
+          messages: [{
+            role: "user",
+            content: `#Query: Question:${QUESTION},Schema:数据集\n${PROMPT_TAIL}`,
+          }],
+        }),
+      });
+      const body = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      sqls.push(String(JSON.parse(body.choices?.[0]?.message?.content ?? "{}").sql ?? "<无 sql>"));
+    }
+    probe.mockReachable = true;
+    probe.mockAlternates = sqls[0] !== sqls[1];
+    probe.mockSqls = sqls;
+  } catch (err) {
+    probe.error = String(err);
+  }
+  return {
+    question: QUESTION,
+    chatId,
+    branchCount,
+    nodeCount: tree.nodeCount,
+    forkPointCount: (tree.forkPoints ?? []).length,
+    candidateForkFound: (tree.forkPoints ?? []).some((fork) =>
+      ((fork.branches as Array<Record<string, unknown>>) ?? []).some(
+        (b) => (b as { candidateId?: unknown }).candidateId !== undefined,
+      ),
+    ),
+    agentId: Number(process.env.E2E_AG_UI_AGENT_ID ?? env.agentId ?? 6),
+    s2sqlMockBaseUrl: env.s2sqlMockBaseUrl,
+    probe,
+    checklist: [
+      `夹具 mock 对「对比」问法交替返回两条 S2SQL（${env.s2sqlMockBaseUrl}）`,
+      "s2.parser.self-consistency.number>=2（fixtures/align_instance_db_config.java 幂等对齐）",
+      "助理绑夹具 mock 模型（fixtures/build_join_fixtures.py 幂等重建）",
+      "E2E_TREE_QUESTION 覆盖问法时同样能产出 >=2 候选",
+    ],
+  };
+}
+
 let page: Page;
 let token: string;
 let chatId: number;
+
+/**
+ * 条件等待会话树达到期望状态（Round C 复盘 item 5：替代固定 sleep 15s/20s/5s/30s）。
+ * 轮询间隔 ≤5s、有超时上限，满足即返回；超时必须报因：哪个事件没来、拉的是什么接口、实例日志指向。
+ */
+async function waitForTree(
+  label: string,
+  predicate: (tree: TreeSummary) => boolean,
+  opts?: { timeoutMs?: number; intervalMs?: number },
+): Promise<TreeSummary> {
+  const timeoutMs = opts?.timeoutMs ?? env.mockEventTimeoutMs;
+  const intervalMs = Math.min(opts?.intervalMs ?? env.mockPollIntervalMs, 5_000);
+  const deadline = Date.now() + timeoutMs;
+  let last: TreeSummary | undefined;
+  // 复审 MINOR：轮询中的瞬时错误（网关 502/连接重置等）不中止等待——容忍并继续下一轮，
+  // 超时报因时带错误计数；只有超时本身才失败
+  let transientErrors = 0;
+  while (Date.now() < deadline) {
+    try {
+      last = await apiGet<TreeSummary>(env.baseUrl, token, `/api/chat/session/${chatId}/tree`);
+      if (predicate(last)) {
+        return last;
+      }
+    } catch {
+      transientErrors += 1;
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, intervalMs));
+  }
+  throw new Error(
+    `[条件等待超时] ${label}：${timeoutMs}ms 内未满足（轮询 ${intervalMs}ms）\n` +
+      `- 未到事件：GET ${env.baseUrl}/api/chat/session/${chatId}/tree 持续未满足期望条件` +
+      `（最后 nodeCount=${last?.nodeCount}，nodes=${(last?.nodes ?? []).length} 条` +
+      `${transientErrors ? `；轮询中容忍瞬时错误 ${transientErrors} 次（网关/连接类）` : ""}）\n` +
+      `- 排查指向：实例侧日志（容器栈 compose logs rc-app / 部署目录 logs/）；` +
+      `本用例只等待服务端事件，不重试请求`,
+  );
+}
 
 test.describe.configure({ mode: "serial" });
 
@@ -107,13 +207,13 @@ test("① 提问出图 → 刷新重建完整卡片（从树重建）", async ({
 
   await page.reload();
   await chatInput(page).waitFor({ state: "visible", timeout: 30_000 });
-  await page.waitForTimeout(5000);
-  // 刷新后历史卡片重建：由 fillA2uiMessages 从树重放 a2ui（前端渲染验证同 chat-history.spec.ts）。
+  // 刷新后历史卡片重建（条件等待，不再固定 sleep）：由 fillA2uiMessages 从树重放 a2ui
+  // （前端渲染验证同 chat-history.spec.ts）。
   // exact 匹配：多候选时未执行候选会渲染「数据查询中…」占位（子串匹配会 strict 冲突）
   await expect(page.getByText("数据查询", { exact: true })).toBeVisible({ timeout: 30_000 });
 });
 
-test("② 多候选：tree 返回 ≥2 分支；切候选后旧分支保留", async () => {
+test("② 多候选：tree 返回 ≥2 分支；切候选后旧分支保留", async ({}, testInfo) => {
   const queryId = await latestQueryId(env.baseUrl, token, chatId);
   let tree = await apiGet<TreeSummary>(env.baseUrl, token, `/api/chat/session/${chatId}/tree`);
   const beforeCount = tree.nodeCount ?? 0;
@@ -127,6 +227,26 @@ test("② 多候选：tree 返回 ≥2 分支；切候选后旧分支保留", as
   const branchCount = candidateFork
     ? ((candidateFork.branches as Array<Record<string, unknown>>) ?? []).length
     : 0;
+  if (branchCount < 2) {
+    // 快败自检（Round C 复盘 item 4）：夹具产出 <2 候选时立即失败并给出夹具自检信息，
+    // 不进入重试循环（LLM 只给 1 候选是夹具问题，重跑只会重复烧时间——Round C ② 连坐
+    // 跳过 ③④⑤ ×2 尝试）。探针：直连夹具 mock 连发两次同问法，看是否交替返回两条 S2SQL
+    const selfCheck = await fixtureSelfCheck(tree, branchCount);
+    await testInfo.attach("fixture-selfcheck.json", {
+      body: JSON.stringify(selfCheck, null, 2),
+      contentType: "application/json",
+    });
+    throw new Error(
+      `[夹具自检] 候选分支数=${branchCount}（需 >=2），快败不重试。检查清单：\n` +
+        `1) 夹具 mock（E2E_S2SQL_MOCK_BASE_URL=${env.s2sqlMockBaseUrl}）对含「对比」问法应交替返回两条 S2SQL：` +
+        `探针结果 mockReachable=${selfCheck.probe.mockReachable}，mockAlternates=${selfCheck.probe.mockAlternates}` +
+        `${selfCheck.probe.error ? `，探针异常=${selfCheck.probe.error}` : ""}；\n` +
+        `2) 实例配置 s2.parser.self-consistency.number>=2 是否已对齐：跑 fixtures/align_instance_db_config.java（幂等）；\n` +
+        `3) 助理（E2E_AG_UI_AGENT_ID）是否绑夹具 mock 模型：跑 fixtures/build_join_fixtures.py（幂等）；\n` +
+        `4) 若用 E2E_TREE_QUESTION 覆盖问法，替换问法在当前夹具下同样要能产出 >=2 候选。\n` +
+        `明细（树摘要/mock 探针 SQL/配置指针）见附件 fixture-selfcheck.json`,
+    );
+  }
   expect(
     branchCount,
     `候选分支数=${branchCount}（需 >=2；前提：夹具 mock 对「对比」问法交替返回两条 S2SQL 且 ` +
@@ -148,9 +268,13 @@ test("② 多候选：tree 返回 ≥2 分支；切候选后旧分支保留", as
       }),
     });
     expect(switchRun.ok).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 15_000));
-
-    tree = await apiGet<TreeSummary>(env.baseUrl, token, `/api/chat/session/${chatId}/tree`);
+    // 条件等待（原固定 sleep 15s）：切候选 run 落 ui-action 节点且旧分支保留（节点数增长）
+    tree = await waitForTree(
+      "switch_candidate 后 ui-action 节点落库且节点数增长",
+      (t) =>
+        (t.nodeCount ?? 0) > beforeCount
+        && (t.nodes ?? []).some((n) => n.action === "switch_candidate"),
+    );
     // 旧分支保留：节点数只增不减；ui-action 节点已落
     expect(tree.nodeCount ?? 0).toBeGreaterThan(beforeCount);
     const uiActionNodes = (tree.nodes ?? []).filter(
@@ -178,9 +302,13 @@ test("③ 修正 S2SQL 重执行产生新分支且可切回", async () => {
     }),
   });
   expect(correctRun.ok).toBe(true);
-  await new Promise((resolve) => setTimeout(resolve, 20_000));
-
-  const after = await apiGet<TreeSummary>(env.baseUrl, token, `/api/chat/session/${chatId}/tree`);
+  // 条件等待（原固定 sleep 20s）：修正 run 落 correct_sql 分支
+  const after = await waitForTree(
+    "修正 S2SQL 重执行后 correct_sql 节点落库且节点数增长",
+    (t) =>
+      (t.nodeCount ?? 0) > beforeCount
+      && (t.nodes ?? []).some((n) => n.action === "correct_sql"),
+  );
   expect(after.nodeCount ?? 0).toBeGreaterThan(beforeCount);
   const correctActions = (after.nodes ?? []).filter((n) => n.action === "correct_sql");
   expect(correctActions.length).toBeGreaterThanOrEqual(1);
@@ -227,9 +355,13 @@ test("④ run:error 落节点含真实原因；retry 从错误节点分叉", asy
     }),
   });
   expect(failRun.ok).toBe(true);
-  await new Promise((resolve) => setTimeout(resolve, 5_000));
-
-  const after = await apiGet<TreeSummary>(env.baseUrl, token, `/api/chat/session/${chatId}/tree`);
+  // 条件等待（原固定 sleep 5s）：错误节点落树
+  const after = await waitForTree(
+    "run:error 后 phase=error 节点落库",
+    (t) =>
+      (t.nodeCount ?? 0) > beforeCount
+      && (t.nodes ?? []).some((n) => n.phase === "error"),
+  );
   expect(after.nodeCount ?? 0).toBeGreaterThan(beforeCount);
   const errorRuns = (after.nodes ?? []).filter((n) => n.phase === "error");
   expect(errorRuns.length).toBeGreaterThanOrEqual(1);
@@ -250,8 +382,11 @@ test("④ run:error 落节点含真实原因；retry 从错误节点分叉", asy
     }),
   });
   expect(retryRun.ok).toBe(true);
-  await new Promise((resolve) => setTimeout(resolve, 30_000));
-  const afterRetry = await apiGet<TreeSummary>(env.baseUrl, token, `/api/chat/session/${chatId}/tree`);
+  // 条件等待（原固定 sleep 30s）：retry 新 run 分叉（节点数增长）
+  const afterRetry = await waitForTree(
+    "retry 后新 run 分叉（节点数增长）",
+    (t) => (t.nodeCount ?? 0) > (after.nodeCount ?? 0),
+  );
   expect(afterRetry.nodeCount ?? 0).toBeGreaterThan(after.nodeCount ?? 0);
 });
 

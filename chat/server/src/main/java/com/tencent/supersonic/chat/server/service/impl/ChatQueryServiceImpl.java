@@ -414,13 +414,17 @@ public class ChatQueryServiceImpl implements ChatQueryService {
             queryResult.setQuerySql(queryResp.getSql());
             queryResult.setQueryResults(queryResp.getResultList());
             queryResult.setQueryColumns(queryResp.getColumns());
+            // 底层执行失败（JdbcExecutor 吞掉 SQL 异常放进 errorMsg 正常返回）不能标 SUCCESS，
+            // 否则重查/数据查询链路把失败当空结果渲染，前端卡片永远停留在"数据查询中"
+            queryResult.setErrorMsg(queryResp.getErrorMsg());
         } else {
             queryResult.setQueryResults(new ArrayList<>());
             queryResult.setQueryColumns(new ArrayList<>());
         }
 
         queryResult.setQueryMode(queryMode);
-        queryResult.setQueryState(QueryState.SUCCESS);
+        queryResult.setQueryState(queryResp != null && StringUtils.isNotBlank(queryResp.getErrorMsg())
+                ? QueryState.SEARCH_EXCEPTION : QueryState.SUCCESS);
         return queryResult;
     }
 

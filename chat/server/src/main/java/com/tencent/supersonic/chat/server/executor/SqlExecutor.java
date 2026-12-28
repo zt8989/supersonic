@@ -97,10 +97,15 @@ public class SqlExecutor implements ChatQueryExecutor {
             queryResult.setQuerySql(finalSql);
             queryResult.setQueryResults(queryResp.getResultList());
             queryResult.setQueryColumns(queryResp.getColumns());
-            queryResult.setQueryState(QueryState.SUCCESS);
             queryResult.setErrorMsg(queryResp.getErrorMsg());
-            chatCtx.setParseInfo(parseInfo);
-            chatContextService.updateContext(chatCtx);
+            // 底层执行失败（JdbcExecutor 吞掉 SQL 异常放进 errorMsg 正常返回）不能标 SUCCESS：
+            // 否则流式链路按成功渲染，前端卡片永远停留在"数据查询中"（无失败态）
+            queryResult.setQueryState(StringUtils.isBlank(queryResp.getErrorMsg())
+                    ? QueryState.SUCCESS : QueryState.SEARCH_EXCEPTION);
+            if (queryResult.getQueryState() == QueryState.SUCCESS) {
+                chatCtx.setParseInfo(parseInfo);
+                chatContextService.updateContext(chatCtx);
+            }
         } else {
             queryResult.setQueryState(QueryState.INVALID);
         }

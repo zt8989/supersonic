@@ -48,6 +48,12 @@ public class PromptHelper {
         }
 
         List<List<Text2SQLExemplar>> results = new ArrayList<>();
+        // exemplar 池为空（fresh 库向量库尚未灌入 exemplar 的初始化时序）：按契约显式返回空列表，
+        // 交给调用方（OnePassSCSqlGenStrategy）降级为无 exemplar 生成；
+        // 绝不进入下方选取循环触发 IndexOutOfBoundsException（空池时 noSame.get(-1) 越界）
+        if (CollectionUtils.isEmpty(exemplars)) {
+            return results;
+        }
         // use random collection of exemplars for each self-consistency inference
         for (int i = 0; i < selfConsistencyNumber; i++) {
             List<Text2SQLExemplar> shuffledList = new ArrayList<>(exemplars);
@@ -59,7 +65,8 @@ public class PromptHelper {
                 noSame.sort(Comparator.comparingDouble(Text2SQLExemplar::getSimilarity));
                 noSame = noSame.subList((noSame.size() - fewShotNumber) / 2, noSame.size());
             }
-            Text2SQLExemplar mostSimilar = noSame.get(noSame.size() - 1);
+            // 样本可能全部高相似（noSame 为空）：此时无"最像"兜底可选，防御 get(-1) 越界
+            Text2SQLExemplar mostSimilar = noSame.isEmpty() ? null : noSame.get(noSame.size() - 1);
             Collections.shuffle(noSame);
             List<Text2SQLExemplar> ts;
             if (same.size() > 0) {// 一样的话，必须作为提示语

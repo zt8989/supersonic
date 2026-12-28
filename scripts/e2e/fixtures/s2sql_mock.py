@@ -2,18 +2,21 @@
 """E2E mock LLM（OpenAI 兼容，支持 SSE 流式）—— golden 精样回放版（accept item 31 + REWRITE_MULTI_TURN 覆盖）。
 
 应答优先级：
-1. S2SQL 解析调用 golden 回放（默认）：加载同目录 golden/llm-golden.json（由 extract_golden.java 从夹具库
+1. §5 调用点确定性应答（缺口 #3）：MemoryReviewTask/LLMSqlCorrector/LLMPhysicalSqlCorrector/
+   DataInterpret/ErrorMsgRewrite 按 prompt 标记返回固定应答（须在 S2SQL 分支前按标记分流，
+   部分 prompt 带 S2SQL 格式后缀但响应形状不同）。
+2. S2SQL 解析调用 golden 回放（默认）：加载同目录 golden/llm-golden.json（由 extract_golden.java 从夹具库
    提取的真实 LLM 返回），按问题匹配后逐字段回放 thinking 文本与 SQL；多候选问法按调用
    次数在候选 SQL 间轮替（与 self-consistency 多路调用对齐）。无 golden 匹配退关键词兜底。
-2. REWRITE_MULTI_TURN 多轮改写调用 golden 回放：识别改写调用两种 prompt 形态——
+3. REWRITE_MULTI_TURN 多轮改写调用 golden 回放：识别改写调用两种 prompt 形态——
    a) dev 默认改写指令形态（含 "#Current Question:"/"#Rewritten Question:" 标记，从中提取当前问题）；
    b) 夹具恒等透传形态（prompt="{{current_question}}"，整条 user 消息即当前问题），
    按 golden rewrites 段回放：mode=identity 返回问题原文（恒等透传），mode=rewrite 返回金样
    改写文（非透传，改写文必须命中 questions 金样以保证改写后 S2SQL 仍可零真实 LLM 回放）。
    无 golden 命中时恒等透传兜底（返回当前问题原文，绝不回显改写指令文本污染 queryText）。
    多轮场景因此零真实 LLM 可跑。
-3. 关键词兜底：S2SQL 调用 golden 未覆盖的问题按关键词表返回固定 S2SQL（历史行为，保底不挂）。
-4. 其余自由文本调用（mapper LLM filter 等）原样回显（历史行为，filter 非数组响应快速失败）。
+4. 关键词兜底：S2SQL 调用 golden 未覆盖的问题按关键词表返回固定 S2SQL（历史行为，保底不挂）。
+5. 其余自由文本调用（mapper LLM filter 等）原样回显（历史行为，filter 非数组响应快速失败）。
 
 用法: python3 s2sql_mock.py [port] [request_log]   （缺省 18001、/tmp/s2sql_mock_requests.log）
 环境变量: E2E_LLM_GOLDEN_FILE 覆盖 golden 文件路径（缺省随仓库 scripts/e2e/fixtures/golden/）。
@@ -64,6 +67,34 @@ SQLS = [
 ]
 FALLBACK = ("SELECT user_name, COUNT(user_name) FROM `超音数数据集` "
             "GROUP BY user_name LIMIT 10 OFFSET 0")
+
+# ---- §5 未覆盖调用点的确定性应答（Round C 复盘缺口 #3）：
+# 这些 prompt 不含 S2SQL 格式后缀（或含但响应形状不同），需在 S2SQL 分支前按标记分流，
+# 否则会落入原样回显/关键词兜底，响应形状不满足调用点解析器（MemoryReviewTask OUTPUT_PATTERN、
+# LLMSqlCorrector/LLMPhysicalSqlCorrector 的 opinion JSON、DataInterpret 的可读文本）。
+MEMORY_REVIEW_MARK = "opinion=(POSITIVE|NEGATIVE)"
+MEMORY_REVIEW_ANSWER = ("opinion=POSITIVE,comment=SQL 语法正确，聚合列与过滤条件均来自 Schema，"
+                        "时间过滤合理")
+SQL_CORRECTOR_MARKS = ("#InputSQL:", "#OriginalSQL:")
+SQL_CORRECTOR_ANSWER = '{"opinion": "POSITIVE", "sql": ""}'
+DATA_INTERPRET_MARK = "#Role: You are a data expert"
+DATA_INTERPRET_ANSWER = "结果解读：本次查询按所选维度返回聚合结果，关键数据已在结果中呈现。"
+ERROR_REWRITE_MARK = "#Role: You are a data business partner"
+ERROR_REWRITE_ANSWER = ("暂时没能理解这个问题，可以试试「各公司名称的探测金额是多少」"
+                        "这样的具体指标问法")
+
+
+def answer_call_site(body):
+    """§5 调用点分流：命中返回 (content, True)；未命中返回 None。"""
+    if MEMORY_REVIEW_MARK in body:
+        return MEMORY_REVIEW_ANSWER, True
+    if any(mark in body for mark in SQL_CORRECTOR_MARKS):
+        return SQL_CORRECTOR_ANSWER, True
+    if DATA_INTERPRET_MARK in body:
+        return DATA_INTERPRET_ANSWER, True
+    if ERROR_REWRITE_MARK in body:
+        return ERROR_REWRITE_ANSWER, True
+    return None
 
 S2SQL_PROMPT_MARK = "#Query: Question:"
 S2SQL_FORMAT_MARK = "You must answer strictly in the following JSON format"
@@ -187,7 +218,11 @@ def answer_rewrite(body):
 
 def route_answer(body, raw_body):
     """请求分派（与模块 docstring 应答优先级一致），返回 (content, from_golden, rewrite_mode, question_log)。
-    独立成模块级函数以便进程内单测（不经 HTTP 即可验证四条路径）。"""
+    独立成模块级函数以便进程内单测（不经 HTTP 即可验证各条路径）。
+    §5 调用点须在 S2SQL 分支前分流（corrector 等 prompt 带 S2SQL 格式后缀但响应形状不同）。"""
+    call_site = answer_call_site(raw_body)
+    if call_site is not None:
+        return call_site[0], call_site[1], None, None
     if S2SQL_FORMAT_MARK in raw_body:
         content, from_golden = pick_sql(body)
         return content, from_golden, None, (_question_text(body) or None)
@@ -209,14 +244,17 @@ class Handler(BaseHTTPRequestHandler):
             parsed = json.loads(body)
         except Exception:
             parsed = {}
-        with open(_REQUEST_LOG, 'a') as f:
+        with open(_REQUEST_LOG, 'a', encoding='utf-8') as f:
             f.write(body[:800] + '\n---\n')
             f.write(json.dumps({'reasoning_effort': parsed.get('reasoning_effort', '<absent>'),
                                 'model': parsed.get('model'), 'stream': parsed.get('stream')},
                                ensure_ascii=False) + '\n')
+        # 分派优先级：§5 调用点 → S2SQL golden 回放/关键词兜底 → mapper LLM filter 回显 →
+        # REWRITE_MULTI_TURN 多轮改写（rewrites 金样回放，未命中恒等透传兜底，绝不回显指令文本）
         content, from_golden, rewrite_mode, question_log = route_answer(parsed, body)
-        with open(_REQUEST_LOG, 'a') as f:
+        with open(_REQUEST_LOG, 'a', encoding='utf-8') as f:
             f.write(json.dumps({'golden': from_golden,
+                                'callSite': answer_call_site(body) is not None,
                                 'question': question_log,
                                 'rewrite': rewrite_mode},
                                ensure_ascii=False) + '\n')

@@ -11,7 +11,7 @@
  * 与平台无关的步骤全部放在这里，.sh / .bat 只做一行转发，避免 Windows 与 macOS/Linux 各维护一套流程而漂移。
  *
  * prod 步骤（详见 README_CN.md「构建链路」）：
- *   1. 整个工作区安装一次：pnpm <固定版本> install --frozen-lockfile
+ *   1. 整个工作区安装一次：pnpm <固定版本> install --frozen-lockfile --config.strict-store-pkg-content-check=false
  *   2. supersonic-chat-sdk build → packages/chat-sdk/dist/index.es.js（ESM 产物，未压缩，可 grep 核对）
  *   3. supersonic-fe build:os-local → packages/supersonic-fe/supersonic-webapp/
  *      umi alias 把 supersonic-chat-sdk 直指 packages/chat-sdk/src 源码，bundle 消费的是源码而非 dist
@@ -92,8 +92,11 @@ function cleanUmiTmp() {
 const startedAt = Date.now();
 
 if (!skipInstall) {
-  // 固定 pnpm 版本 + frozen lockfile：全局 pnpm 可能是别的大版本（会改写 lockfile / 重新解析依赖）
-  pnpm(['install', '--frozen-lockfile'], { failMessage: 'Failed to install webapp dependencies.' });
+  // 固定 pnpm 版本 + frozen lockfile：全局 pnpm 可能是别的大版本（会改写 lockfile / 重新解析依赖）。
+  // strict-store-pkg-content-check=false：path-to-regexp@1.8.0 的 npmmirror tarball 实际内容是 1.9.0
+  // （官方 deprecation 引流，lockfile 的 integrity 就是 1.9.0 tarball 的），pnpm 9.15 的严格
+  // 内容校验会报 ERR_PNPM_UNEXPECTED_PKG_CONTENT_IN_STORE，这里与 README_CN.md 的手动命令保持一致。
+  pnpm(['install', '--frozen-lockfile', '--config.strict-store-pkg-content-check=false'], { failMessage: 'Failed to install webapp dependencies.' });
 }
 
 if (mode === 'dev') {
@@ -105,6 +108,17 @@ if (mode === 'dev') {
 
   pnpm(['--filter', 'supersonic-chat-sdk', 'build'], { failMessage: 'Failed to build chat sdk.' });
   pnpm(['--filter', 'supersonic-fe', 'build:os-local'], { failMessage: 'Failed to build supersonic-fe.' });
+
+  // iconfont 离线/在线开关（ICONFONT_MODE，缺省 offline）：offline 时把产物里开关未选中分支残留的
+  // CDN 死字符串改写为本地路径并自检（产物 grep 无 at.alicdn.com）；online 保持 CDN 引用不做处理。
+  if (process.env.ICONFONT_MODE !== 'online') {
+    run(
+      'node scripts/strip-iconfont-cdn.mjs',
+      process.execPath,
+      [join(webappRoot, 'scripts/strip-iconfont-cdn.mjs'), join(webappRoot, 'packages/supersonic-fe/supersonic-webapp')],
+      { failMessage: 'Failed to strip iconfont CDN strings from offline bundle.' },
+    );
+  }
 
   run('node scripts/verify-bundle.mjs', process.execPath, [join(webappRoot, 'scripts/verify-bundle.mjs')], {
     failMessage: 'Failed to verify webapp bundle against chat-sdk sources.',
