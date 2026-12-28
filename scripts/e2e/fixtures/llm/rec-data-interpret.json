@@ -1,0 +1,27 @@
+{
+  "scenario": "rec-data-interpret",
+  "description": "DataInterpretProcessor（结果数据解读，agent DATA_INTERPRETER 启用后触发；非流式走 getChatModel，流式走 getChatStreamingModel）代表值金样种子",
+  "records": [
+    {
+      "fingerprint": "66bd9754de4fc08e06166cbd4d99b31cb6a4a6b2fe15842ea9593624342d85c6",
+      "recordedAt": "2026-12-28T00:00:00Z",
+      "source": "synthesized:synth_call_site_goldens.py",
+      "messages": [
+        {
+          "role": "USER",
+          "text": "#Role: You are a data expert who communicates with business users everyday.\n#Task: Your will be provided with a question asked by a user and the relevant result data queried from the databases, please interpret the data and organize a brief answer.\n#Rules: \n1.ALWAYS respond in the use the same language as the `#Question`.\n2.ALWAYS reference some key data in the `#Answer`.\n#Question:哪位用户的消息最多? #Data:user_name\tcount\n233151\t450\n886001\t120 #Answer:"
+        }
+      ],
+      "response": {
+        "text": "消息最多的用户是 233151，共 450 条消息；其次是 886001，120 条。",
+        "aiMessageJson": "{\"text\": \"消息最多的用户是 233151，共 450 条消息；其次是 886001，120 条。\", \"toolExecutionRequests\": [], \"type\": \"AI\"}",
+        "finishReason": "STOP",
+        "tokenUsage": {
+          "inputTokenCount": 1,
+          "outputTokenCount": 1,
+          "totalTokenCount": 2
+        }
+      }
+    }
+  ]
+}

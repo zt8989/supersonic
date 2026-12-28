@@ -57,6 +57,34 @@ SQLS = [
 FALLBACK = ("SELECT user_name, COUNT(user_name) FROM `超音数数据集` "
             "GROUP BY user_name LIMIT 10 OFFSET 0")
 
+# ---- §5 未覆盖调用点的确定性应答（Round C 复盘缺口 #3）：
+# 这些 prompt 不含 S2SQL 格式后缀（或含但响应形状不同），需在 S2SQL 分支前按标记分流，
+# 否则会落入原样回显/关键词兜底，响应形状不满足调用点解析器（MemoryReviewTask OUTPUT_PATTERN、
+# LLMSqlCorrector/LLMPhysicalSqlCorrector 的 opinion JSON、DataInterpret 的可读文本）。
+MEMORY_REVIEW_MARK = "opinion=(POSITIVE|NEGATIVE)"
+MEMORY_REVIEW_ANSWER = ("opinion=POSITIVE,comment=SQL 语法正确，聚合列与过滤条件均来自 Schema，"
+                        "时间过滤合理")
+SQL_CORRECTOR_MARKS = ("#InputSQL:", "#OriginalSQL:")
+SQL_CORRECTOR_ANSWER = '{"opinion": "POSITIVE", "sql": ""}'
+DATA_INTERPRET_MARK = "#Role: You are a data expert"
+DATA_INTERPRET_ANSWER = "结果解读：本次查询按所选维度返回聚合结果，关键数据已在结果中呈现。"
+ERROR_REWRITE_MARK = "#Role: You are a data business partner"
+ERROR_REWRITE_ANSWER = ("暂时没能理解这个问题，可以试试「各公司名称的探测金额是多少」"
+                        "这样的具体指标问法")
+
+
+def answer_call_site(body):
+    """§5 调用点分流：命中返回 (content, True)；未命中返回 None。"""
+    if MEMORY_REVIEW_MARK in body:
+        return MEMORY_REVIEW_ANSWER, True
+    if any(mark in body for mark in SQL_CORRECTOR_MARKS):
+        return SQL_CORRECTOR_ANSWER, True
+    if DATA_INTERPRET_MARK in body:
+        return DATA_INTERPRET_ANSWER, True
+    if ERROR_REWRITE_MARK in body:
+        return ERROR_REWRITE_ANSWER, True
+    return None
+
 S2SQL_PROMPT_MARK = "#Query: Question:"
 S2SQL_FORMAT_MARK = "You must answer strictly in the following JSON format"
 
@@ -137,10 +165,13 @@ class Handler(BaseHTTPRequestHandler):
             f.write(json.dumps({'reasoning_effort': parsed.get('reasoning_effort', '<absent>'),
                                 'model': parsed.get('model'), 'stream': parsed.get('stream')},
                                ensure_ascii=False) + '\n')
-        # S2SQL 解析调用（带 JSON 格式约束后缀）→ golden 回放/关键词兜底；
+        # §5 调用点分流（缺口 #3）→ S2SQL 解析调用（带 JSON 格式约束后缀）→ golden 回放/关键词兜底；
         # 其他调用（多轮改写/mapper LLM filter 等自由文本 prompt）→ 原样回显 prompt，
         # 保证改写是恒等变换、mapper filter 拿到非数组响应即快速失败，不挂起解析主链路
-        if S2SQL_FORMAT_MARK in body:
+        call_site = answer_call_site(body)
+        if call_site is not None:
+            content, from_golden = call_site
+        elif S2SQL_FORMAT_MARK in body:
             content, from_golden = pick_sql(parsed)
         else:
             content = ""
@@ -151,6 +182,7 @@ class Handler(BaseHTTPRequestHandler):
             from_golden = False
         with open(_REQUEST_LOG, 'a') as f:
             f.write(json.dumps({'golden': from_golden,
+                                'callSite': answer_call_site(body) is not None,
                                 'question': _question_text(parsed) if S2SQL_FORMAT_MARK in body else None},
                                ensure_ascii=False) + '\n')
         if parsed.get('stream'):

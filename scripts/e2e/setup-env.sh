@@ -22,7 +22,8 @@ REPO_FIXTURES_DIR="$(cd "$(dirname "$0")/fixtures" && pwd)"
 
 start_mocks() {
   if ! (echo >/dev/tcp/127.0.0.1/$OPENAI_MOCK_PORT) >/dev/null 2>&1; then
-    nohup python3 "$DEPLOY_DIR/openai_mock.py" "$OPENAI_MOCK_PORT" \
+    # 脚本随仓库提供（环境无关：不再依赖部署目录副本 $DEPLOY_DIR/openai_mock.py）
+    nohup python3 "$REPO_FIXTURES_DIR/openai_mock.py" "$OPENAI_MOCK_PORT" \
       >"$RUN_LOG_DIR/openai_mock_$OPENAI_MOCK_PORT.log" 2>&1 &
     echo "openai_mock.py started on $OPENAI_MOCK_PORT"
   else
@@ -70,6 +71,7 @@ ensure_mysql() {
 CREATE TABLE IF NOT EXISTS e2e_join_company (id int PRIMARY KEY, company_name varchar(64));
 CREATE TABLE IF NOT EXISTS e2e_join_probe (id int AUTO_INCREMENT PRIMARY KEY, company_id int, probe_amount decimal(12,2), created_at date);
 CREATE TABLE IF NOT EXISTS e2e_join_isolated (id int AUTO_INCREMENT PRIMARY KEY, note varchar(64));
+CREATE TABLE IF NOT EXISTS e2e_artist (id int PRIMARY KEY, artist_name varchar(64), fan_count bigint, genre varchar(32));
 INSERT INTO e2e_join_company SELECT * FROM (SELECT 1,'微软' UNION SELECT 2,'苹果' UNION SELECT 3,'谷歌') s
   WHERE NOT EXISTS (SELECT 1 FROM e2e_join_company);
 INSERT INTO e2e_join_probe (company_id, probe_amount, created_at)
@@ -78,7 +80,11 @@ INSERT INTO e2e_join_probe (company_id, probe_amount, created_at)
   WHERE (SELECT COUNT(*) FROM e2e_join_probe) = 0;
 INSERT INTO e2e_join_isolated (note)
   SELECT * FROM (SELECT '孤立数据一' UNION SELECT '孤立数据二') s
-  WHERE (SELECT COUNT(*) FROM e2e_join_isolated) = 0;" >/dev/null 2>&1
+  WHERE (SELECT COUNT(*) FROM e2e_join_isolated) = 0;
+INSERT INTO e2e_artist (id, artist_name, fan_count, genre)
+  SELECT * FROM (SELECT 1,'周杰伦',80000000,'流行' UNION SELECT 2,'邓紫棋',45000000,'流行'
+                 UNION SELECT 3,'凤凰传奇',60000000,'民族流行') s
+  WHERE (SELECT COUNT(*) FROM e2e_artist) = 0;" >/dev/null 2>&1
   echo "supersonic-e2e-mysql ready (db e2e_join)"
 }
 

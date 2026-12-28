@@ -84,6 +84,19 @@ public class make_local_tables {
             } else {
                 System.out.println("join fixture tables already seeded");
             }
+
+            // ---- 艺人夹具表（thinking-levels 透传问答前提，同 setup-env.sh mysql 段数据） ----
+            s.execute("CREATE TABLE IF NOT EXISTS e2e_artist (" +
+                    "id int PRIMARY KEY, artist_name varchar(64), fan_count bigint, genre varchar(32))");
+            ResultSet ra = s.executeQuery("SELECT COUNT(*) FROM e2e_artist");
+            ra.next();
+            if (ra.getInt(1) == 0) {
+                s.execute("INSERT INTO e2e_artist VALUES (1,'周杰伦',80000000,'流行')," +
+                        "(2,'邓紫棋',45000000,'流行'),(3,'凤凰传奇',60000000,'民族流行')");
+                System.out.println("artist fixture table seeded");
+            } else {
+                System.out.println("artist fixture table already seeded");
+            }
             System.out.println("DONE local tables");
         }
     }

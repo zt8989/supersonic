@@ -42,6 +42,40 @@ class SqlValidHelperTest {
     }
 
     @Test
+    void testEqualsAggregateAware() {
+        // SUM 聚合候选 vs 裸列候选：字段集归一化后相同，但语义结构不同，不得判等
+        // （session-tree② 多候选去重塌缩的根因）
+        String aggregateSql =
+                "SELECT SUM(访问次数) FROM 超音数 WHERE department = 'HR'";
+        String bareColumnSql =
+                "SELECT 访问次数 FROM 超音数 WHERE department = 'HR'";
+        Assert.assertEquals(SqlValidHelper.equals(aggregateSql, bareColumnSql), false);
+
+        // 聚合函数不同（SUM vs COUNT）不得判等
+        String sumSql = "SELECT SUM(访问次数) FROM 超音数 WHERE department = 'HR'";
+        String countSql = "SELECT COUNT(访问次数) FROM 超音数 WHERE department = 'HR'";
+        Assert.assertEquals(SqlValidHelper.equals(sumSql, countSql), false);
+
+        // 聚合表达式不同（SUM(a+b) vs SUM(a)）不得判等
+        String sumExprSql = "SELECT SUM(访问次数 + 1) FROM 超音数 WHERE department = 'HR'";
+        String sumPlainSql = "SELECT SUM(访问次数) FROM 超音数 WHERE department = 'HR'";
+        Assert.assertEquals(SqlValidHelper.equals(sumExprSql, sumPlainSql), false);
+
+        // 大小写/空白差异：表达式形态归一化后一致，仍判等
+        Assert.assertEquals(SqlValidHelper.equals(
+                "select sum(访问次数) from 超音数 where department = 'HR'",
+                "SELECT SUM( 访问次数 ) FROM 超音数 WHERE department = 'HR'"), true);
+
+        // 别名差异不影响判等
+        Assert.assertEquals(SqlValidHelper.equals(
+                "SELECT SUM(访问次数) AS 总量 FROM 超音数 WHERE department = 'HR'",
+                "SELECT SUM(访问次数) FROM 超音数 WHERE department = 'HR'"), true);
+
+        // 完全相同的聚合 SQL 仍判等
+        Assert.assertEquals(SqlValidHelper.equals(sumSql, sumSql), true);
+    }
+
+    @Test
     void testIsValidSQL() {
         String sql1 = "SELECT * FROM table1 WHERE column1 = 1 AND column2 = 2";
         Assert.assertEquals(SqlValidHelper.isValidSQL(sql1), true);

@@ -1,0 +1,27 @@
+{
+  "scenario": "rec-error-msg-rewrite",
+  "description": "ErrorMsgRewriteProcessor（异常提示改写，默认启用；解析失败且非 LLM_CALL_FAILED 时触发）代表值金样种子",
+  "records": [
+    {
+      "fingerprint": "74b301b67f77871d5560eed57f85c23866f47a35201673bd36c7bde7690e3c27",
+      "recordedAt": "2026-12-28T00:00:00Z",
+      "source": "synthesized:synth_call_site_goldens.py",
+      "messages": [
+        {
+          "role": "USER",
+          "text": "#Role: You are a data business partner who closely interacts with business people.\n#Task: Your will be provided with user input, system output and some examples, please respond shortly to teach user how to ask the right question, by using `Examples` as references.#Rules: ALWAYS respond with the same language as the `Input`.\n#Input: 各公司名称的探测金额趋势\n#Output: 解析失败:无法将问题映射到任何已启用的数据集\n#Examples: \n#Response: "
+        }
+      ],
+      "response": {
+        "text": "暂时没能理解这个问题，可以试试「各公司名称的探测金额是多少」这样的具体指标问法",
+        "aiMessageJson": "{\"text\": \"暂时没能理解这个问题，可以试试「各公司名称的探测金额是多少」这样的具体指标问法\", \"toolExecutionRequests\": [], \"type\": \"AI\"}",
+        "finishReason": "STOP",
+        "tokenUsage": {
+          "inputTokenCount": 1,
+          "outputTokenCount": 1,
+          "totalTokenCount": 2
+        }
+      }
+    }
+  ]
+}

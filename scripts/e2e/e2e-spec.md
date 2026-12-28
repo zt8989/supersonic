@@ -89,18 +89,22 @@ HTTP 级走实例 REST。目标实例地址用 `E2E_BASE_URL` 指定（默认 `h
 ### 前置
 
 1. 目标实例已启动且 `admin/123456` 可登录；
-2. 宿主机已启动两个自建 mock（脚本在本机 `~/Documents/workspace/supersonic_deploy/`，
+2. 宿主机已启动两个自建 mock（**脚本随仓库提供** `scripts/e2e/fixtures/`，不再依赖部署目录副本；
    实例容器经 `host.docker.internal:<port>` 访问；历史地址 `172.18.0.1:<port>` 在
    容器网络重建后不可达，勿再使用）：
-   - `python3 supersonic_deploy/openai_mock.py 18081`（返回普通对话内容，
+   - `python3 scripts/e2e/fixtures/openai_mock.py 18081`（返回普通对话内容，
      请求体日志（系统临时目录下 `openai_mock_requests.log`，路径可用 E2E_THINK_MOCK_LOG 覆盖；off 档注入 `"reasoning_effort": "<absent>"` 标记），
      供 reasoning_effort 断言）；
-   - `python3 supersonic_deploy/s2sql_mock.py 18001`（按问题关键词返回可出数的合法 S2SQL，
-     请求体日志（系统临时目录下 `s2sql_mock_requests.log`，路径可用 E2E_S2SQL_MOCK_LOG 覆盖，HTTP 主链路与 join 探测助理用它）；
+   - `python3 scripts/e2e/fixtures/s2sql_mock.py 18001`（golden 回放：优先按 `fixtures/golden/llm-golden.json` 问法逐字段回放，
+     未覆盖问法退关键词兜底；请求体日志（系统临时目录下 `s2sql_mock_requests.log`，路径可用 E2E_S2SQL_MOCK_LOG 覆盖，HTTP 主链路与 join 探测助理用它）；
    - 两个 mock 可用 `scripts/e2e/setup-env.sh mocks` 一键启动；
 3. join 探测夹具（「E2E join 探测数据集」+ 助理 6「E2E join 探测助手」+ 模型
    `e2e-s2sql-mock`，夹具模型在独立数据源 `e2e-join-mysql`＝容器 `supersonic-e2e-mysql`）
+   **及艺人语义夹具（「E2E 艺人信息数据集」，维度「艺人」+指标「粉丝数」，表 `e2e_artist`）**
    幂等重建：`scripts/e2e/setup-env.sh fixtures`（详见下文「夹具与环境」一节）。
+   艺人夹具是思考强度透传问答（「艺人的粉丝数是多少」）的前提绑定：助理只有绑定含艺人语义的
+   数据集，schema 映射才会产生候选、解析链路才会发起 LLM 调用被 openai_mock 拦截
+   （Round C 复盘缺口 #1：绑定缺艺人语义的数据集时映射零命中不发请求 → mock 日志零事件 → 300s 空轮询）。
 
 ### 浏览器级（Playwright）
 
@@ -186,17 +190,51 @@ E2E_BASE_URL=http://localhost:9081 node scripts/e2e/http-main-chain.mjs
   找不到 parseInfo 而 500（NPE）。e2e 依赖的助理一律 `enableFeedback=0`
   （winbuddy 助理历史上被人工建模时改为 1，已改回 0）。
 
-## 8. 金样库与 manifest（item 3：llm/golden 两套格式归并）
+## 8. 金样库与 LLM 回放验收（owner 决议 2026-12-26：验收不再调真实大模型）
+
+### 8.1 金样库与 manifest（item 3：llm/golden 两套格式归并）
 
 金样统一在 `fixtures/golden/manifest.json` 登记管理，每条金样 = 指纹+全文+元数据三元组：
 
 - `kind=llm-golden`：LLM 真实返回精样（`llm-golden.json`，extract_golden.java 提取、
   s2sql_mock.py 回放、golden-replay.spec.ts 逐字段校验）；
-- `kind=agui-sse`：AG-UI SSE 全事件流金样（事件序契约固化物）。首个新事件序金样为
-  `sse/dump-stream-c1.sse`（Round C 容器化终验抓样，含 REASONING_* 思考块 + a2ui 三节点
-  workflow 分期）；事件序漂移的旧抓样（`agui-stream-sample-sse*.txt`）标记 `status=retired`
-  并写 retiredReason/supersededBy，不删除（考古用）。
+- `kind=llm-fingerprint`：fixtures/llm/ 指纹金样（场景 key + 归一 prompt 指纹，
+  S2_E2E_LLM_MODE=replay 时在 ModelProvider 边界拦截；缺口 #4 起全部 20 份登记入册，
+  含缺口 #3 新增的 5 份调用点种子）；
+- `kind=agui-sse`：AG-UI SSE 全事件流金样（事件序契约固化物）。新事件序金样：
+  `sse/dump-stream-c1.sse`（CSV 导出问法，38 事件）、`sse/dump-stream-1.sse`
+  （agui-stream/transition 标准问法「各公司名称的探测金额是多少」，39 事件）、
+  `sse/dump-stream-sv2.sse`（解析失败 RUN_ERROR 错误路径，5 事件）——均含
+  REASONING_* 思考块；事件序漂移的旧抓样（`agui-stream-sample-sse*.txt`）标记
+  `status=retired` 并写 retiredReason/supersededBy，不删除（考古用）。
 
 入库/换样流程：改了金样全文 → 同步更新 manifest 指纹（sha256，换行归一 LF）→
 `npm run golden:validate`（即 validate-golden-manifest.mjs，纯文件系统校验：指纹一致性、
 结构完整性、active 金样不得含 host/端口/协议串、retired 条目必须有淘汰原因）全绿后才可合入。
+
+### 8.2 后端 LLM 客户端边界（ModelProvider）live / record / replay 三模式
+
+配置项 `s2.e2e.llm.mode`（默认 live；环境变量 `S2_E2E_LLM_MODE`、spring profile 均可覆盖）：
+
+- **replay 验收**：实例以 replay 模式启动（`S2_E2E_LLM_MODE=replay` +
+  `S2_E2E_LLM_FIXTURES_DIR=<金样目录>`），金样在 `fixtures/llm/`（种子 7 场景见
+  `fixtures/llm/README.md` §4）；用例请求建议携带 `X-E2E-Scenario: <场景名>` 场景 key，
+  缺省按归一化 prompt 指纹匹配；未命中快速失败并在异常里报出缺失场景/指纹，不会回源真实大模型。
+- **record 补录**：金样缺失时实例以 record 模式跑一轮（请求带 `X-E2E-Scenario`），
+  请求/响应对（含流式分片）自动落盘并脱敏，随后随仓库提交转 replay。
+- 金样清单、未覆盖场景清单、单测守护详见 `fixtures/llm/README.md`。
+
+### 8.3 thinking-status-transition 用例的 LLM 边界（Round C 复盘缺口 #2：零真实网关）
+
+thinking-status-transition 浏览器用例（「思考中」状态透传，thinking-token-stream/agui-think-card
+线自带，本分支仅负责其 LLM 边界夹具）的解析入口为 join 探测助理（`E2E_AG_UI_AGENT_ID`，默认
+agent 6「E2E join 探测助手」）。Round C 实测其绑 magpie 真实网关时首块静默间隙导致用例
+flaky（retry 才绿）。两条夹具脚本均已确保该入口脱离真实网关：
+
+- `build_join_fixtures.py`（容器拓扑）：agent 6 S2SQL 绑 `e2e-s2sql-mock`
+  （`E2E_S2SQL_MOCK_BASE_URL`，约定 18001，golden 回放版 mock）；
+- `build_local_fixtures.py`（本机原生拓扑）：同上（原误绑 magpie id=2，已改绑 mock 模型）。
+
+标准问法「各公司名称的探测金额是多少」的金样双层在位：`golden/llm-golden.json`（python mock
+按问法逐字段回放，首块即达、无静默间隙）+ `fixtures/llm/rec-各公司名称的探测金额是多少.json`
+（ModelProvider 边界指纹金样，S2_E2E_LLM_MODE=replay 时拦截）。

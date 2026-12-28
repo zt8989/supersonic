@@ -37,6 +37,16 @@ s2:
     names: S2VisitsDemo,S2SingerDemo,S2CompanyDemo,S2SmallTalkDemo
     enableLLM: true
 
+  # e2e 验收 LLM 回放（owner 决议：验收不再调真实大模型）：
+  #   mode=live（默认，直连大模型）/ record（live 调用的同时落盘金样）/ replay（只回放金样，未命中快速失败）。
+  #   环境变量 S2_E2E_LLM_MODE / 启动参数 --s2.e2e.llm.mode=replay / application-<profile>.yaml 均可覆盖。
+  #   fixtures-dir 指向金样目录（默认 ./scripts/e2e/fixtures/llm，验收部署用 S2_E2E_LLM_FIXTURES_DIR 覆盖）。
+  #   验收请求用请求头 X-E2E-Scenario 携带场景 key 透传到大模型调用层。详见 scripts/e2e/fixtures/llm/README.md。
+  e2e:
+    llm:
+      mode: live
+      fixtures-dir: ./scripts/e2e/fixtures/llm
+
   authentication:
     enable: true
     exclude:
