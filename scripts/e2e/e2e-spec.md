@@ -7,7 +7,7 @@
 
 ```
 scripts/e2e/
-├── package.json          # @playwright/test + dotenv + typescript；scripts: test:e2e / test:e2e:ui / test:e2e:debug / test:e2e:report
+├── package.json          # @playwright/test + typescript；scripts: test:e2e / test:e2e:ui / test:e2e:debug / test:e2e:report
 ├── playwright.config.ts  # testDir ./e2e；use.baseURL 读 .env.e2e；chromium 单浏览器；trace on-first-retry；无 webServer
 ├── global-setup.ts       # 探测 E2E_BASE_URL 可达，不可达直接报错
 ├── tsconfig.json
@@ -93,10 +93,10 @@ HTTP 级走实例 REST。目标实例地址用 `E2E_BASE_URL` 指定（默认 `h
    实例容器经 `host.docker.internal:<port>` 访问；历史地址 `172.18.0.1:<port>` 在
    容器网络重建后不可达，勿再使用）：
    - `python3 supersonic_deploy/openai_mock.py 18081`（返回普通对话内容，
-     请求体日志 `/tmp/openai_mock_requests.log`（off 档注入 `"reasoning_effort": "<absent>"` 标记），
+     请求体日志（系统临时目录下 `openai_mock_requests.log`，路径可用 E2E_THINK_MOCK_LOG 覆盖；off 档注入 `"reasoning_effort": "<absent>"` 标记），
      供 reasoning_effort 断言）；
    - `python3 supersonic_deploy/s2sql_mock.py 18001`（按问题关键词返回可出数的合法 S2SQL，
-     请求体日志 `/tmp/s2sql_mock_requests.log`，HTTP 主链路与 join 探测助理用它）；
+     请求体日志（系统临时目录下 `s2sql_mock_requests.log`，路径可用 E2E_S2SQL_MOCK_LOG 覆盖，HTTP 主链路与 join 探测助理用它）；
    - 两个 mock 可用 `scripts/e2e/setup-env.sh mocks` 一键启动；
 3. join 探测夹具（「E2E join 探测数据集」+ 助理 6「E2E join 探测助手」+ 模型
    `e2e-s2sql-mock`，夹具模型在独立数据源 `e2e-join-mysql`＝容器 `supersonic-e2e-mysql`）
@@ -132,7 +132,7 @@ E2E_BASE_URL=http://localhost:9081 node scripts/e2e/http-main-chain.mjs
 ### 产物
 
 关键截图在 `scripts/e2e/test-results/thinking-levels/`；mock 请求日志在
-`/tmp/openai_mock_requests.log`、`/tmp/s2sql_mock_requests.log`（断言依据）。
+系统临时目录下的 `openai_mock_requests.log`、`s2sql_mock_requests.log`（路径可 env 覆盖；断言依据）。
 测试数据（前缀 `e2e-think-` 的模型/助理）由 afterAll 兜底清理。
 
 ### E2E 专用账号与数据清理
@@ -185,3 +185,18 @@ E2E_BASE_URL=http://localhost:9081 node scripts/e2e/http-main-chain.mjs
 - 助理 `enableFeedback=1` 且产生多个候选时，解析结果不落库，流式自动执行 top-1 会因
   找不到 parseInfo 而 500（NPE）。e2e 依赖的助理一律 `enableFeedback=0`
   （winbuddy 助理历史上被人工建模时改为 1，已改回 0）。
+
+## 8. 金样库与 manifest（item 3：llm/golden 两套格式归并）
+
+金样统一在 `fixtures/golden/manifest.json` 登记管理，每条金样 = 指纹+全文+元数据三元组：
+
+- `kind=llm-golden`：LLM 真实返回精样（`llm-golden.json`，extract_golden.java 提取、
+  s2sql_mock.py 回放、golden-replay.spec.ts 逐字段校验）；
+- `kind=agui-sse`：AG-UI SSE 全事件流金样（事件序契约固化物）。首个新事件序金样为
+  `sse/dump-stream-c1.sse`（Round C 容器化终验抓样，含 REASONING_* 思考块 + a2ui 三节点
+  workflow 分期）；事件序漂移的旧抓样（`agui-stream-sample-sse*.txt`）标记 `status=retired`
+  并写 retiredReason/supersededBy，不删除（考古用）。
+
+入库/换样流程：改了金样全文 → 同步更新 manifest 指纹（sha256，换行归一 LF）→
+`npm run golden:validate`（即 validate-golden-manifest.mjs，纯文件系统校验：指纹一致性、
+结构完整性、active 金样不得含 host/端口/协议串、retired 条目必须有淘汰原因）全绿后才可合入。

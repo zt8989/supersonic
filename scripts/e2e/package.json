@@ -10,6 +10,10 @@
     "test:e2e:debug": "playwright test --debug",
     "test:e2e:report": "playwright show-report",
     "typecheck": "tsc --noEmit",
+    "preflight:container-build": "node preflight-container-build.mjs",
+    "golden:validate": "node validate-golden-manifest.mjs",
+    "verify:parallel": "node run-verify-parallel.mjs",
+    "manifest": "node run-manifest.mjs",
     "install-browser": "playwright install chromium"
   },
   "devDependencies": {
@@ -20,7 +24,6 @@
     "@types/node": "^24.19.5",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
-    "dotenv": "^17.4.2",
     "rxjs": "^7.8.1",
     "typescript": "^5.9.3"
   },

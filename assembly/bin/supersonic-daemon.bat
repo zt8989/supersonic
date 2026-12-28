@@ -66,7 +66,7 @@ if "%command%"=="restart" (
    
    REM add port configuration
    set "property=-Dfile.encoding=UTF-8 -Duser.language=Zh -Duser.region=CN -Duser.timezone=GMT+08 -Dspring.profiles.active=%profile% -Dserver.port=9080"
-   set "java_command=%property% -Xms1024m -Xmx2048m -cp "%CLASSPATH%" %MAIN_CLASS%"
+   set "java_command=%property% -Xms256m -Xmx1024m -XX:+UseG1GC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -XX:+UseStringDeduplication -XX:MaxMetaspaceSize=320m -XX:MaxDirectMemorySize=256m -cp "%CLASSPATH%" %MAIN_CLASS%"
    
    if not exist %logDir% mkdir %logDir%
    

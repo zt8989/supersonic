@@ -15,7 +15,9 @@ import com.tencent.supersonic.chat.api.pojo.response.ChatParseResp;
 import com.tencent.supersonic.chat.api.pojo.response.QueryResult;
 import com.tencent.supersonic.chat.server.service.ChatManageService;
 import com.tencent.supersonic.chat.server.service.ChatQueryService;
+import com.tencent.supersonic.chat.server.service.ChatSessionTreeService;
 import com.tencent.supersonic.chat.server.stream.ChatStreamReq;
+import com.tencent.supersonic.chat.server.stream.SessionTreeRecorder;
 import com.tencent.supersonic.common.pojo.QueryColumn;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.QueryType;
@@ -55,6 +57,8 @@ class ChatStreamServiceImplTest {
 
     private ChatQueryService chatQueryService;
     private ChatManageService chatManageService;
+    private SessionTreeRecorder sessionTreeRecorder;
+    private ChatSessionTreeService chatSessionTreeService;
     private ChatStreamServiceImpl service;
     private User user;
 
@@ -62,9 +66,13 @@ class ChatStreamServiceImplTest {
     void setUp() {
         chatQueryService = mock(ChatQueryService.class);
         chatManageService = mock(ChatManageService.class);
+        sessionTreeRecorder = mock(SessionTreeRecorder.class);
+        chatSessionTreeService = mock(ChatSessionTreeService.class);
         service = new ChatStreamServiceImpl();
         setField(service, "chatQueryService", chatQueryService);
         setField(service, "chatManageService", chatManageService);
+        setField(service, "sessionTreeRecorder", sessionTreeRecorder);
+        setField(service, "chatSessionTreeService", chatSessionTreeService);
         setField(service, "objectMapper", new ObjectMapper());
         user = new User();
         user.setName("admin");

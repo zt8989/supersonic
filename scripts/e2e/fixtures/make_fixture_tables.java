@@ -66,20 +66,49 @@ public class make_fixture_tables {
             s.execute("CREATE TABLE IF NOT EXISTS e2e_join_probe (" +
                     "id serial PRIMARY KEY, company_id int, probe_amount numeric(12,2), created_at date)");
             s.execute("CREATE TABLE IF NOT EXISTS e2e_join_isolated (id serial PRIMARY KEY, note varchar(64))");
-            ResultSet rc = s.executeQuery("SELECT COUNT(*) FROM e2e_join_company");
-            rc.next();
-            if (rc.getInt(1) == 0) {
-                s.execute("INSERT INTO e2e_join_company VALUES (1,'微软'),(2,'苹果'),(3,'谷歌')");
-                s.execute("INSERT INTO e2e_join_probe (company_id, probe_amount, created_at) VALUES " +
-                        "(1,1000,'2026-12-24'),(1,300,'2026-12-25'),(2,2000,'2026-12-24')," +
-                        "(2,500,'2026-12-25'),(3,1500,'2026-12-25')");
-                s.execute("INSERT INTO e2e_join_isolated (note) VALUES ('孤立数据一'),('孤立数据二')");
-                System.out.println("join fixture tables seeded");
-            } else {
-                System.out.println("join fixture tables already seeded");
+            // 环境无关（共享夹具库可能存在旧代夹具表）：建表 IF NOT EXISTS 后按【所需列是否齐全】决定是否灌数，
+            // 列不齐（旧 schema）则跳过该表灌数并告警，不改动既有表——实例侧已按旧表建好夹具模型时不受影响
+            if (!hasColumns(s, "e2e_join_probe", "company_id", "probe_amount", "created_at")) {
+                // 旧 schema（如 brand_id 代指公司）：e2e_join_* 是本工具创建的纯 e2e 夹具表，直接迁移到
+                // envfix schema 并按种子重灌（幂等），避免 envfix 模型（company_id join）在不兼容列上必然报错
+                System.out.println("migrate e2e_join_probe: legacy schema -> envfix schema (company_id/created_at)");
+                s.execute("ALTER TABLE e2e_join_probe ADD COLUMN IF NOT EXISTS company_id int");
+                s.execute("ALTER TABLE e2e_join_probe ADD COLUMN IF NOT EXISTS created_at date");
+                s.execute("TRUNCATE e2e_join_probe");
+            }
+            {
+                ResultSet rc = s.executeQuery("SELECT COUNT(*) FROM e2e_join_company");
+                rc.next();
+                if (rc.getInt(1) == 0) {
+                    s.execute("INSERT INTO e2e_join_company VALUES (1,'微软'),(2,'苹果'),(3,'谷歌')");
+                }
+                ResultSet rp = s.executeQuery("SELECT COUNT(*) FROM e2e_join_probe");
+                rp.next();
+                if (rp.getInt(1) == 0) {
+                    s.execute("INSERT INTO e2e_join_probe (company_id, probe_amount, created_at) VALUES " +
+                            "(1,1000,'2026-12-24'),(1,300,'2026-12-25'),(2,2000,'2026-12-24')," +
+                            "(2,500,'2026-12-25'),(3,1500,'2026-12-25')");
+                }
+                ResultSet ri = s.executeQuery("SELECT COUNT(*) FROM e2e_join_isolated");
+                ri.next();
+                if (ri.getInt(1) == 0) {
+                    s.execute("INSERT INTO e2e_join_isolated (note) VALUES ('孤立数据一'),('孤立数据二')");
+                }
+                System.out.println("join fixture tables ensured");
             }
             System.out.println("DONE local tables");
         }
+    }
+    static boolean hasColumns(Statement s, String table, String... cols) throws SQLException {
+        for (String col : cols) {
+            ResultSet rs = s.executeQuery(
+                "SELECT 1 FROM information_schema.columns WHERE table_name='" + table +
+                "' AND column_name='" + col + "' LIMIT 1");
+            boolean found = rs.next();
+            rs.close();
+            if (!found) return false;
+        }
+        return true;
     }
     static String env(String k, String def) {
         String v = System.getenv(k);

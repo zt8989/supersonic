@@ -536,3 +536,33 @@ CREATE TABLE IF NOT EXISTS s2_datasource_table_schema (
     updated_by varchar(100) NOT NULL,
     CONSTRAINT uk_datasource_table_schema UNIQUE (database_id, catalog_name, db_name, table_name)
 );
+
+-- ======================================================================
+-- 会话树（issue #75）：追加式节点树 + 会话树元数据。节点永不 UPDATE/DELETE，
+-- 变化 = 追加新节点 + 移动 s2_chat_tree.leaf_id；payload 存 jsonb。
+-- ======================================================================
+CREATE TABLE IF NOT EXISTS s2_chat_node (
+    id varchar(40) NOT NULL,
+    chat_id bigint NOT NULL,
+    run_id varchar(64) DEFAULT NULL,
+    parent_id varchar(40) DEFAULT NULL,
+    seq bigint NOT NULL,
+    type varchar(32) NOT NULL,
+    payload jsonb NOT NULL,
+    created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_by varchar(64) DEFAULT NULL,
+    CONSTRAINT pk_s2_chat_node PRIMARY KEY (id),
+    CONSTRAINT uk_s2_chat_node_chat_seq UNIQUE (chat_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_node_chat_seq ON s2_chat_node (chat_id, seq);
+CREATE INDEX IF NOT EXISTS idx_node_parent ON s2_chat_node (parent_id);
+CREATE INDEX IF NOT EXISTS idx_node_run ON s2_chat_node (run_id);
+
+CREATE TABLE IF NOT EXISTS s2_chat_tree (
+    chat_id bigint NOT NULL,
+    agent_id bigint DEFAULT NULL,
+    leaf_id varchar(40) DEFAULT NULL,
+    node_count bigint NOT NULL DEFAULT 0,
+    updated_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT pk_s2_chat_tree PRIMARY KEY (chat_id)
+);

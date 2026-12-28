@@ -21,7 +21,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { CHAT_PATH, chatInput, visible } from "./support/chatbi";
-import { STORAGE_STATE_PATH } from "./support/env";
+import { env, STORAGE_STATE_PATH } from "./support/env";
 import {
   MOCK_BASE_URL,
   api,
@@ -31,8 +31,8 @@ import {
   markMockLog,
   openDropdown,
   pickOptions,
-  readEffortsAfter,
   selectedValues,
+  waitForEffortEvents,
 } from "./support/thinking";
 
 const FIXED_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -263,36 +263,34 @@ test.describe.serial("思考强度 E2E", () => {
     expect(await selectedValues(reopened)).toEqual(["xhigh"]);
     await screenshot("09-agent-reopen-xhigh.png");
 
-    // 记录助理 id（对话透传用），并复制既有助理的 toolConfig（数据集/工具），保证问答会真的调用解析 LLM
+    // 记录助理 id（对话透传用），并复制既有助理的 toolConfig（数据集/工具），保证问答会真的调用解析 LLM。
+    // 复审 MEDIUM-b：夹具绑定前置断言——不再用 agent id=5 魔数、艺人/歌手名称正则、
+    // dataSetIds:[3] 硬编码兜底；绑定核对不过立即 fail-fast 并报绑定清单（环境无关硬性审查项）。
+    // 前提由夹具保证：setup-env.sh fixtures（build_join_fixtures.py 幂等重建）会创建带 toolConfig 的夹具助理。
     const agents = (await api(page, "GET", "/api/chat/agent/getAgentList")).data as any[];
     const mine = agents.find((a) => a.name === agentName);
     expect(mine, "助理列表里应能找到新建助理").toBeTruthy();
     agentId = mine.id;
-    const donor = agents.find((a) => a.id === 5)
-      || agents.find((a) => a.toolConfig && /艺人|歌手/.test(a.name || ""))
-      || agents.find((a) => a.toolConfig);
-    if (donor?.toolConfig) {
-      const saved = await api(page, "PUT", "/api/chat/agent", {
-        ...mine,
-        toolConfig: donor.toolConfig,
-      });
-      expect(saved.code === 200 || saved.data?.id).toBeTruthy();
-    } else {
-      // 环境兜底（如种子库无 agent 5）：直接绑「歌手库」数据集，保证艺人问题能走到解析 LLM
-      const saved = await api(page, "PUT", "/api/chat/agent", {
-        ...mine,
-        toolConfig: JSON.stringify({
-          tools: [{ id: "3", type: "DATASET", dataSetIds: [3] }],
-          simpleMode: false,
-          debugMode: true,
-        }),
-      });
-      expect(saved.code === 200 || saved.data?.id).toBeTruthy();
-    }
+    const boundAgents = agents.filter((a) => a.toolConfig);
+    const bindingList = JSON.stringify(
+      agents.map((a) => ({ id: a.id, name: a.name, toolConfig: Boolean(a.toolConfig) })),
+    );
+    expect(
+      boundAgents.length,
+      `夹具绑定核对失败：实例中没有任何带 toolConfig（数据集/工具绑定）的助理，对话透传不会调用解析 LLM。\n` +
+        `绑定清单：${bindingList}\n` +
+        `修复：跑 scripts/e2e/setup-env.sh fixtures（build_join_fixtures.py 幂等重建绑数据集的夹具助理）后重跑`,
+    ).toBeGreaterThan(0);
+    const saved = await api(page, "PUT", "/api/chat/agent", {
+      ...mine,
+      toolConfig: boundAgents[0].toolConfig,
+    });
+    expect(saved.code === 200 || saved.data?.id).toBeTruthy();
   });
 
   test("对话透传：xhigh → reasoning_effort=xhigh", async ({ browser }) => {
-    test.setTimeout(600_000);
+    // 外层超时 = 页面就绪等待 + mock 事件条件等待上限 + 余量（不再写死 600s）
+    test.setTimeout(300_000 + env.mockEventTimeoutMs);
     const context = await browser.newContext({ storageState: STORAGE_STATE_PATH });
     page = await context.newPage();
     await page.goto("/webapp/");
@@ -307,17 +305,15 @@ test.describe.serial("思考强度 E2E", () => {
     await screenshot("10-chat-xhigh.png");
 
     // 解析链路在 mock 返回非法 S2SQL 后仍会走后续处理器（可能远超 HTTP 等待窗口），
-    // 断言口径用 mock 请求日志：标记之后出现本模型的请求即视为透传已发生
-    await expect
-      .poll(() => readEffortsAfter(tag, modelName), { timeout: 300_000, intervals: [2_000] })
-      .not.toEqual([]);
-    for (const effort of await readEffortsAfter(tag, modelName)) {
+    // 断言口径用 mock 请求日志：条件等待标记之后出现本模型的请求（事件到达即返回，
+    // 不再 300s 空轮询；超时报因：哪个事件没来、日志在哪，见 support/thinking.ts）
+    for (const effort of await waitForEffortEvents(tag, modelName)) {
       expect(effort).toBe(level);
     }
   });
 
   test("对话透传：off → 请求不携带 reasoning_effort", async ({ browser }) => {
-    test.setTimeout(600_000);
+    test.setTimeout(300_000 + env.mockEventTimeoutMs);
     const context = await browser.newContext({ storageState: STORAGE_STATE_PATH });
     page = await context.newPage();
 
@@ -340,16 +336,13 @@ test.describe.serial("思考强度 E2E", () => {
     await input.press("Enter");
     await screenshot("11-chat-off.png");
 
-    await expect
-      .poll(() => readEffortsAfter(tag, modelName), { timeout: 300_000, intervals: [2_000] })
-      .not.toEqual([]);
-    for (const effort of await readEffortsAfter(tag, modelName)) {
+    for (const effort of await waitForEffortEvents(tag, modelName)) {
       expect(effort, "off 档不应携带 reasoning_effort").toBe("<absent>");
     }
   });
 
   test("对话透传：max → reasoning_effort=max", async ({ browser }) => {
-    test.setTimeout(600_000);
+    test.setTimeout(300_000 + env.mockEventTimeoutMs);
     const context = await browser.newContext({ storageState: STORAGE_STATE_PATH });
     page = await context.newPage();
 
@@ -371,17 +364,15 @@ test.describe.serial("思考强度 E2E", () => {
     await input.press("Enter");
     await screenshot("12-chat-max.png");
 
-    await expect
-      .poll(() => readEffortsAfter(tag, modelName), { timeout: 300_000, intervals: [2_000] })
-      .not.toEqual([]);
-    for (const effort of await readEffortsAfter(tag, modelName)) {
+    for (const effort of await waitForEffortEvents(tag, modelName)) {
       expect(effort).toBe("max");
     }
   });
 });
 
 test.afterAll(async () => {
-  // 兜底清理：无论前面是否失败，都按名称前缀删除本次与历史残留的测试助理与模型
+  // 兜底清理：无论前面是否失败，都按名称前缀删除本次与历史残留的测试助理与模型；
+  // 实例地址统一走 env.baseUrl（分层配置，环境无关——不写死 9080 回落）
   const state = JSON.parse(readFileSync(STORAGE_STATE_PATH, "utf8"));
   const token =
     state.origins
@@ -390,7 +381,7 @@ test.afterAll(async () => {
   if (!token) {
     return;
   }
-  const base = process.env.E2E_BASE_URL || "http://localhost:9080";
+  const base = env.baseUrl;
   const call = async (method: string, path: string) => {
     await fetch(`${base}${path}`, {
       method,
@@ -444,8 +435,9 @@ async function findRowAcrossPages(page: Page, text: string): Promise<Locator> {
       break;
     }
     await next.click();
-    await page.waitForTimeout(500);
     row = page.locator("tr", { hasText: text });
+    // 条件等待（原固定 sleep 500ms）：翻页后目标行出现即走；未出现则下一轮继续翻页
+    await row.waitFor({ state: "visible", timeout: 2_000 }).catch(() => {});
   }
   await expect(row).toBeVisible({ timeout: 30_000 });
   return row;

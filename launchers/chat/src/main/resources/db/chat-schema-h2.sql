@@ -177,3 +177,30 @@ COMMENT ON TABLE s2_user_department IS 'user_department_info';
 
 
 
+
+-- 会话树（issue #75）：追加式节点树 + 会话树元数据；节点永不 UPDATE/DELETE
+CREATE TABLE IF NOT EXISTS `s2_chat_node` (
+    `id` varchar(40) NOT NULL,
+    `chat_id` bigint NOT NULL,
+    `run_id` varchar(64) DEFAULT NULL,
+    `parent_id` varchar(40) DEFAULT NULL,
+    `seq` bigint NOT NULL,
+    `type` varchar(32) NOT NULL,
+    `payload` text NOT NULL,
+    `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `created_by` varchar(64) DEFAULT NULL,
+    PRIMARY KEY (`id`),
+    CONSTRAINT uk_s2_chat_node_chat_seq UNIQUE (`chat_id`, `seq`)
+);
+CREATE INDEX IF NOT EXISTS idx_node_chat_seq ON s2_chat_node (chat_id, seq);
+CREATE INDEX IF NOT EXISTS idx_node_parent ON s2_chat_node (parent_id);
+CREATE INDEX IF NOT EXISTS idx_node_run ON s2_chat_node (run_id);
+
+CREATE TABLE IF NOT EXISTS `s2_chat_tree` (
+    `chat_id` bigint NOT NULL,
+    `agent_id` bigint DEFAULT NULL,
+    `leaf_id` varchar(40) DEFAULT NULL,
+    `node_count` bigint NOT NULL DEFAULT 0,
+    `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`chat_id`)
+);

@@ -20,3 +20,32 @@ CREATE INDEX IF NOT EXISTS commonindex ON s2_chat_parse (question_id);
 -- parse_error_msg 仅 FAILED 时写入真实原因（如大模型调用超时），历史记录据此展示而不是误报"数据库繁忙"。
 ALTER TABLE s2_chat_query ADD COLUMN IF NOT EXISTS parse_state varchar(20) DEFAULT NULL;
 ALTER TABLE s2_chat_query ADD COLUMN IF NOT EXISTS parse_error_msg varchar(2000) DEFAULT NULL;
+
+--20261226
+-- 会话树（issue #75）：追加式节点树 + 会话树元数据。节点只追加不更新，
+-- 变化 = 追加新节点 + 移动 s2_chat_tree.leaf_id；payload 存 jsonb。
+CREATE TABLE IF NOT EXISTS s2_chat_node (
+    id varchar(40) NOT NULL,
+    chat_id bigint NOT NULL,
+    run_id varchar(64) DEFAULT NULL,
+    parent_id varchar(40) DEFAULT NULL,
+    seq bigint NOT NULL,
+    type varchar(32) NOT NULL,
+    payload jsonb NOT NULL,
+    created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_by varchar(64) DEFAULT NULL,
+    CONSTRAINT pk_s2_chat_node PRIMARY KEY (id),
+    CONSTRAINT uk_s2_chat_node_chat_seq UNIQUE (chat_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_node_chat_seq ON s2_chat_node (chat_id, seq);
+CREATE INDEX IF NOT EXISTS idx_node_parent ON s2_chat_node (parent_id);
+CREATE INDEX IF NOT EXISTS idx_node_run ON s2_chat_node (run_id);
+
+CREATE TABLE IF NOT EXISTS s2_chat_tree (
+    chat_id bigint NOT NULL,
+    agent_id bigint DEFAULT NULL,
+    leaf_id varchar(40) DEFAULT NULL,
+    node_count bigint NOT NULL DEFAULT 0,
+    updated_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT pk_s2_chat_tree PRIMARY KEY (chat_id)
+);

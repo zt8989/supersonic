@@ -100,7 +100,10 @@ public class PromptHelper {
             sideInfos.add(String.format("DomainTerms=[%s]", termStr));
         }
 
-        return String.join(",", sideInfos);
+        // issue #75 提示词组装点改造：动态召回从散参改为 system-reminder 块文本，
+        // 内容不变（与会话树 user 消息第二个 text 块同源），不动历史前缀
+        return String.format("%s\n%s\n%s", "<system-reminder>", String.join(",", sideInfos),
+                "</system-reminder>");
     }
 
     public String buildSchemaStr(LLMReq llmReq) {

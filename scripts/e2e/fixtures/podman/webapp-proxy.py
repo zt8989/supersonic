@@ -14,11 +14,13 @@ import urllib.request
 
 import http.server
 
-STATIC_ROOT = os.environ.get(
-    "PODMAN_WEBAPP_ROOT",
-    os.path.expandvars(r"%USERPROFILE%\Documents\workspace\supersonic_deploy"
-                       r"\release\supersonic-standalone-1.0.0-SNAPSHOT\webapp"),
+STATIC_ROOT = os.environ.get("PODMAN_WEBAPP_ROOT") or os.path.join(
+    os.environ.get("SUPERSONIC_DEPLOY_DIR", os.path.expanduser(os.path.join("~", "Documents", "workspace", "supersonic_deploy"))),
+    "release", "supersonic-standalone-1.0.0-SNAPSHOT", "webapp",
 )
+# 环境无关（item 9）：静态根不再写死 %USERPROFILE% Windows 展开式——
+# 优先 PODMAN_WEBAPP_ROOT，其次 SUPERSONIC_DEPLOY_DIR（与 setup-env.sh 同一约定），
+# 缺省展开 ~/Documents/workspace/supersonic_deploy（跨平台 home 约定）
 BACKEND = os.environ.get("PODMAN_BACKEND", "http://127.0.0.1:19081")
 PORT = int(os.environ.get("PODMAN_GATEWAY_PORT", "19080"))
 

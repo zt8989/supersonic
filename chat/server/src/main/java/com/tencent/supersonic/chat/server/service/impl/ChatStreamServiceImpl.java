@@ -19,12 +19,15 @@ import com.tencent.supersonic.chat.api.pojo.request.ChatParseReq;
 import com.tencent.supersonic.chat.api.pojo.request.ChatQueryDataReq;
 import com.tencent.supersonic.chat.api.pojo.response.ChatParseResp;
 import com.tencent.supersonic.chat.api.pojo.response.QueryResult;
+import com.tencent.supersonic.chat.server.pojo.session.ChatNodeTypes;
 import com.tencent.supersonic.chat.server.service.ChatManageService;
 import com.tencent.supersonic.chat.server.service.ChatQueryService;
+import com.tencent.supersonic.chat.server.service.ChatSessionTreeService;
 import com.tencent.supersonic.chat.server.service.ChatStreamService;
 import com.tencent.supersonic.chat.server.stream.AgUiEventSink;
 import com.tencent.supersonic.chat.server.stream.AgUiSerializer;
 import com.tencent.supersonic.chat.server.stream.ChatStreamReq;
+import com.tencent.supersonic.chat.server.stream.SessionTreeRecorder;
 import com.tencent.supersonic.common.pojo.DateConf;
 import com.tencent.supersonic.common.pojo.QueryColumn;
 import com.tencent.supersonic.common.pojo.User;
@@ -102,6 +105,13 @@ public class ChatStreamServiceImpl implements ChatStreamService {
     @Autowired
     private ChatManageService chatManageService;
 
+    /** 会话树写入路径（issue #75）：append-only 节点树，失败不影响流式主链路 */
+    @Autowired
+    private SessionTreeRecorder sessionTreeRecorder;
+
+    @Autowired
+    private ChatSessionTreeService chatSessionTreeService;
+
     @Autowired
     private ObjectMapper objectMapper;
 
@@ -168,6 +178,11 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         req.applyForwardedProps();
         String runId = req.getRunId();
         Long chatId = req.getChatId() == null ? 0L : req.getChatId().longValue();
+        // 会话树写入路径（issue #75）：fork 语义（ui-action → system hash 检测 → run:started），
+        // 记录失败只记日志不影响流
+        sessionTreeRecorder.onRunStart(chatId, req.getAgentId(), runId, req.getQueryId(),
+                req.getParseId(), req.getQueryText(), req.getEditedStatement(),
+                req.getForwardedProps(), user);
         // RUN_ERROR 是终态：其后不再发 RUN_FINISHED（AG-UI 语义）
         AtomicBoolean errored = new AtomicBoolean(false);
         // 本 run 落库的 queryId：失败时用它把 FAILED 终态 + 真实原因写回会话记录
@@ -175,6 +190,14 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         AgUiEventSink guarded = event -> {
             if (EventType.RUN_ERROR.equals(event.type())) {
                 errored.set(true);
+                sessionTreeRecorder.onRunError(chatId, runId, errorCodeOf(event),
+                        errorMessageOf(event), null, queryIdRef.get(), user);
+            } else if (EventType.RUN_FINISHED.equals(event.type())) {
+                sessionTreeRecorder.onRunFinished(chatId, runId, queryIdRef.get(), user);
+            }
+            if (event instanceof CustomEvent customEvent
+                    && AgUiSerializer.A2UI_CUSTOM_NAME.equals(customEvent.name())) {
+                sessionTreeRecorder.onA2uiMessage(chatId, runId, asMap(customEvent.value()), user);
             }
             sink.send(event);
         };
@@ -267,6 +290,11 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         }
 
         SemanticParseInfo top1 = parseResp.getSelectedParses().get(0);
+        Long chatId = req.getChatId() == null ? 0L : req.getChatId().longValue();
+        // 会话树：user 消息（问题 + system-reminder）→ assistant（LLM 调用整段落库，issue #75）
+        sessionTreeRecorder.onUserMessage(chatId, req.getRunId(), req.getQueryText(),
+                buildSystemReminder(top1), user);
+        sessionTreeRecorder.onAssistantParse(chatId, req.getRunId(), parseResp, user);
         A2uiComposer composer = new A2uiComposer(parseResp.getQueryId(),
                 buildBaseDataModel(parseResp, top1, req.getQueryText()), req.getRunId());
 
@@ -284,6 +312,8 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         composer.emitSqlNode(top1, sqlCostMs, sink);
 
         emitStateSnapshot(parseResp, req.getRunId(), sink);
+        // 会话树：state + 每候选一个分支节点（parent=state 节点，issue #75）
+        sessionTreeRecorder.onStateSnapshot(chatId, req.getRunId(), parseResp, user);
         try {
             executeAndRender(parseResp.getQueryId(), top1, parseResp.getSelectedParses(), req, user,
                     sink, composer, queryIdRef);
@@ -328,6 +358,11 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             Object res = chatQueryService.queryData(dataReq, user);
             queryResult = res instanceof QueryResult ? (QueryResult) res : null;
         } catch (Exception e) {
+            // 会话树：toolResult:error（真实原因，issue #75）
+            sessionTreeRecorder.onToolResult(
+                    req.getChatId() == null ? 0L : req.getChatId().longValue(), req.getRunId(),
+                    toolCallId, "sql_execute", "error", describeRootCause(e),
+                    (System.nanoTime() - start) / 1_000_000L, user);
             composer.emitResultError(describeRootCause(e), sink);
             throw new RuntimeException(String.format("重新查询失败：%s", describeRootCause(e)), e);
         }
@@ -344,6 +379,9 @@ public class ChatStreamServiceImpl implements ChatStreamService {
                 queryResult.getQueryResults() == null ? 0 : queryResult.getQueryResults().size());
         sink.send(new ToolCallResultEvent("result-" + req.getRunId(), "sql_execute",
                 toJson(content)));
+        // 会话树：toolResult（重查成功，issue #75）
+        sessionTreeRecorder.onToolResult(req.getChatId() == null ? 0L : req.getChatId().longValue(),
+                req.getRunId(), toolCallId, "sql_execute", "success", content, queryCostMs, user);
         composer.mergeResultData(queryResult, null, queryCostMs);
         composer.emitDataModel(sink);
         List<JsonPatchOperation> ops = new ArrayList<>();
@@ -373,6 +411,12 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         candidates.add(parseInfo);
         Map<String, Object> snapshot = buildCandidateSnapshot(req.getQueryId(), candidates);
         emitStateSnapshot(snapshot, req.getRunId(), sink);
+        // 会话树：state + 候选分支节点（切候选 run 也落 state/candidate，issue #75）
+        ChatParseResp switchResp = new ChatParseResp(req.getQueryId());
+        switchResp.setSelectedParses(candidates);
+        sessionTreeRecorder.onStateSnapshot(
+                req.getChatId() == null ? 0L : req.getChatId().longValue(), req.getRunId(),
+                switchResp, user);
         Map<String, Object> dataModel = new LinkedHashMap<>();
         dataModel.put("queryId", req.getQueryId());
         dataModel.put("candidates", snapshot.get("candidates"));
@@ -518,17 +562,24 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         composer.emitResultNodeSkeleton(parseInfo, sink);
 
         long executeStart = System.nanoTime();
+        Long chatId = streamReq.getChatId() == null ? 0L : streamReq.getChatId().longValue();
         QueryResult queryResult;
         try {
             queryResult = chatQueryService.execute(executeReq);
         } catch (Exception e) {
             // 执行异常：不发 TOOL_CALL_END；FAILED 终态与真实原因由 run() 的统一 catch 落库，
-            // 数据库真实错误（如 ORA-32034）原文透传不被掩盖
+            // 数据库真实错误（如 ORA-32034）原文透传不被掩盖；会话树落 toolResult:error
+            sessionTreeRecorder.onToolResult(chatId, runId, sqlExecuteToolCallId, "sql_execute",
+                    "error", describeRootCause(e), (System.nanoTime() - executeStart) / 1_000_000L,
+                    user);
             throw new RuntimeException(String.format("服务端执行失败：%s", describeRootCause(e)), e);
         }
         long queryCostMs = (System.nanoTime() - executeStart) / 1_000_000L;
         if (queryResult == null) {
             markRunFailed(queryId, "服务端执行 top-1 候选失败：无执行结果");
+            sessionTreeRecorder.onToolResult(chatId, runId, sqlExecuteToolCallId, "sql_execute",
+                    "error", "服务端执行 top-1 候选失败：无执行结果",
+                    (System.nanoTime() - executeStart) / 1_000_000L, user);
             sink.send(runError(runId, "execute_failed", "服务端执行 top-1 候选失败：无执行结果"));
             return;
         }
@@ -553,6 +604,9 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         }
         content.put("columns", columns);
         sink.send(new ToolCallResultEvent("result-" + runId, "sql_execute", toJson(content)));
+        // 会话树：toolResult（成功，摘要 + 耗时，issue #75）
+        sessionTreeRecorder.onToolResult(chatId, runId, sqlExecuteToolCallId, "sql_execute",
+                "success", content, queryCostMs, user);
 
         // 数据落 dataModel：图表/表格在 TOOL_CALL_RESULT 后绘制（组件 @path 绑定原地刷新）
         composer.mergeResultData(queryResult, candidates, queryCostMs);
@@ -1529,5 +1583,61 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         } catch (Exception e) {
             return "{}";
         }
+    }
+
+    /**
+     * system-reminder 文本（动态召回内嵌最新 user 消息，前端只渲染问题块，issue #75）： 召回摘要（指标/维度/数据集）+ 解析日期。内容只作持久层存储与提示词
+     * reminder 化，不动历史前缀。
+     */
+    private String buildSystemReminder(SemanticParseInfo top1) {
+        try {
+            List<String> metrics = new ArrayList<>();
+            List<String> dimensions = new ArrayList<>();
+            if (top1.getElementMatches() != null) {
+                for (SchemaElementMatch match : top1.getElementMatches()) {
+                    SchemaElement element = match == null ? null : match.getElement();
+                    if (element == null || StringUtils.isBlank(element.getName())) {
+                        continue;
+                    }
+                    String type = element.getType() == null ? "" : element.getType().name();
+                    if (type.toUpperCase().contains("METRIC")) {
+                        metrics.add(element.getName());
+                    } else if (type.toUpperCase().contains("DIMENSION")) {
+                        dimensions.add(element.getName());
+                    }
+                }
+            }
+            StringBuilder reminder = new StringBuilder();
+            reminder.append(ChatNodeTypes.SYSTEM_REMARKER_OPEN).append("\n召回: ");
+            if (top1.getDataSet() != null) {
+                reminder.append("数据集[").append(top1.getDataSet().getName()).append("] ");
+            }
+            if (!metrics.isEmpty()) {
+                reminder.append("指标[").append(String.join(",", metrics)).append("] ");
+            }
+            if (!dimensions.isEmpty()) {
+                reminder.append("维度[").append(String.join(",", dimensions)).append("]");
+            }
+            reminder.append("\n查询模式: ").append(StringUtils.defaultString(top1.getQueryMode()));
+            if (top1.getDateInfo() != null
+                    && StringUtils.isNotBlank(top1.getDateInfo().getStartDate())) {
+                reminder.append("\n解析日期: ").append(top1.getDateInfo().getStartDate());
+                if (StringUtils.isNotBlank(top1.getDateInfo().getEndDate())) {
+                    reminder.append(" ~ ").append(top1.getDateInfo().getEndDate());
+                }
+            }
+            reminder.append("\n").append(ChatNodeTypes.SYSTEM_REMARKER_CLOSE);
+            return reminder.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String errorCodeOf(Event event) {
+        return event instanceof RunErrorEvent runError ? runError.code() : null;
+    }
+
+    private String errorMessageOf(Event event) {
+        return event instanceof RunErrorEvent runError ? runError.message() : null;
     }
 }
