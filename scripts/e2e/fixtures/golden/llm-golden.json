@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "_comment": "LLM golden 精样：e2e 覆盖问法的真实 LLM 返回（thinking/SQL 三段/候选/解析结果）。由 scripts/e2e/fixtures/extract_golden.java 从夹具库提取；s2sql_mock.py 按 E2E_LLM_GOLDEN_FILE 回放；golden-replay.spec.ts 做逐字段一致性校验。环境无关：不含任何 host/端口。",
+  "questions": [
+    {
+      "question": "哪位用户的消息最多?",
+      "thinkingText": "e2e mock",
+      "queryState": "SUCCESS",
+      "llmSql": "SELECT user_name, COUNT(user_name) FROM `超音数数据集` WHERE imp_date >= '2026-11-26' GROUP BY user_name LIMIT 10 OFFSET 0",
+      "candidates": [
+        { "parseId": 1, "score": 20.0, "queryMode": "LLM_S2SQL", "dataSet": "超音数数据集", "metrics": [ ], "sqlInfo": { "parsedS2SQL": "SELECT user_name, COUNT(user_name) FROM `超音数数据集` WHERE imp_date >= '2026-11-26' GROUP BY user_name LIMIT 10 OFFSET 0", "correctedS2SQL": "SELECT user_name, COUNT(user_name) FROM `超音数数据集` WHERE imp_date >= '2026-11-26' GROUP BY user_name LIMIT 10 OFFSET 0", "querySQL": "WITH t_1 AS (SELECT user_name, imp_date FROM s2_pv_uv_statis) SELECT user_name, COUNT(user_name) FROM t_1 WHERE imp_date >= '2026-11-26' GROUP BY user_name LIMIT 10 OFFSET 0" } }
+      ]
+    },
+    {
+      "question": "最近7天每天有多少会话？",
+      "thinkingText": "e2e mock",
+      "queryState": "SUCCESS",
+      "llmSql": "SELECT imp_date AS 数据日期, COUNT(DISTINCT user_name) AS 会话数 FROM `超音数数据集` WHERE imp_date >= '2026-12-18' AND imp_date < '2026-12-25' GROUP BY imp_date LIMIT 31 OFFSET 0",
+      "candidates": [
+        { "parseId": 1, "score": 24.0, "queryMode": "LLM_S2SQL", "dataSet": "超音数数据集", "metrics": [ ], "sqlInfo": { "parsedS2SQL": "SELECT imp_date AS 数据日期, COUNT(DISTINCT user_name) AS 会话数 FROM `超音数数据集` WHERE imp_date >= '2026-12-18' AND imp_date < '2026-12-25' GROUP BY imp_date LIMIT 31 OFFSET 0", "correctedS2SQL": "SELECT to_char(imp_date, 'yyyy-mm-dd') AS 数据日期, COUNT(DISTINCT user_name) AS 会话数 FROM `超音数数据集` WHERE imp_date >= '2026-12-18' AND imp_date < '2026-12-25' GROUP BY to_char(imp_date, 'yyyy-mm-dd') LIMIT 31 OFFSET 0", "querySQL": "WITH t_1 AS (SELECT user_name, imp_date FROM s2_pv_uv_statis) SELECT to_char(imp_date, 'yyyy-mm-dd') AS \"数据日期\", COUNT(DISTINCT user_name) AS \"会话数\" FROM t_1 WHERE imp_date >= '2026-12-18' AND imp_date < '2026-12-25' GROUP BY to_char(imp_date, 'yyyy-mm-dd') LIMIT 31 OFFSET 0" } }
+      ]
+    },
+    {
+      "question": "各公司名称的探测金额是多少",
+      "thinkingText": "e2e mock",
+      "queryState": "SUCCESS",
+      "llmSql": "SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0",
+      "candidates": [
+        { "parseId": 1, "score": 26.0, "queryMode": "LLM_S2SQL", "dataSet": "E2E join 探测数据集", "metrics": ["{\"id\": 21", "\"name\": \"探测金额\"", "\"type\": \"METRIC\"", "\"alias\": []", "\"isTag\": 0", "\"model\": 11", "\"order\": 0.0", "\"useCnt\": 129", "\"bizName\": \"probe_amount\"", "\"extInfo\": {}", "\"dataSetId\": 6", "\"defaultAgg\": \"SUM\"", "\"primaryKey\": false", "\"dataSetName\": \"E2E join 探测数据集\"", "\"description\": \"探测金额\"", "\"partitionTime\": false", "\"timeDimension\": false", "\"partitionTimeFormat\": \"\"", "\"relatedSchemaElements\": []}" ], "sqlInfo": { "parsedS2SQL": "SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0", "correctedS2SQL": "SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0", "querySQL": "WITH t_6 AS (SELECT t3.company_name, t2.probe_amount FROM (SELECT * FROM e2e_join_probe) AS t2 LEFT JOIN (SELECT * FROM e2e_join_company) AS t3 ON t2.company_id = t3.id) SELECT company_name, SUM(probe_amount) AS probe_amount FROM t_6 GROUP BY company_name LIMIT 200 OFFSET 0" } }
+      ]
+    },
+    {
+      "question": "超音数总数是多少",
+      "thinkingText": "e2e mock",
+      "queryState": "SUCCESS",
+      "llmSql": "SELECT COUNT(user_name) AS 消息总数 FROM `超音数数据集` WHERE imp_date >= '2026-11-26' LIMIT 1 OFFSET 0",
+      "candidates": [
+        { "parseId": 1, "score": 16.0, "queryMode": "LLM_S2SQL", "dataSet": "超音数数据集", "metrics": [ ], "sqlInfo": { "parsedS2SQL": "SELECT COUNT(user_name) AS 消息总数 FROM `超音数数据集` WHERE imp_date >= '2026-11-26' LIMIT 1 OFFSET 0", "correctedS2SQL": "SELECT COUNT(user_name) AS 消息总数 FROM `超音数数据集` WHERE imp_date >= '2026-11-26' LIMIT 1 OFFSET 0", "querySQL": "WITH t_1 AS (SELECT user_name, imp_date FROM s2_pv_uv_statis) SELECT COUNT(user_name) AS \"消息总数\" FROM t_1 WHERE imp_date >= '2026-11-26' LIMIT 1 OFFSET 0" } }
+      ]
+    },
+    {
+      "question": "各公司名称的探测金额对比如何",
+      "thinkingText": "e2e mock",
+      "queryState": "SUCCESS",
+      "llmSql": "SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0",
+      "candidates": [
+        { "parseId": 1, "score": 21.0, "queryMode": "LLM_S2SQL", "dataSet": "E2E join 探测数据集", "metrics": ["{\"id\": 21", "\"name\": \"探测金额\"", "\"type\": \"METRIC\"", "\"alias\": []", "\"isTag\": 0", "\"model\": 11", "\"order\": 0.0", "\"useCnt\": 129", "\"bizName\": \"probe_amount\"", "\"extInfo\": {}", "\"dataSetId\": 6", "\"defaultAgg\": \"SUM\"", "\"primaryKey\": false", "\"dataSetName\": \"E2E join 探测数据集\"", "\"description\": \"探测金额\"", "\"partitionTime\": false", "\"timeDimension\": false", "\"partitionTimeFormat\": \"\"", "\"relatedSchemaElements\": []}" ], "sqlInfo": { "parsedS2SQL": "SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0", "correctedS2SQL": "SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0", "querySQL": "WITH t_6 AS (SELECT t3.company_name, t2.probe_amount FROM (SELECT * FROM e2e_join_probe) AS t2 LEFT JOIN (SELECT * FROM e2e_join_company) AS t3 ON t2.company_id = t3.id) SELECT company_name, SUM(probe_amount) AS probe_amount FROM t_6 GROUP BY company_name LIMIT 200 OFFSET 0" } },
+        { "parseId": 2, "score": 21.0, "queryMode": "LLM_S2SQL", "dataSet": "E2E join 探测数据集", "metrics": ["{\"id\": 21", "\"name\": \"探测金额\"", "\"type\": \"METRIC\"", "\"alias\": []", "\"isTag\": 0", "\"model\": 11", "\"order\": 0.0", "\"useCnt\": 129", "\"bizName\": \"probe_amount\"", "\"extInfo\": {}", "\"dataSetId\": 6", "\"defaultAgg\": \"SUM\"", "\"primaryKey\": false", "\"dataSetName\": \"E2E join 探测数据集\"", "\"description\": \"探测金额\"", "\"partitionTime\": false", "\"timeDimension\": false", "\"partitionTimeFormat\": \"\"", "\"relatedSchemaElements\": []}" ], "sqlInfo": { "parsedS2SQL": "SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` WHERE probe_date >= '2026-01-01' GROUP BY 公司名称 LIMIT 100 OFFSET 0", "correctedS2SQL": "SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` WHERE probe_date >= '2026-01-01' GROUP BY 公司名称 LIMIT 100 OFFSET 0", "querySQL": "WITH t_6 AS (SELECT t3.company_name, t2.probe_amount, t2.probe_date FROM (SELECT * FROM e2e_join_probe) AS t2 LEFT JOIN (SELECT * FROM e2e_join_company) AS t3 ON t2.company_id = t3.id) SELECT company_name, SUM(probe_amount) AS probe_amount FROM t_6 WHERE probe_date >= '2026-01-01' GROUP BY company_name LIMIT 100 OFFSET 0" } }
+      ]
+    },
+    {
+      "question": "最近一天各用户消息条数是多少",
+      "thinkingText": "e2e mock",
+      "queryState": "SUCCESS",
+      "llmSql": "SELECT user_name, COUNT(user_name) FROM `超音数数据集` WHERE imp_date >= '2026-11-26' GROUP BY user_name LIMIT 10 OFFSET 0",
+      "candidates": [
+        { "parseId": 1, "score": 28.0, "queryMode": "LLM_S2SQL", "dataSet": "超音数数据集", "metrics": [ ], "sqlInfo": { "parsedS2SQL": "SELECT user_name, COUNT(user_name) FROM `超音数数据集` WHERE imp_date >= '2026-11-26' GROUP BY user_name LIMIT 10 OFFSET 0", "correctedS2SQL": "SELECT user_name, COUNT(user_name) FROM `超音数数据集` WHERE imp_date >= '2026-11-26' GROUP BY user_name LIMIT 10 OFFSET 0", "querySQL": "WITH t_1 AS (SELECT user_name, imp_date FROM s2_pv_uv_statis) SELECT user_name, COUNT(user_name) FROM t_1 WHERE imp_date >= '2026-11-26' GROUP BY user_name LIMIT 10 OFFSET 0" } }
+      ]
+    },
+    {
+      "question": "艺人的粉丝数是多少",
+      "thinkingText": "问题询问艺人的粉丝数，对 e2e_artist 按艺人分组求和粉丝数",
+      "queryState": "SUCCESS",
+      "llmSql": "SELECT 艺人, SUM(粉丝数) FROM `E2E 艺人信息数据集` GROUP BY 艺人 LIMIT 200 OFFSET 0",
+      "candidates": [
+        { "parseId": 1, "score": 25.0, "queryMode": "LLM_S2SQL", "dataSet": "E2E 艺人信息数据集", "metrics": [ ], "sqlInfo": { "parsedS2SQL": "SELECT 艺人, SUM(粉丝数) FROM `E2E 艺人信息数据集` GROUP BY 艺人 LIMIT 200 OFFSET 0", "correctedS2SQL": "SELECT 艺人, SUM(粉丝数) FROM `E2E 艺人信息数据集` GROUP BY 艺人 LIMIT 200 OFFSET 0", "querySQL": "WITH t_1 AS (SELECT artist_name, fan_count FROM e2e_artist) SELECT artist_name, SUM(fan_count) FROM t_1 GROUP BY artist_name LIMIT 200 OFFSET 0" } }
+      ]
+    }
+  ]
+}

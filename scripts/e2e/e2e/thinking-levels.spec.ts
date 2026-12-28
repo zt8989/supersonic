@@ -9,8 +9,13 @@
  *
  * 前置（见 scripts/e2e/e2e-spec.md「思考强度」一节）：
  *   - 目标实例已启动（.env.e2e E2E_BASE_URL，admin 登录）；
- *   - 宿主机已起 openai_mock.py：python3 ~/supersonic-deploy/openai_mock.py 18081，
- *     实例容器可经 172.18.0.1:18081 访问；mock 请求日志写 /tmp/openai_mock_requests.log；
+ *   - 宿主机已起 openai_mock.py（脚本随仓库提供：python3 scripts/e2e/fixtures/openai_mock.py 18081，
+ *     或 scripts/e2e/setup-env.sh mocks）：本机原生实例经 127.0.0.1:18081/v1、实例容器经
+ *     host.docker.internal:18081/v1 访问；mock 请求日志缺省写系统临时目录
+ *     openai_mock_requests.log（E2E_THINK_MOCK_LOG 可覆盖）；
+ *   - 夹具已重建（scripts/e2e/setup-env.sh fixtures）：透传问答的前提是助理绑定了
+ *     含艺人语义的 E2E 艺人信息数据集（维度「艺人」+ 指标「粉丝数」），否则解析链路
+ *     不会发起 LLM 调用（Round C 缺口 #1）；
  *   - 运行：cd scripts/e2e && npm run test:e2e -- e2e/thinking-levels.spec.ts
  *
  * 说明：serial 组失败重试时整组重跑，且模块常量可能被重新求值——因此各用例的模型/助理
@@ -21,7 +26,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { CHAT_PATH, chatInput, visible } from "./support/chatbi";
-import { STORAGE_STATE_PATH } from "./support/env";
+import { env, STORAGE_STATE_PATH } from "./support/env";
 import {
   MOCK_BASE_URL,
   api,
@@ -31,8 +36,8 @@ import {
   markMockLog,
   openDropdown,
   pickOptions,
-  readEffortsAfter,
   selectedValues,
+  waitForEffortEvents,
 } from "./support/thinking";
 
 const FIXED_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -263,36 +268,41 @@ test.describe.serial("思考强度 E2E", () => {
     expect(await selectedValues(reopened)).toEqual(["xhigh"]);
     await screenshot("09-agent-reopen-xhigh.png");
 
-    // 记录助理 id（对话透传用），并复制既有助理的 toolConfig（数据集/工具），保证问答会真的调用解析 LLM
+    // 记录助理 id（对话透传用），并把助理绑定到「含艺人语义」的夹具数据集，保证问答会真的调用解析 LLM。
+    // Round C 复盘缺口 #1 根因：绑定缺艺人语义的数据集时，「艺人的粉丝数是多少」schema 映射零命中，
+    // 解析链路不发 LLM 请求 → mock 请求日志零事件 → 透传断言 300s 空轮询。
+    // 复审 MEDIUM-b + 缺口 #1：按【数据集名称】发现夹具数据集（不用 agent id 魔数/名称正则/
+    // dataSetIds 硬编码兜底），绑定核对不过立即 fail-fast 并报绑定清单与修复指向（环境无关硬性审查项）。
+    // 前提由夹具保证：setup-env.sh fixtures（build_join_fixtures.py / build_local_fixtures.py 幂等重建）
+    // 会创建含维度「艺人」+指标「粉丝数」的 E2E 艺人信息数据集。
     const agents = (await api(page, "GET", "/api/chat/agent/getAgentList")).data as any[];
     const mine = agents.find((a) => a.name === agentName);
     expect(mine, "助理列表里应能找到新建助理").toBeTruthy();
     agentId = mine.id;
-    const donor = agents.find((a) => a.id === 5)
-      || agents.find((a) => a.toolConfig && /艺人|歌手/.test(a.name || ""))
-      || agents.find((a) => a.toolConfig);
-    if (donor?.toolConfig) {
-      const saved = await api(page, "PUT", "/api/chat/agent", {
-        ...mine,
-        toolConfig: donor.toolConfig,
-      });
-      expect(saved.code === 200 || saved.data?.id).toBeTruthy();
-    } else {
-      // 环境兜底（如种子库无 agent 5）：直接绑「歌手库」数据集，保证艺人问题能走到解析 LLM
-      const saved = await api(page, "PUT", "/api/chat/agent", {
-        ...mine,
-        toolConfig: JSON.stringify({
-          tools: [{ id: "3", type: "DATASET", dataSetIds: [3] }],
-          simpleMode: false,
-          debugMode: true,
-        }),
-      });
-      expect(saved.code === 200 || saved.data?.id).toBeTruthy();
+    const datasets: any[] = [];
+    for (const dom of ["1", "5"]) {
+      const resp = await api(page, "GET", `/api/semantic/dataSet/getDataSetList?domainId=${dom}`);
+      datasets.push(...((resp.data ?? []) as any[]));
     }
+    const bindingList = JSON.stringify(datasets.map((d) => ({ id: d.id, name: d.name })));
+    const artistDs = datasets.find((d) => d.name === "E2E 艺人信息数据集");
+    expect(
+      artistDs,
+      `夹具绑定核对失败：实例中找不到艺人语义夹具数据集「E2E 艺人信息数据集」（含维度「艺人」+指标「粉丝数」），` +
+        `透传问答不会发起解析 LLM 调用（Round C 缺口 #1 根因）。\n` +
+        `现有数据集清单：${bindingList}\n` +
+        `修复：跑 scripts/e2e/setup-env.sh fixtures（夹具脚本幂等重建艺人模型/数据集）后重跑`,
+    ).toBeTruthy();
+    const toolConfig = JSON.stringify({
+      tools: [{ id: "1", type: "DATASET", dataSetIds: [artistDs.id] }],
+    });
+    const saved = await api(page, "PUT", "/api/chat/agent", { ...mine, toolConfig });
+    expect(saved.code === 200 || saved.data?.id).toBeTruthy();
   });
 
   test("对话透传：xhigh → reasoning_effort=xhigh", async ({ browser }) => {
-    test.setTimeout(600_000);
+    // 外层超时 = 页面就绪等待 + mock 事件条件等待上限 + 余量（不再写死 600s）
+    test.setTimeout(300_000 + env.mockEventTimeoutMs);
     const context = await browser.newContext({ storageState: STORAGE_STATE_PATH });
     page = await context.newPage();
     await page.goto("/webapp/");
@@ -307,17 +317,15 @@ test.describe.serial("思考强度 E2E", () => {
     await screenshot("10-chat-xhigh.png");
 
     // 解析链路在 mock 返回非法 S2SQL 后仍会走后续处理器（可能远超 HTTP 等待窗口），
-    // 断言口径用 mock 请求日志：标记之后出现本模型的请求即视为透传已发生
-    await expect
-      .poll(() => readEffortsAfter(tag, modelName), { timeout: 300_000, intervals: [2_000] })
-      .not.toEqual([]);
-    for (const effort of await readEffortsAfter(tag, modelName)) {
+    // 断言口径用 mock 请求日志：条件等待标记之后出现本模型的请求（事件到达即返回，
+    // 不再 300s 空轮询；超时报因：哪个事件没来、日志在哪，见 support/thinking.ts）
+    for (const effort of await waitForEffortEvents(tag, modelName)) {
       expect(effort).toBe(level);
     }
   });
 
   test("对话透传：off → 请求不携带 reasoning_effort", async ({ browser }) => {
-    test.setTimeout(600_000);
+    test.setTimeout(300_000 + env.mockEventTimeoutMs);
     const context = await browser.newContext({ storageState: STORAGE_STATE_PATH });
     page = await context.newPage();
 
@@ -340,16 +348,13 @@ test.describe.serial("思考强度 E2E", () => {
     await input.press("Enter");
     await screenshot("11-chat-off.png");
 
-    await expect
-      .poll(() => readEffortsAfter(tag, modelName), { timeout: 300_000, intervals: [2_000] })
-      .not.toEqual([]);
-    for (const effort of await readEffortsAfter(tag, modelName)) {
+    for (const effort of await waitForEffortEvents(tag, modelName)) {
       expect(effort, "off 档不应携带 reasoning_effort").toBe("<absent>");
     }
   });
 
   test("对话透传：max → reasoning_effort=max", async ({ browser }) => {
-    test.setTimeout(600_000);
+    test.setTimeout(300_000 + env.mockEventTimeoutMs);
     const context = await browser.newContext({ storageState: STORAGE_STATE_PATH });
     page = await context.newPage();
 
@@ -371,17 +376,15 @@ test.describe.serial("思考强度 E2E", () => {
     await input.press("Enter");
     await screenshot("12-chat-max.png");
 
-    await expect
-      .poll(() => readEffortsAfter(tag, modelName), { timeout: 300_000, intervals: [2_000] })
-      .not.toEqual([]);
-    for (const effort of await readEffortsAfter(tag, modelName)) {
+    for (const effort of await waitForEffortEvents(tag, modelName)) {
       expect(effort).toBe("max");
     }
   });
 });
 
 test.afterAll(async () => {
-  // 兜底清理：无论前面是否失败，都按名称前缀删除本次与历史残留的测试助理与模型
+  // 兜底清理：无论前面是否失败，都按名称前缀删除本次与历史残留的测试助理与模型；
+  // 实例地址统一走 env.baseUrl（分层配置，环境无关——不写死 9080 回落）
   const state = JSON.parse(readFileSync(STORAGE_STATE_PATH, "utf8"));
   const token =
     state.origins
@@ -390,7 +393,7 @@ test.afterAll(async () => {
   if (!token) {
     return;
   }
-  const base = process.env.E2E_BASE_URL || "http://localhost:9080";
+  const base = env.baseUrl;
   const call = async (method: string, path: string) => {
     await fetch(`${base}${path}`, {
       method,
@@ -444,8 +447,9 @@ async function findRowAcrossPages(page: Page, text: string): Promise<Locator> {
       break;
     }
     await next.click();
-    await page.waitForTimeout(500);
     row = page.locator("tr", { hasText: text });
+    // 条件等待（原固定 sleep 500ms）：翻页后目标行出现即走；未出现则下一轮继续翻页
+    await row.waitFor({ state: "visible", timeout: 2_000 }).catch(() => {});
   }
   await expect(row).toBeVisible({ timeout: 30_000 });
   return row;

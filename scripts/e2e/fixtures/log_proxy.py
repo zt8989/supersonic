@@ -1,31 +1,34 @@
 #!/usr/bin/env python3
 """OpenAI 请求日志透传代理（本机 e2e 用）。
 
-不做任何 mock：所有请求原样转发到 magpie 网关（127.0.0.1:3425），
+不做任何 mock：所有请求原样转发到上游网关（E2E_LOG_PROXY_UPSTREAM，缺省 127.0.0.1:3425），
 仅把请求体逐行抄录到日志文件，供 thinking-levels「对话透传」用例断言
 reasoning_effort 是否按档位透传（thinking.ts 按行正则解析）。
 
-用法：python3 log_proxy.py [listen_port]  （默认 18081）
-日志：C:/tmp/openai_mock_requests.log（可用 E2E_THINK_MOCK_LOG 覆盖）
+用法：python3 log_proxy.py [listen_port]  （缺省 E2E_LOG_PROXY_PORT 或 18081）
+日志：系统临时目录下 openai_mock_requests.log（可用 E2E_THINK_MOCK_LOG 覆盖）
+环境变量：E2E_LOG_PROXY_PORT / E2E_LOG_PROXY_UPSTREAM / E2E_LOG_PROXY_FALLBACK_MODEL / E2E_THINK_MOCK_LOG
 """
 import http.client
 import http.server
 import json
 import os
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 
-LISTEN = int(sys.argv[1]) if len(sys.argv) > 1 else 18081
+LISTEN = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.environ.get("E2E_LOG_PROXY_PORT", "18081"))
 # 上游网关可环境化（podman/本机 profile 均为宿主机侧视角）
 _up = os.environ.get("E2E_LOG_PROXY_UPSTREAM", "http://127.0.0.1:3425")
 _up = _up.replace("http://", "").rstrip("/")
 UPSTREAM_HOST, UPSTREAM_PORT = (_up.split(":") + ["3425"])[:2]
 UPSTREAM_PORT = int(UPSTREAM_PORT)
-LOG = os.environ.get("E2E_THINK_MOCK_LOG", "C:/tmp/openai_mock_requests.log")
-# magpie 校验 model 名；thinking 用例自造模型名（e2e-think-*），统一改写到 magpie 真实模型
-FALLBACK_MODEL = "auto/glm-5.3-flash"
+# 环境无关（item 9）：日志路径不再写死 C:/tmp——缺省落系统临时目录，可用 E2E_THINK_MOCK_LOG 覆盖
+LOG = os.environ.get("E2E_THINK_MOCK_LOG", os.path.join(tempfile.gettempdir(), "openai_mock_requests.log"))
+# magpie 校验 model 名；thinking 用例自造模型名（e2e-think-*），统一改写到网关真实模型
+FALLBACK_MODEL = os.environ.get("E2E_LOG_PROXY_FALLBACK_MODEL", "auto/glm-5.3-flash")
 
 _log_lock = threading.Lock()
 

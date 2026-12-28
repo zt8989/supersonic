@@ -10,13 +10,16 @@ import com.tencent.supersonic.chat.api.pojo.response.QueryResp;
 import com.tencent.supersonic.chat.api.pojo.response.QueryResult;
 import com.tencent.supersonic.chat.api.pojo.response.ShowCaseResp;
 import com.tencent.supersonic.chat.server.persistence.dataobject.ChatDO;
+import com.tencent.supersonic.chat.server.persistence.dataobject.ChatNodeDO;
 import com.tencent.supersonic.chat.server.persistence.dataobject.ChatParseDO;
 import com.tencent.supersonic.chat.server.persistence.dataobject.ChatQueryDO;
 import com.tencent.supersonic.chat.server.persistence.dataobject.QueryDO;
 import com.tencent.supersonic.chat.server.persistence.repository.ChatQueryRepository;
 import com.tencent.supersonic.chat.server.persistence.repository.ChatRepository;
 import com.tencent.supersonic.chat.server.pojo.ChatMemory;
+import com.tencent.supersonic.chat.server.pojo.session.ChatNodeTypes;
 import com.tencent.supersonic.chat.server.service.ChatManageService;
+import com.tencent.supersonic.chat.server.service.ChatSessionTreeService;
 import com.tencent.supersonic.chat.server.service.ChatStreamService;
 import com.tencent.supersonic.chat.server.service.MemoryService;
 import com.tencent.supersonic.common.pojo.User;
@@ -52,6 +55,14 @@ public class ChatManageServiceImpl implements ChatManageService {
     @Autowired
     @Lazy
     private ChatStreamService chatStreamService;
+
+    /** 会话树服务（issue #75）：重建/候选来源按开关从树读，旧会话无树节点回退旧表 */
+    @Autowired
+    private ChatSessionTreeService chatSessionTreeService;
+
+    /** 功能开关 chat.session.tree.enabled（默认 true） */
+    @org.springframework.beans.factory.annotation.Value("${chat.session.tree.enabled:true}")
+    private boolean sessionTreeEnabled = true;
 
     @Override
     public Long addChat(User user, String chatName, Integer agentId) {
@@ -213,6 +224,20 @@ public class ChatManageServiceImpl implements ChatManageService {
                 || ParseResp.ParseState.FAILED.name().equals(queryResp.getParseState())) {
             return;
         }
+        // 升级 PR #73 的确定性重建（issue #75）：按开关从树读，活跃链上该 queryId 最近一次 run
+        // 片段重放 a2ui 消息；旧会话无树节点时回退旧表重建，前端按现有方式展示，不回填
+        if (sessionTreeEnabled) {
+            try {
+                List<Map<String, Object>> treeMessages = rebuildA2uiFromTree(queryResp);
+                if (!CollectionUtils.isEmpty(treeMessages)) {
+                    queryResp.setA2uiMessages(treeMessages);
+                    return;
+                }
+            } catch (Exception e) {
+                log.warn("rebuild history a2ui messages from tree failed, queryId:{}",
+                        queryResp.getQuestionId(), e);
+            }
+        }
         try {
             List<Map<String, Object>> a2uiMessages =
                     chatStreamService.rebuildA2uiMessages(queryResult, parseInfos);
@@ -223,6 +248,39 @@ public class ChatManageServiceImpl implements ChatManageService {
             log.warn("rebuild history a2ui messages failed, queryId:{}", queryResp.getQuestionId(),
                     e);
         }
+    }
+
+    /**
+     * 从会话树重建（issue #75）：活跃链上该 queryId 最近一次 run 片段的 a2ui 节点按 seq 重放。 树上无该 queryId 的节点时返回空（走旧表回退）。
+     */
+    private List<Map<String, Object>> rebuildA2uiFromTree(QueryResp queryResp) {
+        Long chatId = queryResp.getChatId() == null ? null : queryResp.getChatId().longValue();
+        if (chatId == null || !chatSessionTreeService.hasTree(chatId)) {
+            return new ArrayList<>();
+        }
+        List<ChatNodeDO> segment =
+                chatSessionTreeService.findLatestRunSegment(chatId, queryResp.getQuestionId());
+        List<Map<String, Object>> messages = new ArrayList<>();
+        for (ChatNodeDO node : segment) {
+            if (!ChatNodeTypes.CUSTOM.equals(node.getType())) {
+                continue;
+            }
+            try {
+                Map<String, Object> payload = JsonUtil.toObject(node.getPayload(), Map.class);
+                if (payload != null && ChatNodeTypes.CUSTOM_A2UI
+                        .equals(String.valueOf(payload.get(ChatNodeTypes.KEY_CUSTOM_TYPE)))) {
+                    Object body = payload.get("body");
+                    if (body instanceof Map) {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> envelope = (Map<String, Object>) body;
+                        messages.add(envelope);
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("session tree a2ui payload parse failed, nodeId:{}", node.getId());
+            }
+        }
+        return messages;
     }
 
     @Override

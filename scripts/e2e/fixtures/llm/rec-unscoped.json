@@ -1,0 +1,28 @@
+{
+  "scenario": "rec-unscoped",
+  "description": "recorded live during acceptance record round (dedup_llm_records_to_golden.py)；无 X-E2E-Scenario，按指纹匹配",
+  "records": [
+    {
+      "fingerprint": "37b7eeac74cce6b73dd01a7975a36b5d1dd4c3b3cc27146839d18a9ba6169f72",
+      "recordedAt": "2026-12-26T14:03:35.651876100Z",
+      "source": "record",
+      "messages": [
+        {
+          "role": "USER",
+          "text": "Hi there"
+        }
+      ],
+      "messagesJson": "[{\"contents\":[{\"text\":\"Hi there\",\"type\":\"TEXT\"}],\"type\":\"USER\"}]",
+      "response": {
+        "text": "Hi there! I'm GLM, trained by Z.ai. How can I assist you today? Whether you have questions, need information, or just want to chat, I'm here to help. What would you like to discuss?",
+        "aiMessageJson": "{\"text\":\"Hi there! I'm GLM, trained by Z.ai. How can I assist you today? Whether you have questions, need information, or just want to chat, I'm here to help. What would you like to discuss?\",\"toolExecutionRequests\":[],\"type\":\"AI\"}",
+        "finishReason": "STOP",
+        "tokenUsage": {
+          "inputTokenCount": 14,
+          "outputTokenCount": 306,
+          "totalTokenCount": 320
+        }
+      }
+    }
+  ]
+}

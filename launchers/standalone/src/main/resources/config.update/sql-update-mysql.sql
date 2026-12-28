@@ -429,3 +429,32 @@ ALTER TABLE s2_domain add column description varchar(500) DEFAULT NULL COMMENT '
 -- s2_chat_query：持久化解析终态与失败原因（issue #53），与 sql-update-postgres.sql 对应
 alter table s2_chat_query add column `parse_state` varchar(20) DEFAULT NULL COMMENT '解析终态 PENDING/COMPLETED/FAILED';
 alter table s2_chat_query add column `parse_error_msg` varchar(2000) DEFAULT NULL COMMENT '解析失败原因（parse_state=FAILED 时写入）';
+
+--20261226
+-- 会话树（issue #75）：追加式节点树 + 会话树元数据。节点只追加不更新，
+-- 变化 = 追加新节点 + 移动 s2_chat_tree.leaf_id；payload 存 JSON。
+CREATE TABLE IF NOT EXISTS `s2_chat_node` (
+    `id` varchar(40) NOT NULL COMMENT '节点id',
+    `chat_id` bigint NOT NULL COMMENT '会话id',
+    `run_id` varchar(64) DEFAULT NULL COMMENT 'AG-UI run id',
+    `parent_id` varchar(40) DEFAULT NULL COMMENT '父节点id',
+    `seq` bigint NOT NULL COMMENT '会话内追加序号',
+    `type` varchar(32) NOT NULL COMMENT '节点类型',
+    `payload` json NOT NULL COMMENT '节点载荷(JSON)',
+    `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `created_by` varchar(64) DEFAULT NULL COMMENT '创建人',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_s2_chat_node_chat_seq` (`chat_id`, `seq`),
+    KEY `idx_node_chat_seq` (`chat_id`, `seq`),
+    KEY `idx_node_parent` (`parent_id`),
+    KEY `idx_node_run` (`run_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='聊天会话树节点（只追加）';
+
+CREATE TABLE IF NOT EXISTS `s2_chat_tree` (
+    `chat_id` bigint NOT NULL COMMENT '会话id',
+    `agent_id` bigint DEFAULT NULL COMMENT '助理id',
+    `leaf_id` varchar(40) DEFAULT NULL COMMENT '活跃叶子节点id',
+    `node_count` bigint NOT NULL DEFAULT 0 COMMENT '节点数',
+    `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`chat_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='聊天会话树元数据';

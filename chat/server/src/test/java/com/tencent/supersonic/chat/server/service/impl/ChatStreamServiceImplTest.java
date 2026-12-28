@@ -15,7 +15,9 @@ import com.tencent.supersonic.chat.api.pojo.response.ChatParseResp;
 import com.tencent.supersonic.chat.api.pojo.response.QueryResult;
 import com.tencent.supersonic.chat.server.service.ChatManageService;
 import com.tencent.supersonic.chat.server.service.ChatQueryService;
+import com.tencent.supersonic.chat.server.service.ChatSessionTreeService;
 import com.tencent.supersonic.chat.server.stream.ChatStreamReq;
+import com.tencent.supersonic.chat.server.stream.SessionTreeRecorder;
 import com.tencent.supersonic.common.pojo.QueryColumn;
 import com.tencent.supersonic.common.pojo.User;
 import com.tencent.supersonic.common.pojo.enums.QueryType;
@@ -55,6 +57,8 @@ class ChatStreamServiceImplTest {
 
     private ChatQueryService chatQueryService;
     private ChatManageService chatManageService;
+    private SessionTreeRecorder sessionTreeRecorder;
+    private ChatSessionTreeService chatSessionTreeService;
     private ChatStreamServiceImpl service;
     private User user;
 
@@ -62,9 +66,13 @@ class ChatStreamServiceImplTest {
     void setUp() {
         chatQueryService = mock(ChatQueryService.class);
         chatManageService = mock(ChatManageService.class);
+        sessionTreeRecorder = mock(SessionTreeRecorder.class);
+        chatSessionTreeService = mock(ChatSessionTreeService.class);
         service = new ChatStreamServiceImpl();
         setField(service, "chatQueryService", chatQueryService);
         setField(service, "chatManageService", chatManageService);
+        setField(service, "sessionTreeRecorder", sessionTreeRecorder);
+        setField(service, "chatSessionTreeService", chatSessionTreeService);
         setField(service, "objectMapper", new ObjectMapper());
         user = new User();
         user.setName("admin");
@@ -429,6 +437,38 @@ class ChatStreamServiceImplTest {
         }
         assertEquals(Arrays.asList("sql_execute"), toolNames);
         assertEquals("RUN_FINISHED", type(events.get(events.size() - 1)));
+    }
+
+    @Test
+    void streamPropagatesE2eScenarioIntoExecutorThreadAndCleansUp() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> seenInExecutor =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        // 断言点在 STREAM_EXECUTOR 工作线程上：X-E2E-Scenario 从 HTTP 线程传播到位
+        when(chatQueryService.parse(any())).thenAnswer(inv -> {
+            seenInExecutor.set(com.tencent.supersonic.common.e2e.E2eScenarioContext.get());
+            return completedParseResp();
+        });
+        when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
+
+        com.tencent.supersonic.common.e2e.E2eScenarioContext.set("ut-scenario");
+        try {
+            org.springframework.web.servlet.mvc.method.annotation.SseEmitter emitter =
+                    service.stream(ChatStreamReq.builder().runId("run-e2e-scenario")
+                            .queryText("各部门访问量").chatId(3).agentId(1).build(), user);
+            long deadline = System.currentTimeMillis() + 10_000;
+            while (seenInExecutor.get() == null && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+            emitter.complete();
+            org.junit.jupiter.api.Assertions.assertEquals("ut-scenario", seenInExecutor.get(),
+                    "X-E2E-Scenario 必须透传到流式工作线程（LLM replay 场景匹配依据）");
+            // 清理发生在工作线程任务 finally（E2eScenarioContext.clear），主线程上下文由本测试自行兜底
+            org.junit.jupiter.api.Assertions.assertEquals("ut-scenario",
+                    com.tencent.supersonic.common.e2e.E2eScenarioContext.get(),
+                    "HTTP 线程上下文在请求生命周期内保持，由过滤器 finally 清理");
+        } finally {
+            com.tencent.supersonic.common.e2e.E2eScenarioContext.clear();
+        }
     }
 
     @Test

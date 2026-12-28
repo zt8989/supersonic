@@ -74,12 +74,14 @@ public class LLMResponseService {
         Map<String, LLMSqlResp> result = new HashMap<>();
         for (Map.Entry<String, LLMSqlResp> entry : sqlRespMap.entrySet()) {
             String key = entry.getKey();
-            if (result.keySet().stream()
-                    .anyMatch(existKey -> SqlValidHelper.equals(existKey, key))) {
-                continue;
-            }
+            // 先校验合法性再判等：非法 SQL 不参与判等（避免判等解析异常中断整个去重），
+            // 由 isValidSQL 过滤并记录日志
             if (!SqlValidHelper.isValidSQL(key)) {
                 log.error("currentRetry:{},sql is not valid:{}", currentRetry, key);
+                continue;
+            }
+            if (result.keySet().stream()
+                    .anyMatch(existKey -> SqlValidHelper.equals(existKey, key))) {
                 continue;
             }
             result.put(key, entry.getValue());
