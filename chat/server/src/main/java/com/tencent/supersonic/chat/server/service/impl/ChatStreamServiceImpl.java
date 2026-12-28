@@ -186,9 +186,10 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         String runId = req.getRunId();
         Long chatId = req.getChatId() == null ? 0L : req.getChatId().longValue();
         // 会话树写入路径（issue #75）：fork 语义（ui-action → system hash 检测 → run:started），
-        // 记录失败只记日志不影响流
+        // 记录失败只记日志不影响流。editedStatement 恒传 null：card-fix2 无 SQL 编辑入口（fix #5），
+        // 服务端永远执行已落库解析，会话树不会出现 correct_sql fork
         sessionTreeRecorder.onRunStart(chatId, req.getAgentId(), runId, req.getQueryId(),
-                req.getParseId(), req.getQueryText(), req.getEditedStatement(),
+                req.getParseId(), req.getQueryText(), null,
                 req.getForwardedProps(), user);
         // RUN_ERROR 是终态：其后不再发 RUN_FINISHED（AG-UI 语义）
         AtomicBoolean errored = new AtomicBoolean(false);
