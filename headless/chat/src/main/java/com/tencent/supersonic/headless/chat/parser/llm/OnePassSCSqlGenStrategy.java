@@ -25,6 +25,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,9 @@ import static com.tencent.supersonic.headless.chat.parser.ParserConfig.PARSER_FO
 public class OnePassSCSqlGenStrategy extends SqlGenStrategy {
 
     private static final Logger keyPipelineLog = LoggerFactory.getLogger("keyPipeline");
+
+    /** exemplar 未就绪（池为空）时的降级 WARN 日志标记，供运维检索与单测断言 */
+    public static final String EXEMPLAR_NOT_READY_MARKER = "exemplar not ready";
 
     public static final String APP_KEY = "S2SQL_PARSER";
 
@@ -116,10 +120,25 @@ public class OnePassSCSqlGenStrategy extends SqlGenStrategy {
                 AiServices.create(SemanticSqlExtractor.class, chatLanguageModel);
 
         Map<Prompt, List<Text2SQLExemplar>> prompt2Exemplar = new HashMap<>();
-        for (List<Text2SQLExemplar> exemplars : exemplarsList) {
-            llmReq.setDynamicExemplars(exemplars);
+        if (exemplarsList.isEmpty()) {
+            // exemplar 池为空（fresh 库向量库尚未灌入 exemplar 的初始化时序）：显式降级为
+            // 无 exemplar 的生成路径（单次推理、跳过 exemplar 注入），绝不因空样本触发
+            // IndexOutOfBoundsException 被上层吞掉而退化到规则解析
+            log.warn(
+                    "{}: few-shot exemplar pool is empty, queryId={} falls back to "
+                            + "no-exemplar semantic sql generation",
+                    EXEMPLAR_NOT_READY_MARKER, llmReq.getQueryId());
+            keyPipelineLog.warn("{}: queryId={} falls back to no-exemplar generation",
+                    EXEMPLAR_NOT_READY_MARKER, llmReq.getQueryId());
+            llmReq.setDynamicExemplars(new ArrayList<>());
             Prompt prompt = generatePrompt(llmReq, llmResp, chatApp);
-            prompt2Exemplar.put(prompt, exemplars);
+            prompt2Exemplar.put(prompt, new ArrayList<>());
+        } else {
+            for (List<Text2SQLExemplar> exemplars : exemplarsList) {
+                llmReq.setDynamicExemplars(exemplars);
+                Prompt prompt = generatePrompt(llmReq, llmResp, chatApp);
+                prompt2Exemplar.put(prompt, exemplars);
+            }
         }
 
         // 3.perform multiple self-consistency inferences parallelly

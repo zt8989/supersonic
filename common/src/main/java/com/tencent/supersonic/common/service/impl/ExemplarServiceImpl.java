@@ -14,6 +14,7 @@ import dev.langchain4j.store.embedding.RetrieveQuery;
 import dev.langchain4j.store.embedding.RetrieveQueryResult;
 import dev.langchain4j.store.embedding.TextSegmentConvert;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.collections4.CollectionUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.annotation.Order;
@@ -64,12 +65,24 @@ public class ExemplarServiceImpl implements ExemplarService, CommandLineRunner {
         return recallExemplars(collection, query, num);
     }
 
+    /**
+     * 召回 exemplar。对空向量集合/未就绪场景（fresh 库初始化时序）的返回契约：一律返回空列表，
+     * 绝不抛异常让上层越界；上层（PromptHelper/OnePassSCSqlGenStrategy）据空列表显式降级为无 exemplar 生成。
+     */
     public List<Text2SQLExemplar> recallExemplars(String collection, String query, int num) {
         List<Text2SQLExemplar> exemplars = Lists.newArrayList();
+        // 契约 1：召回个数非正数时直接返回空列表
+        if (num <= 0) {
+            return exemplars;
+        }
         RetrieveQuery retrieveQuery =
                 RetrieveQuery.builder().queryTextsList(Lists.newArrayList(query)).build();
         List<RetrieveQueryResult> results =
                 embeddingService.retrieveQuery(collection, retrieveQuery, num);
+        // 契约 2：向量集合为空/尚未灌入数据时，召回结果可能为 null 或空，返回空列表
+        if (CollectionUtils.isEmpty(results)) {
+            return exemplars;
+        }
         results.forEach(ret -> {
             ret.getRetrieval().forEach(r -> {
                 Text2SQLExemplar tmp = // 传递相似度，可以作为样本筛选的依据
