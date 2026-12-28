@@ -1,12 +1,14 @@
 diff --git a/dist/icon-font/index.js b/dist/icon-font/index.js
-index 431d342919bb1b3c098fcc7d01376020eb0cff92..66374cd1748c297447ac99c24f7f4d5e6c43a9e6 100644
+index 431d342919bb1b3c098fcc7d01376020eb0cff92..65076f5148ac5a7977d2cbad3a9ec725c55dbd86 100644
 --- a/dist/icon-font/index.js
 +++ b/dist/icon-font/index.js
-@@ -1,8 +1,9 @@
+@@ -1,8 +1,11 @@
  import { createFromIconfontCN } from '@ant-design/icons';
  import React from 'react';
  import { jsx as _jsx } from "react/jsx-runtime";
-+var DEFAULT_ICONFONT_SCRIPT_URLS = ['/webapp/icons/iconfont/font_3201979_ngs9la147e.js'];
++var DEFAULT_ICONFONT_SCRIPT_URLS = process.env.ICONFONT_MODE === 'online'
++  ? ['//at.alicdn.com/t/c/font_3201979_ngs9la147e.js']
++  : ['/webapp/icons/iconfont/font_3201979_ngs9la147e.js'];
  var defaultIconFontCreator = createFromIconfontCN({
 -  scriptUrl: ['//at.alicdn.com/t/c/font_3201979_ngs9la147e.js']
 +  scriptUrl: DEFAULT_ICONFONT_SCRIPT_URLS

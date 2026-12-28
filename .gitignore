@@ -35,3 +35,6 @@ scripts/e2e/package-lock.json
 # podman 环境本地产物（JWT/env 属实例配置，不入库）
 scripts/e2e/fixtures/podman/compose.env
 scripts/e2e/fixtures/podman/*.log
+
+# webapp 离线化交付样本目录（worker 本地产物，不属仓库源码；构建见 webapp/ICONFONT_MODE.md）
+/webapp-dist-out/
