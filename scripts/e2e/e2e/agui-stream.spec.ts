@@ -104,8 +104,9 @@ async function runStream(
   return { status: resp.status, events };
 }
 
-test.describe.configure({ mode: "serial" });
-
+// 复审 §5-4 串行组拆分：serial 只包浏览器用例（Round C 实测 agui-stream 组整组重跑冗余 ≈90s）。
+// HTTP 级用例相互独立（各自 loginToken），不进 serial——失败重试只重跑本条；
+// 浏览器用例共用 page 且按序走查，单独进 serial 组。
 let token: string;
 
 test.beforeAll(async () => {
@@ -318,143 +319,146 @@ test("HTTP：runId 幂等（重复 runId 落 RUN_ERROR）", async () => {
 
 let page: Page;
 
-test.beforeAll(async ({ browser }) => {
-  page = await browser.newPage();
-});
-
-test("浏览器：v3 workflow 三节点布局（意图解析/SQL生成/数据查询）逐节点渲染可切换", async ({}, testInfo) => {
-  const streamCalls: string[] = [];
-  const restCalls: string[] = [];
-  page.on("request", (request) => {
-    const url = request.url();
-    if (url.includes("/chat/query/stream") && request.method() === "POST") {
-      streamCalls.push(url);
-    }
-    if (
-      /\/chat\/query\/(parse|execute|queryData)(\?|$)/.test(url) &&
-      request.method() === "POST"
-    ) {
-      restCalls.push(url);
-    }
+test.describe.serial("浏览器走查（共用 page，串行）", () => {
+  test.beforeAll(async ({ browser }) => {
+    page = await browser.newPage();
   });
 
-  await openChatPage(page, AGENT_ID);
-  await startNewConversation(page);
-  const input = chatInput(page);
-  await input.fill(QUESTION);
-  await input.press("Enter");
-
-  // 答案卡出现（execute 结果渲染）
-  await expect(visible(page.getByText(/^数据查询/)).first()).toBeVisible({
-    timeout: 90_000,
-  });
-
-  // 意图解析节点：召回信息 Tab 可见（命中指标/维度；历史消息也有同名 Tab，取第一个）
-  await expect(page.getByRole("tab", { name: "召回信息" }).first()).toBeVisible({ timeout: 60_000 });
-  // 默认图表视图：ECharts 实例容器渲染（_echarts_instance_ 挂在容器 div 上）
-  await expect(
-    page.locator("[_echarts_instance_]").first()
-  ).toBeVisible({ timeout: 60_000 });
-  // Switch 在数据查询节点标题行右侧（原型 v6 对齐），默认图表视图：无表格
-  const switchLocator = page.locator(".a2ui-result-view-switch:visible").last();
-  await expect(switchLocator).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator(".a2ui-result-view .ant-table-tbody tr").first()).toHaveCount(0);
-
-  // 图表类型下拉在图表视图右上角：折线图 → 柱状图 → 饼图实时切换（echarts 重建）
-  const chartTypeSelect = page.locator(".a2ui-result-view-charttype:visible").last();
-  await expect(chartTypeSelect).toBeVisible({ timeout: 60_000 });
-  // 消息列表可能存在隐藏的历史副本节点：只取可见的那一份（live 卡片）作为断言范围
-  const answerItem = page.locator(".ss-chat-item:has(.a2ui-result-view-charttype):visible").last();
-  await chartTypeSelect.click();
-  await page.getByRole("option", { name: "折线图" }).last().click();
-  await expect(answerItem.locator(".ss-chat-metric-trend-flow-trend-chart")).toBeVisible({ timeout: 60_000 });
-  await expect(answerItem.locator(".ss-chat-bar-chart")).toHaveCount(0);
-  await chartTypeSelect.click();
-  await page.getByRole("option", { name: "柱状图" }).last().click();
-  await expect(answerItem.locator(".ss-chat-bar-chart")).toBeVisible({ timeout: 60_000 });
-  await expect(answerItem.locator(".ss-chat-metric-trend-flow-trend-chart")).toHaveCount(0);
-  await chartTypeSelect.click();
-  await page.getByRole("option", { name: "饼图" }).last().click();
-  await expect(answerItem.locator(".ss-chat-pie")).toBeVisible({ timeout: 60_000 });
-  await expect(answerItem.locator(".ss-chat-bar-chart")).toHaveCount(0);
-
-  // 图表/数据 Switch 二选一：切到「表格」后表格渲染、图表消失
-  await switchLocator.click();
-  await expect(page.locator(".a2ui-result-view .ant-table-tbody tr").first()).toBeVisible({
-    timeout: 60_000,
-  });
-  await expect(answerItem.locator(".a2ui-result-view-chart")).toHaveCount(0);
-  await expect(answerItem.locator("[_echarts_instance_]")).toHaveCount(0);
-
-  // SQL 生成节点默认折叠：展开后五个 SQL Tab 齐全
-  await page.locator(".a2ui-workflow-node-toggle:visible").last().click();
-  for (const title of ["Schema映射", "Few-shot示例", "LLM解析S2SQL", "修正S2SQL", "最终执行SQL"]) {
-    await expect(page.getByRole("tab", { name: title }).first()).toBeVisible({ timeout: 60_000 });
-  }
-
-  // 切到「最终执行SQL」Tab：SQL 内容渲染
-  const sqlTab = page.getByRole("tab", { name: "最终执行SQL" }).last();
-  await sqlTab.click();
-  await expect(page.locator(".a2ui-sql-view-code, .a2ui-sql-view-editable").last())
-    .toBeVisible({ timeout: 60_000 });
-  await expect(
-    page.locator(".a2ui-sql-view-code, .a2ui-sql-view-editable").last()
-  ).toContainText(/SELECT/i, { timeout: 30_000 });
-
-  // 前端只走 AG-UI 流，SQL 不经过前端（无 REST parse/execute/queryData 同步请求）
-  expect(streamCalls.length).toBeGreaterThanOrEqual(1);
-  expect(restCalls).toHaveLength(0);
-
-  await screenshot(testInfo, page, "agui-answer-card.png");
-});
-
-test("浏览器：单值结果只渲染指标卡（无图表/表格 Switch，不出 ECharts）", async ({}, testInfo) => {
-  await openChatPage(page, AGENT_ID);
-  await startNewConversation(page);
-  const input = chatInput(page);
-  await input.fill("超音数总数是多少");
-  await input.press("Enter");
-
-  // 数据查询节点出现：只渲染指标卡
-  await expect(visible(page.getByText(/^数据查询/)).first()).toBeVisible({ timeout: 90_000 });
-  await expect(page.locator(".a2ui-metric-card")).toBeVisible({ timeout: 60_000 });
-  // 无图表/表格 Switch、无 ECharts（范围限定到含指标卡的这条消息，历史消息不受影响）
-  const metricItem = page.locator(".ss-chat-item:has(.a2ui-metric-card):visible").last();
-  await expect(metricItem.locator(".a2ui-result-view-switch")).toHaveCount(0);
-  await expect(metricItem.locator("[_echarts_instance_]")).toHaveCount(0);
-
-  await screenshot(testInfo, page, "agui-single-value-metric.png");
-});
-
-test("浏览器：三节点按序逐个出现（意图解析 → SQL生成 → 数据查询）", async ({}, testInfo) => {
-  await openChatPage(page, AGENT_ID);
-  await startNewConversation(page);
-  const input = chatInput(page);
-  // Node 侧 40ms 轮询 DOM，记录节点标题首次出现时间（逐节点出现，不做假动画）
-  const seen: Record<string, number> = {};
-  const askPromise = (async () => {
-    await input.fill("各公司名称的探测金额是多少");
-    await input.press("Enter");
-  })();
-  const t0 = Date.now();
-  askPromise.catch(() => {});
-  while (Date.now() - t0 < 120_000 && !seen["数据查询"]) {
-    const text = await page.evaluate(() => document.body?.innerText || "");
-    for (const name of ["意图解析", "SQL生成", "数据查询"]) {
-      if (!seen[name] && text.includes(name)) {
-        seen[name] = Date.now() - t0;
+  test("浏览器：v3 workflow 三节点布局（意图解析/SQL生成/数据查询）逐节点渲染可切换", async ({}, testInfo) => {
+    const streamCalls: string[] = [];
+    const restCalls: string[] = [];
+    page.on("request", (request) => {
+      const url = request.url();
+      if (url.includes("/chat/query/stream") && request.method() === "POST") {
+        streamCalls.push(url);
       }
-    }
-    await page.waitForTimeout(15);
-  }
-  await expect(visible(page.getByText(/^数据查询/)).first()).toBeVisible({ timeout: 60_000 });
-  // 三个节点全部出现，且严格按序：意图解析 → SQL生成 → 数据查询
-  expect(seen["意图解析"]).toBeDefined();
-  expect(seen["SQL生成"]).toBeDefined();
-  expect(seen["数据查询"]).toBeDefined();
-  expect(seen["意图解析"], `首见耗时：${JSON.stringify(seen)}`).toBeLessThan(seen["SQL生成"]!);
-  // SQL 生成节点与服务端自动执行的数据查询骨架几乎同时出现（execute 紧随解析），允许同一轮询拍到
-  expect(seen["SQL生成"], `首见耗时：${JSON.stringify(seen)}`).toBeLessThanOrEqual(seen["数据查询"]!);
+      if (
+        /\/chat\/query\/(parse|execute|queryData)(\?|$)/.test(url) &&
+        request.method() === "POST"
+      ) {
+        restCalls.push(url);
+      }
+    });
 
-  await screenshot(testInfo, page, "agui-node-order.png");
+    await openChatPage(page, AGENT_ID);
+    await startNewConversation(page);
+    const input = chatInput(page);
+    await input.fill(QUESTION);
+    await input.press("Enter");
+
+    // 答案卡出现（execute 结果渲染）
+    await expect(visible(page.getByText(/^数据查询/)).first()).toBeVisible({
+      timeout: 90_000,
+    });
+
+    // 意图解析节点：召回信息 Tab 可见（命中指标/维度；历史消息也有同名 Tab，取第一个）
+    await expect(page.getByRole("tab", { name: "召回信息" }).first()).toBeVisible({ timeout: 60_000 });
+    // 默认图表视图：ECharts 实例容器渲染（_echarts_instance_ 挂在容器 div 上）
+    await expect(
+      page.locator("[_echarts_instance_]").first()
+    ).toBeVisible({ timeout: 60_000 });
+    // Switch 在数据查询节点标题行右侧（原型 v6 对齐），默认图表视图：无表格
+    const switchLocator = page.locator(".a2ui-result-view-switch:visible").last();
+    await expect(switchLocator).toBeVisible({ timeout: 60_000 });
+    await expect(page.locator(".a2ui-result-view .ant-table-tbody tr").first()).toHaveCount(0);
+
+    // 图表类型下拉在图表视图右上角：折线图 → 柱状图 → 饼图实时切换（echarts 重建）
+    const chartTypeSelect = page.locator(".a2ui-result-view-charttype:visible").last();
+    await expect(chartTypeSelect).toBeVisible({ timeout: 60_000 });
+    // 消息列表可能存在隐藏的历史副本节点：只取可见的那一份（live 卡片）作为断言范围
+    const answerItem = page.locator(".ss-chat-item:has(.a2ui-result-view-charttype):visible").last();
+    await chartTypeSelect.click();
+    await page.getByRole("option", { name: "折线图" }).last().click();
+    await expect(answerItem.locator(".ss-chat-metric-trend-flow-trend-chart")).toBeVisible({ timeout: 60_000 });
+    await expect(answerItem.locator(".ss-chat-bar-chart")).toHaveCount(0);
+    await chartTypeSelect.click();
+    await page.getByRole("option", { name: "柱状图" }).last().click();
+    await expect(answerItem.locator(".ss-chat-bar-chart")).toBeVisible({ timeout: 60_000 });
+    await expect(answerItem.locator(".ss-chat-metric-trend-flow-trend-chart")).toHaveCount(0);
+    await chartTypeSelect.click();
+    await page.getByRole("option", { name: "饼图" }).last().click();
+    await expect(answerItem.locator(".ss-chat-pie")).toBeVisible({ timeout: 60_000 });
+    await expect(answerItem.locator(".ss-chat-bar-chart")).toHaveCount(0);
+
+    // 图表/数据 Switch 二选一：切到「表格」后表格渲染、图表消失
+    await switchLocator.click();
+    await expect(page.locator(".a2ui-result-view .ant-table-tbody tr").first()).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(answerItem.locator(".a2ui-result-view-chart")).toHaveCount(0);
+    await expect(answerItem.locator("[_echarts_instance_]")).toHaveCount(0);
+
+    // SQL 生成节点默认折叠：展开后五个 SQL Tab 齐全
+    await page.locator(".a2ui-workflow-node-toggle:visible").last().click();
+    for (const title of ["Schema映射", "Few-shot示例", "LLM解析S2SQL", "修正S2SQL", "最终执行SQL"]) {
+      await expect(page.getByRole("tab", { name: title }).first()).toBeVisible({ timeout: 60_000 });
+    }
+
+    // 切到「最终执行SQL」Tab：SQL 内容渲染
+    const sqlTab = page.getByRole("tab", { name: "最终执行SQL" }).last();
+    await sqlTab.click();
+    await expect(page.locator(".a2ui-sql-view-code, .a2ui-sql-view-editable").last())
+      .toBeVisible({ timeout: 60_000 });
+    await expect(
+      page.locator(".a2ui-sql-view-code, .a2ui-sql-view-editable").last()
+    ).toContainText(/SELECT/i, { timeout: 30_000 });
+
+    // 前端只走 AG-UI 流，SQL 不经过前端（无 REST parse/execute/queryData 同步请求）
+    expect(streamCalls.length).toBeGreaterThanOrEqual(1);
+    expect(restCalls).toHaveLength(0);
+
+    await screenshot(testInfo, page, "agui-answer-card.png");
+  });
+
+  test("浏览器：单值结果只渲染指标卡（无图表/表格 Switch，不出 ECharts）", async ({}, testInfo) => {
+    await openChatPage(page, AGENT_ID);
+    await startNewConversation(page);
+    const input = chatInput(page);
+    await input.fill("超音数总数是多少");
+    await input.press("Enter");
+
+    // 数据查询节点出现：只渲染指标卡
+    await expect(visible(page.getByText(/^数据查询/)).first()).toBeVisible({ timeout: 90_000 });
+    await expect(page.locator(".a2ui-metric-card")).toBeVisible({ timeout: 60_000 });
+    // 无图表/表格 Switch、无 ECharts（范围限定到含指标卡的这条消息，历史消息不受影响）
+    const metricItem = page.locator(".ss-chat-item:has(.a2ui-metric-card):visible").last();
+    await expect(metricItem.locator(".a2ui-result-view-switch")).toHaveCount(0);
+    await expect(metricItem.locator("[_echarts_instance_]")).toHaveCount(0);
+
+    await screenshot(testInfo, page, "agui-single-value-metric.png");
+  });
+
+  test("浏览器：三节点按序逐个出现（意图解析 → SQL生成 → 数据查询）", async ({}, testInfo) => {
+    await openChatPage(page, AGENT_ID);
+    await startNewConversation(page);
+    const input = chatInput(page);
+    // Node 侧 40ms 轮询 DOM，记录节点标题首次出现时间（逐节点出现，不做假动画）
+    const seen: Record<string, number> = {};
+    const askPromise = (async () => {
+      await input.fill("各公司名称的探测金额是多少");
+      await input.press("Enter");
+    })();
+    const t0 = Date.now();
+    askPromise.catch(() => {});
+    while (Date.now() - t0 < 120_000 && !seen["数据查询"]) {
+      const text = await page.evaluate(() => document.body?.innerText || "");
+      for (const name of ["意图解析", "SQL生成", "数据查询"]) {
+        if (!seen[name] && text.includes(name)) {
+          seen[name] = Date.now() - t0;
+        }
+      }
+      await page.waitForTimeout(15);
+    }
+    await expect(visible(page.getByText(/^数据查询/)).first()).toBeVisible({ timeout: 60_000 });
+    // 三个节点全部出现，且严格按序：意图解析 → SQL生成 → 数据查询
+    expect(seen["意图解析"]).toBeDefined();
+    expect(seen["SQL生成"]).toBeDefined();
+    expect(seen["数据查询"]).toBeDefined();
+    expect(seen["意图解析"], `首见耗时：${JSON.stringify(seen)}`).toBeLessThan(seen["SQL生成"]!);
+    // SQL 生成节点与服务端自动执行的数据查询骨架几乎同时出现（execute 紧随解析），允许同一轮询拍到
+    expect(seen["SQL生成"], `首见耗时：${JSON.stringify(seen)}`).toBeLessThanOrEqual(seen["数据查询"]!);
+
+    await screenshot(testInfo, page, "agui-node-order.png");
+  });
+
 });
