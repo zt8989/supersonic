@@ -87,22 +87,29 @@ java -jar ... --s2.e2e.llm.mode=replay --s2.e2e.llm.fixtures-dir=/path/to/fixtur
 但 OnePassSCSqlGenStrategy 的 prompt 含 Schema/SideInfo/动态 exemplar，语义层或夹具一旦变化指纹即漂移，
 验收侧应优先按用例补录 `X-E2E-Scenario` 场景金样（见 §3）。
 
-## 5. 未覆盖场景清单（留给验收侧 record 一轮补齐）
+## 5. 调用点覆盖进度（Round C 复盘缺口 #3 后：8/9 已接入 mock+金样或确认无需 chat-LLM 金样）
 
-以下 LLM 调用点在既有验收产物中没有录到请求/响应对，replay 模式下会按铁律快速失败，
-验收部署 record 跑一轮即可补齐（调用点 → 触发条件）：
-
-| 调用点 | 触发条件 | 备注 |
+| 调用点 | 触发条件 | 覆盖状态（缺口 #3 后） |
 | --- | --- | --- |
-| `PlainTextExecutor`（闲聊直答） | 助理启用 PlainText 且问题不走 BI 解析 | thinking-levels 里的 "Hi there" 属此类 |
-| `DataInterpretProcessor`（数据解读流式） | 助理开启数据解读 | 流式分片金样（streamChunks）重点补录 |
-| `ErrorMsgRewriteProcessor`（错误话术改写） | 助理开启错误改写 | 失败路径才触发 |
-| `EmbeddingMatchStrategy` LLM 增强（`s2.mapper.embedding.use-llm-enhance`） | 映射歧义时 | demo 夹具下不一定触发 |
-| `LLMSqlCorrector` / `LLMPhysicalSqlCorrector` | 语义修正器启用 LLM 变体 | 当前夹具未启用 |
-| `NL2SQLParser` 多轮 QueryRewrite | `s2.parser.multi-turn.enable=true` | 当前默认关闭 |
-| `MemoryReviewTask`（后台 60s 定时） | 实例有记忆待审 | replay 部署建议同时停用定时或接受其快速失败日志 |
-| `LLMSemanticModeller` / `AliasGenerateHelper` | 管理端建模/别名生成 | e2e 验收不含管理端建模则无需补录 |
-| thinking-levels 系列透传断言 | 依赖请求体 `reasoning_effort` | replay 金样不含该透传断言所需 mock，需评估改造或保持该组用例走独立 mock |
+| `PlainTextExecutor`（闲聊直答） | 助理启用 PlainText 且问题不走 BI 解析 | ✅ 已覆盖：`rec-unscoped.json`（"Hi there" 指纹金样）+ mock 原样回显 |
+| `DataInterpretProcessor`（数据解读流式） | 助理开启数据解读 | ✅ 已覆盖（缺口 #3）：`rec-data-interpret.json`（场景 key `rec-data-interpret`）+ mock `answer_call_site` 分流 + `ChatLlmCallSiteGoldenTest`（prompt 全文/指纹/契约/replay 端到端）；流式分片形态（streamChunks）待 record 轮补采 |
+| `ErrorMsgRewriteProcessor`（错误话术改写） | 助理开启错误改写，解析失败且非 LLM_CALL_FAILED | ✅ 已覆盖（缺口 #3）：`rec-error-msg-rewrite.json` + mock 分流 + 同上单测 |
+| `EmbeddingMatchStrategy` LLM 增强（`s2.mapper.embedding.use-llm-enhance`） | 映射歧义时 | ⚠️ 默认关闭（当前夹具不触发）；开启时 mock 原样回显 → mapper filter 拿到非数组响应快速失败（不挂起主链路）；确定性回放需 record 补样 |
+| `LLMSqlCorrector` / `LLMPhysicalSqlCorrector` | 语义修正器启用 LLM 变体（S2SQL_CORRECTOR/PHYSICAL_SQL_CORRECTOR + text2SQLType.enableLLM） | ✅ 已覆盖（缺口 #3）：`rec-llm-sql-corrector.json` / `rec-llm-physical-sql-corrector.json` + mock opinion JSON 分流 + `CorrectorLlmCallSiteGoldenTest` |
+| `NL2SQLParser` 多轮 QueryRewrite | `s2.parser.multi-turn.enable=true` | ⚠️ 默认关闭；开启时 mock 原样回显 = 恒等改写（确定性），无额外金样需求 |
+| `MemoryReviewTask`（后台 60s 定时） | 实例有记忆待审且 MEMORY_REVIEW 启用 | ✅ 已覆盖（缺口 #3）：`rec-memory-review.json`（无场景 key，指纹兑底命中）+ mock 分流（OUTPUT_PATTERN 合规应答）+ 同上单测（含 replay 场景命中/缺失快败） |
+| `LLMSemanticModeller` / `AliasGenerateHelper` | 管理端建模/别名生成 | ➖ 不在 e2e 验收范围（e2e 不含管理端建模），无需补录 |
+| thinking-levels 系列透传断言 | 请求体 `reasoning_effort` 透传 | ✅ 已覆盖（缺口 #1）：E2E 艺人信息数据集夹具 + 确定性绑定（thinking-levels.spec 按名称发现）+ openai_mock 随仓库 + golden/llm-golden.json 艺人问法精样 |
+
+补充：`QueryRecommendProcessor` / `MetricRecommendProcessor`（owner 缺口清单提及）经代码核验
+为 **embedding 相似度路径**（ExemplarService.recallExemplars / MetaEmbeddingService.retrieveQuery），
+不经 ModelProvider chat 模型边界，不属于 chat-LLM 金样机制拦截范围；其确定性由夹具 embedding
+store（固定问法/指标向量）保证，无需指纹金样。
+
+金样种子再生成：`python3 scripts/e2e/fixtures/synth_call_site_goldens.py`（--check 仅校验）；
+mock 行为离线自检：`npm run mock:selftest`（20 项断言：golden 回放/多候选轮替/关键词兑底/
+§5 分流形状/分支优先级）。运行变量与代表值不一致时指纹兑底不命中，验收侧以 record 模式
+跑一轮即可按真实 prompt 覆盖校准（金样文件与指纹自一致性由上述单测钉住）。
 
 ## 6. 单测与守护
 

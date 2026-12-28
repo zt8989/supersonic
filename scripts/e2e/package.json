@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit",
     "preflight:container-build": "node preflight-container-build.mjs",
     "golden:validate": "node validate-golden-manifest.mjs",
+    "mock:selftest": "python3 fixtures/mock_selftest.py || python fixtures/mock_selftest.py",
+    "golden:synth": "python3 fixtures/synth_call_site_goldens.py || python fixtures/synth_call_site_goldens.py",
     "verify:parallel": "node run-verify-parallel.mjs",
     "manifest": "node run-manifest.mjs",
     "install-browser": "playwright install chromium"
