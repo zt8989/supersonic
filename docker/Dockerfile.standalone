@@ -14,8 +14,9 @@
 #   --build-arg APT_MIRROR=…            debian 源替换（默认空=官方 deb.debian.org）
 #
 # 分层缓存策略（源码不变时绝不重拉依赖、绝不重新编译）：
-#   fe-deps        只 COPY package.json + pnpm-lock.yaml + pnpm-workspace.yaml + webapp/patches/
-#                  + 各包 package.json，`pnpm install --frozen-lockfile`；前端源码变更不失效依赖层。
+#   fe-deps        只 COPY package.json + pnpm-lock.yaml + pnpm-workspace.yaml + patches/（源自
+#                  webapp/patches/，目标相对 WORKDIR）+ 各包 package.json，`pnpm install --frozen-lockfile`；
+#                  前端源码变更不失效依赖层。
 #   fe-build       COPY 前端源码 → umi 构建（只重建该层）。
 #   be-deps        只 COPY 所有 pom.xml → `mvn dependency:go-offline + resolve-plugins`；
 #                  后端源码变更不失效依赖层。
@@ -68,9 +69,10 @@ WORKDIR /build/webapp
 FROM fe-base AS fe-deps
 # 只拷贝清单文件 + pnpm patch 补丁：前端源码变更不会使本层缓存失效，绝不重新拉依赖。
 # patches/ 必须在本层就位：package.json 的 patchedDependencies 在 install 时即时生效，
-# 缺了它 9080 镜像构建会在 pnpm install 处直接失败。
+# 缺了它 9080 镜像构建会在 pnpm install 处直接失败。目标路径是相对 WORKDIR /build/webapp
+# 的 patches/（package.json 同级），不能带 webapp/ 前缀。
 COPY webapp/package.json webapp/pnpm-lock.yaml webapp/pnpm-workspace.yaml ./
-COPY webapp/patches/ webapp/patches/
+COPY webapp/patches/ patches/
 COPY webapp/packages/chat-sdk/package.json packages/chat-sdk/package.json
 COPY webapp/packages/supersonic-fe/package.json packages/supersonic-fe/package.json
 # strict-store-pkg-content-check=false：path-to-regexp@1.8.0 的 npmmirror tarball 实际内容是
