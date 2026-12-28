@@ -53,6 +53,17 @@ if (!Number.isFinite(q1MinCount)) {
   throw new Error(`[E2E] E2E_Q1_MIN_COUNT 必须是数字，当前值：${process.env.E2E_Q1_MIN_COUNT}`);
 }
 
+// mock 事件条件等待参数（thinking 透传等用例）：超时上限与轮询间隔均可按环境调；
+// 轮询间隔硬上限 5s（Round C 复盘 item 5 口径），超时必须报因而不得静默空等
+const mockEventTimeoutMs = Number(optionalEnv("E2E_MOCK_EVENT_TIMEOUT_MS") ?? 120_000);
+const mockPollIntervalMs = Number(optionalEnv("E2E_MOCK_POLL_INTERVAL_MS") ?? 2_000);
+if (!Number.isFinite(mockEventTimeoutMs) || mockEventTimeoutMs <= 0) {
+  throw new Error(`[E2E] E2E_MOCK_EVENT_TIMEOUT_MS 必须是正数，当前值：${process.env.E2E_MOCK_EVENT_TIMEOUT_MS}`);
+}
+if (!Number.isFinite(mockPollIntervalMs) || mockPollIntervalMs <= 0) {
+  throw new Error(`[E2E] E2E_MOCK_POLL_INTERVAL_MS 必须是正数，当前值：${process.env.E2E_MOCK_POLL_INTERVAL_MS}`);
+}
+
 export const env = {
   /** 实例地址，去掉末尾斜杠。 */
   baseUrl: requireEnv("E2E_BASE_URL").replace(/\/+$/, ""),
@@ -85,6 +96,10 @@ export const env = {
    *  golden-replay.spec.ts 逐字段校验；缺省随仓库 fixtures/golden/llm-golden.json）。 */
   goldenFile: optionalEnv("E2E_LLM_GOLDEN_FILE")
     ?? resolve(PROJECT_DIR, "fixtures", "golden", "llm-golden.json"),
+  /** mock 事件条件等待超时上限（毫秒；事件到达即返回，仅超时时报因）。默认 120s。 */
+  mockEventTimeoutMs,
+  /** mock 事件轮询间隔（毫秒，硬上限 5s）。默认 2s。 */
+  mockPollIntervalMs: Math.min(mockPollIntervalMs, 5_000),
 };
 
 /** 登录态文件：setup 项目写入，chromium 项目读取。含 token，已 gitignore。 */

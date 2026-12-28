@@ -21,7 +21,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { CHAT_PATH, chatInput, visible } from "./support/chatbi";
-import { STORAGE_STATE_PATH } from "./support/env";
+import { env, STORAGE_STATE_PATH } from "./support/env";
 import {
   MOCK_BASE_URL,
   api,
@@ -31,8 +31,8 @@ import {
   markMockLog,
   openDropdown,
   pickOptions,
-  readEffortsAfter,
   selectedValues,
+  waitForEffortEvents,
 } from "./support/thinking";
 
 const FIXED_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -292,7 +292,8 @@ test.describe.serial("思考强度 E2E", () => {
   });
 
   test("对话透传：xhigh → reasoning_effort=xhigh", async ({ browser }) => {
-    test.setTimeout(600_000);
+    // 外层超时 = 页面就绪等待 + mock 事件条件等待上限 + 余量（不再写死 600s）
+    test.setTimeout(300_000 + env.mockEventTimeoutMs);
     const context = await browser.newContext({ storageState: STORAGE_STATE_PATH });
     page = await context.newPage();
     await page.goto("/webapp/");
@@ -307,17 +308,15 @@ test.describe.serial("思考强度 E2E", () => {
     await screenshot("10-chat-xhigh.png");
 
     // 解析链路在 mock 返回非法 S2SQL 后仍会走后续处理器（可能远超 HTTP 等待窗口），
-    // 断言口径用 mock 请求日志：标记之后出现本模型的请求即视为透传已发生
-    await expect
-      .poll(() => readEffortsAfter(tag, modelName), { timeout: 300_000, intervals: [2_000] })
-      .not.toEqual([]);
-    for (const effort of await readEffortsAfter(tag, modelName)) {
+    // 断言口径用 mock 请求日志：条件等待标记之后出现本模型的请求（事件到达即返回，
+    // 不再 300s 空轮询；超时报因：哪个事件没来、日志在哪，见 support/thinking.ts）
+    for (const effort of await waitForEffortEvents(tag, modelName)) {
       expect(effort).toBe(level);
     }
   });
 
   test("对话透传：off → 请求不携带 reasoning_effort", async ({ browser }) => {
-    test.setTimeout(600_000);
+    test.setTimeout(300_000 + env.mockEventTimeoutMs);
     const context = await browser.newContext({ storageState: STORAGE_STATE_PATH });
     page = await context.newPage();
 
@@ -340,16 +339,13 @@ test.describe.serial("思考强度 E2E", () => {
     await input.press("Enter");
     await screenshot("11-chat-off.png");
 
-    await expect
-      .poll(() => readEffortsAfter(tag, modelName), { timeout: 300_000, intervals: [2_000] })
-      .not.toEqual([]);
-    for (const effort of await readEffortsAfter(tag, modelName)) {
+    for (const effort of await waitForEffortEvents(tag, modelName)) {
       expect(effort, "off 档不应携带 reasoning_effort").toBe("<absent>");
     }
   });
 
   test("对话透传：max → reasoning_effort=max", async ({ browser }) => {
-    test.setTimeout(600_000);
+    test.setTimeout(300_000 + env.mockEventTimeoutMs);
     const context = await browser.newContext({ storageState: STORAGE_STATE_PATH });
     page = await context.newPage();
 
@@ -371,10 +367,7 @@ test.describe.serial("思考强度 E2E", () => {
     await input.press("Enter");
     await screenshot("12-chat-max.png");
 
-    await expect
-      .poll(() => readEffortsAfter(tag, modelName), { timeout: 300_000, intervals: [2_000] })
-      .not.toEqual([]);
-    for (const effort of await readEffortsAfter(tag, modelName)) {
+    for (const effort of await waitForEffortEvents(tag, modelName)) {
       expect(effort).toBe("max");
     }
   });

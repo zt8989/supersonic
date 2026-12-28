@@ -158,6 +158,64 @@ export async function expectToast(page: Page, text: string): Promise<void> {
   ).toBeVisible({ timeout: 15_000 });
 }
 
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** mock 日志中是否已有某 CASE 标记（超时归因用）。 */
+export async function mockLogHasTag(tag: string): Promise<boolean> {
+  const text = await readFile(MOCK_LOG, "utf8");
+  return text.includes(`== CASE ${tag} `);
+}
+
+/** 读取 mock 日志尾部（超时归因用）。 */
+export async function readMockLogTail(maxLines = 40): Promise<string> {
+  const text = await readFile(MOCK_LOG, "utf8");
+  const lines = text.split("\n");
+  return lines.slice(Math.max(0, lines.length - maxLines)).join("\n");
+}
+
+/**
+ * 条件等待：mock 日志里 CASE 标记之后出现指定模型的 reasoning_effort 事件即返回
+ * （事件到达即返回，不空等；Round C 复盘 item 2：替换 300s×2 空轮询，占套件 59%）。
+ *
+ * 超时必须透传归因，不得静默空等：抛错时给出——哪个事件没来（标记 + 模型名）、
+ * mock 日志在哪（路径 + 标记是否已写入）、日志尾部，以及三条排查指向。
+ */
+export async function waitForEffortEvents(
+  tag: string,
+  modelName: string,
+  opts?: { timeoutMs?: number; intervalMs?: number },
+): Promise<string[]> {
+  const timeoutMs = opts?.timeoutMs ?? env.mockEventTimeoutMs;
+  const intervalMs = Math.min(opts?.intervalMs ?? env.mockPollIntervalMs, 5_000);
+  const deadline = Date.now() + timeoutMs;
+  let efforts: string[] = [];
+  let firstReadError: unknown;
+  while (Date.now() < deadline) {
+    try {
+      efforts = await readEffortsAfter(tag, modelName);
+      if (efforts.length > 0) {
+        return efforts;
+      }
+    } catch (err) {
+      // 日志尚未创建/标记尚未写入：继续轮询，超时归因时带上首次读取异常
+      firstReadError ??= err;
+    }
+    await sleep(intervalMs);
+  }
+  const hasTag = await mockLogHasTag(tag).catch(() => false);
+  const tail = await readMockLogTail().catch(() => "<日志不可读>");
+  throw new Error(
+    `[透传归因] 等待 reasoning_effort 事件超时（上限 ${timeoutMs}ms，轮询 ${intervalMs}ms）\n` +
+      `- 未到事件：CASE 标记 "${tag}" 之后一直没出现模型 "${modelName}" 的请求\n` +
+      `- mock 请求日志：${MOCK_LOG}${hasTag ? "（CASE 标记已写入）" : "（CASE 标记不存在——markMockLog 未生效或写入的是别的日志文件）"}\n` +
+      `- 日志尾部（最近 40 行）：\n${tail}\n` +
+      `- 排查指向：① 实例是否真的发起 LLM 调用（看实例侧日志：解析链路是否走到 chat model 调用）；` +
+      `② E2E_THINK_MOCK_BASE_URL 指向的 mock/代理进程是否存活、实例容器能否可达该地址；` +
+      `③ 助理绑定的 chatModelId 是否为本用例模型（用例模型被删/改名后落库指针悬空）\n` +
+      (firstReadError ? `- 首次读取日志异常：${String(firstReadError)}` : ""),
+  );
+}
+
 /** 反复开合下拉直到选项与期望一致（联动渲染有一拍延迟），返回最终下拉；失败时抛出最后一次读取。 */
 export async function expectDropdownTitles(
   page: Page,
