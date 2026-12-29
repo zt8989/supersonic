@@ -59,3 +59,24 @@ CREATE TABLE IF NOT EXISTS s2_chat_tree (
 -- 该轮 parse.state=FAILED。加宽为 text 与 s2_chat_query.query_text（text）一致；
 -- 加宽只增不减，历史数据不受影响；重复执行安全（PG varchar→text 加宽幂等）。
 ALTER TABLE s2_chat_parse ALTER COLUMN query_text TYPE text;
+
+--20261229 扩面审计（长文本承载列统一加宽，与上文 query_text 同根因）
+-- 多轮改写 / LLM 长输出的长文本除 query_text 外还会写入以下列（e2e 实测 714 字符改写文本
+-- 写 s2_chat_memory.question varchar(655) 触发 value too long，致整轮 parse FAILED）：
+--   s2_chat_memory.question      用户问题（SqlExecutor.createMemory ← Text2SQLExemplar.question）
+--   s2_chat.last_question        会话最后一问
+--   s2_chat_statistics.query_text 用户问题（统计路径）
+--   s2_chat_query.similar_queries LLM 相似问列表 JSON（QueryRecommendProcessor）
+--   s2_chat_query.parse_time_cost 解析计时 JSON（随候选数增长）
+--   s2_chat_query.parse_error_msg 解析失败详情（异常消息可超 2000）
+--   s2_model.filter_sql           模型 SQL 过滤条件
+--   s2_chat_config.recommended_questions 权威 schema 已为 text，此处加宽兼容更旧存量库
+-- 全部为加宽（varchar→text），历史数据不受影响，重复执行安全。
+ALTER TABLE s2_chat_memory ALTER COLUMN question TYPE text;
+ALTER TABLE s2_chat ALTER COLUMN last_question TYPE text;
+ALTER TABLE s2_chat_statistics ALTER COLUMN query_text TYPE text;
+ALTER TABLE s2_chat_query ALTER COLUMN similar_queries TYPE text;
+ALTER TABLE s2_chat_query ALTER COLUMN parse_time_cost TYPE text;
+ALTER TABLE s2_chat_query ALTER COLUMN parse_error_msg TYPE text;
+ALTER TABLE s2_model ALTER COLUMN filter_sql TYPE text;
+ALTER TABLE s2_chat_config ALTER COLUMN recommended_questions TYPE text;

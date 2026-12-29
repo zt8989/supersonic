@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat`
     `create_time`   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP ,
     `last_time`     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP ,
     `creator`       varchar(30)  DEFAULT NULL,
-    `last_question` varchar(200) DEFAULT NULL,
+    `last_question` text DEFAULT NULL, -- 用户问题文本可超 200 字符（sql-update 20261229 扩面）
     `is_delete`     INT DEFAULT '0' COMMENT 'is deleted',
     `is_top`        INT DEFAULT '0' COMMENT 'is top',
     PRIMARY KEY (`chat_id`)
@@ -57,7 +57,7 @@ CREATE TABLE `s2_chat_statistics`
     `question_id`             BIGINT  NOT NULL,
     `chat_id`           BIGINT NOT NULL ,
     `user_name`         varchar(150)  DEFAULT NULL COMMENT '',
-    `query_text`          varchar(200),
+    `query_text`          text, -- 用户问题文本可超 200 字符（sql-update 20261229 扩面）
     `interface_name`         varchar(100)  DEFAULT NULL COMMENT '',
     `cost` INT(6) NOT NULL ,
     `type` INT NOT NULL ,
@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat_config` (
                                                 `model_id` INT DEFAULT NULL ,
                                                 `chat_detail_config` varchar(655) ,
     `chat_agg_config` varchar(655)    ,
-    `recommended_questions`  varchar(1500)    ,
+    `recommended_questions`  text    , -- 推荐问题列表 JSON 可超 1500 字符（sql-update 20261229 扩面）
     `created_at` TIMESTAMP  NOT NULL   ,
     `updated_at` TIMESTAMP  NOT NULL   ,
     `created_by` varchar(100) NOT NULL   ,

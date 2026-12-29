@@ -98,11 +98,12 @@ public class ChatParseCreateQueryFailureTest extends BaseApplication {
             assertEquals(0L, queryRowCount, "插入失败的会话不应在 s2_chat_query 留下行");
             assertEquals(0L, orphanParseRowCount(), "s2_chat_parse 不允许孤儿解析行");
         } finally {
-            // 还原列，避免污染同上下文的其它测试
+            // 还原列，避免污染同上下文的其它测试；列型与 db/schema-h2.sql 权威定义一致
+            // （parse_error_msg 已由 item 45 扩面加宽为 text，sql-update 20261229）
             jdbcTemplate.execute("ALTER TABLE s2_chat_query ADD COLUMN IF NOT EXISTS "
                     + "parse_state varchar(20) DEFAULT NULL");
             jdbcTemplate.execute("ALTER TABLE s2_chat_query ADD COLUMN IF NOT EXISTS "
-                    + "parse_error_msg varchar(2000) DEFAULT NULL");
+                    + "parse_error_msg text DEFAULT NULL");
         }
     }
 

@@ -34,9 +34,44 @@ public class SearchService {
     private static volatile BinTrie<List<String>> trie;
     private static volatile BinTrie<List<String>> suffixTrie;
 
+    /**
+     * 批量重建（reloadAllData）期间本线程写入的影子词典：构建完成后原子发布（引用替换），
+     * 期间其它线程的 prefixSearch/suffixSearch 始终读到上一次发布的完整词典。
+     * 背景：DictionaryReloadTask 每分钟定时重建，旧行为先 clear() 清空再逐词回填，
+     * 重建窗口内并发解析（DetailTest/MetricTest 等全量套件用例与线上查询）会召回为空。
+     * 影子词典仅在发起重建的线程内可见（ThreadLocal 路由），其它线程的增量写入
+     * （MultiCustomDictionary/HanlpHelper 单词增删）仍写已发布词典，行为与历史一致。
+     */
+    private static final ThreadLocal<Boolean> IN_BATCH_RELOAD = ThreadLocal.withInitial(() -> false);
+    private static BinTrie<List<String>> batchTrie;
+    private static BinTrie<List<String>> batchSuffixTrie;
+
     static {
         trie = new BinTrie<>();
         suffixTrie = new BinTrie<>();
+    }
+
+    /** 批量重建开始：本线程后续写入进入影子词典（须在 KnowledgeBaseService 写锁内调用） */
+    public static void beginBatchReload() {
+        batchTrie = new BinTrie<>();
+        batchSuffixTrie = new BinTrie<>();
+        IN_BATCH_RELOAD.set(true);
+    }
+
+    /** 批量重建完成：原子发布影子词典，读者无感切换 */
+    public static void endBatchReload() {
+        if (Boolean.TRUE.equals(IN_BATCH_RELOAD.get())) {
+            trie = batchTrie;
+            suffixTrie = batchSuffixTrie;
+            discardBatchReload();
+        }
+    }
+
+    /** 批量重建失败时丢弃影子词典，保留上一次发布的完整词典（幂等） */
+    public static void discardBatchReload() {
+        batchTrie = null;
+        batchSuffixTrie = null;
+        IN_BATCH_RELOAD.set(false);
     }
 
     /**
@@ -155,7 +190,9 @@ public class SearchService {
     }
 
     public static void put(String key, CoreDictionary.Attribute attribute) {
-        trie.put(key, getValue(attribute.nature));
+        BinTrie<List<String>> target =
+                Boolean.TRUE.equals(IN_BATCH_RELOAD.get()) ? batchTrie : trie;
+        target.put(key, getValue(attribute.nature));
     }
 
     public static void loadSuffix(List<DictWord> suffixes) {
@@ -180,7 +217,9 @@ public class SearchService {
 
     public static void putSuffix(String key, CoreDictionary.Attribute attribute) {
         Nature[] nature = attribute.nature;
-        suffixTrie.put(key, getValue(nature));
+        BinTrie<List<String>> target =
+                Boolean.TRUE.equals(IN_BATCH_RELOAD.get()) ? batchSuffixTrie : suffixTrie;
+        target.put(key, getValue(nature));
     }
 
     private static List<String> getValue(Nature[] nature) {
@@ -188,13 +227,16 @@ public class SearchService {
     }
 
     public static void remove(DictWord dictWord, Nature[] natures) {
-        trie.remove(dictWord.getWord());
+        boolean inBatch = Boolean.TRUE.equals(IN_BATCH_RELOAD.get());
+        BinTrie<List<String>> targetTrie = inBatch ? batchTrie : trie;
+        BinTrie<List<String>> targetSuffixTrie = inBatch ? batchSuffixTrie : suffixTrie;
+        targetTrie.remove(dictWord.getWord());
         if (Objects.nonNull(natures) && natures.length > 0) {
-            trie.put(dictWord.getWord(), getValue(natures));
+            targetTrie.put(dictWord.getWord(), getValue(natures));
         }
         if (dictWord.getNature().contains(DictWordType.METRIC.getType())
                 || dictWord.getNature().contains(DictWordType.DIMENSION.getType())) {
-            suffixTrie.remove(dictWord.getWord());
+            targetSuffixTrie.remove(dictWord.getWord());
         }
     }
 

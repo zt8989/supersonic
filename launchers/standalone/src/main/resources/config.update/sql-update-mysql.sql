@@ -466,3 +466,20 @@ CREATE TABLE IF NOT EXISTS `s2_chat_tree` (
 -- 加宽为 text 与 s2_chat_query.query_text（mediumtext）一致，历史数据不受影响；
 -- MODIFY 到相同/更大类型重复执行安全。
 ALTER TABLE s2_chat_parse MODIFY COLUMN `query_text` text DEFAULT NULL;
+
+--20261229 扩面审计（长文本承载列统一加宽，与上文 query_text 同根因）
+-- 多轮改写 / LLM 长输出的长文本除 query_text 外还会写入以下列（e2e 实测 714 字符改写文本
+-- 写 s2_chat_memory.question varchar(655) 触发 value too long，致整轮 parse FAILED）：
+--   s2_chat_memory.question / s2_chat.last_question / s2_chat_statistics.query_text
+--   / s2_chat_query.similar_queries / s2_chat_query.parse_time_cost / s2_chat_query.parse_error_msg
+--   / s2_model.filter_sql / s2_chat_config.recommended_questions
+-- 注意：MySQL TEXT 列不允许 DEFAULT ''，similar_queries / parse_time_cost 的默认值随之取消，
+-- 代码侧未写值时落 NULL，读取方按空处理，行为兼容；全部为加宽，重复执行安全。
+ALTER TABLE s2_chat_memory MODIFY COLUMN `question` text COMMENT '用户问题（可超 655 字符）';
+ALTER TABLE s2_chat MODIFY COLUMN `last_question` text COMMENT '用户问题文本可超 200 字符';
+ALTER TABLE s2_chat_statistics MODIFY COLUMN `query_text` text COMMENT '用户问题文本可超 200 字符';
+ALTER TABLE s2_chat_query MODIFY COLUMN `similar_queries` text COMMENT 'LLM 相似问列表 JSON 可超 1024 字符';
+ALTER TABLE s2_chat_query MODIFY COLUMN `parse_time_cost` text COMMENT '解析计时 JSON 随候选数增长';
+ALTER TABLE s2_chat_query MODIFY COLUMN `parse_error_msg` text COMMENT '解析失败原因（parse_state=FAILED 时写入，可超 2000 字符）';
+ALTER TABLE s2_model MODIFY COLUMN `filter_sql` text COMMENT 'SQL 过滤条件文本可超 1000 字符';
+ALTER TABLE s2_chat_config MODIFY COLUMN `recommended_questions` mediumtext COMMENT '推荐问题配置';
