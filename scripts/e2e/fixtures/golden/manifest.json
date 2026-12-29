@@ -185,7 +185,7 @@
       "content": {
         "file": "../llm/rec-llm-sql-corrector.json"
       },
-      "fingerprint": "sha256:10da1de2fde45c36407b7e541b568e3af67125943d0bce7f7483276cb2b3d835",
+      "fingerprint": "sha256:595a665551dbef4c1650814d87f17ade235e48e4efb9862ef4eb6187500280c9",
       "meta": {
         "description": "LLMSqlCorrector（语义SQL修正，APP_KEY=S2SQL_CORRECTOR，需 agent 启用且 text2SQLType.enableLLM；AiServices 结构化输出，指纹归一截断格式后缀）代表值金样种子",
         "scenario": "rec-llm-sql-corrector",
