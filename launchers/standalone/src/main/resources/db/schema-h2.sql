@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat_parse`
     `chat_id`           INT NOT NULL ,
     `parse_id`          INT NOT NULL ,
     `create_time`       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    `query_text`          varchar(500),
+    `query_text`          text, -- 多轮改写/LLM 长输出可超 500 字符，加宽为 text（sql-update 20261229）
     `user_name`         varchar(150)  DEFAULT NULL COMMENT '',
     `parse_info` mediumtext NOT NULL ,
     `is_candidate` INT DEFAULT 1 COMMENT '1是candidate,0是selected'

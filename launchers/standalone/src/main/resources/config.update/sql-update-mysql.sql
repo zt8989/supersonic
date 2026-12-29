@@ -458,3 +458,11 @@ CREATE TABLE IF NOT EXISTS `s2_chat_tree` (
     `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`chat_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='聊天会话树元数据';
+
+--20261229
+-- s2_chat_parse.query_text：varchar(500) → text（parse 结果持久化溢出修复，
+-- 与 sql-update-postgresql.sql 20261229 对应）。多轮改写 / LLM 长输出的长问题文本
+-- 落 parse 行时超 500 字符即 value too long，该轮 parse.state=FAILED；
+-- 加宽为 text 与 s2_chat_query.query_text（mediumtext）一致，历史数据不受影响；
+-- MODIFY 到相同/更大类型重复执行安全。
+ALTER TABLE s2_chat_parse MODIFY COLUMN `query_text` text DEFAULT NULL;

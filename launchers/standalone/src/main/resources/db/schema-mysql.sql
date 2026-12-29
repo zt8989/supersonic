@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat_parse` (
                                                `chat_id` int(11) NOT NULL,
     `parse_id` int(11) NOT NULL,
     `create_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    `query_text` varchar(500) DEFAULT NULL,
+    `query_text` text DEFAULT NULL COMMENT '多轮改写/LLM 长输出可超 500 字符，加宽为 text（sql-update 20261229）',
     `user_name` varchar(150) DEFAULT NULL,
     `parse_info` mediumtext NOT NULL,
     `is_candidate` int(11) DEFAULT '1' COMMENT '1是candidate,0是selected',

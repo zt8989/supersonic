@@ -104,7 +104,8 @@ CREATE TABLE IF NOT EXISTS s2_chat_parse (
     chat_id integer NOT NULL,
     parse_id integer NOT NULL,
     create_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    query_text varchar(500) DEFAULT NULL,
+    -- 多轮改写/LLM 长输出可超 500 字符，加宽为 text（sql-update-postgres.sql 20261229）
+    query_text text DEFAULT NULL,
     user_name varchar(150) DEFAULT NULL,
     parse_info text NOT NULL,
     is_candidate integer DEFAULT 1

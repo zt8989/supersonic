@@ -49,3 +49,13 @@ CREATE TABLE IF NOT EXISTS s2_chat_tree (
     updated_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT pk_s2_chat_tree PRIMARY KEY (chat_id)
 );
+
+--20261229
+-- s2_chat_parse.query_text：varchar(500) → text（parse 结果持久化溢出修复）。
+-- 多轮改写 / LLM 长输出会把改写后的长问题文本写入 parse 行
+-- （NL2SQLParser.rewriteMultiTurn 将 rewrite 结果回写 request.queryText，
+-- 经 ChatQueryRepositoryImpl → ChatParseMapper.batchSaveParseInfo 落库），
+-- 超过 500 字符即触发 value too long for type character varying(500)，
+-- 该轮 parse.state=FAILED。加宽为 text 与 s2_chat_query.query_text（text）一致；
+-- 加宽只增不减，历史数据不受影响；重复执行安全（PG varchar→text 加宽幂等）。
+ALTER TABLE s2_chat_parse ALTER COLUMN query_text TYPE text;
