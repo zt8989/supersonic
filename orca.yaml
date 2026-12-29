@@ -1,0 +1,23 @@
+# Orca worktree setup hooks —— 本仓库新 worktree 的环境准备（机制见 scripts/orca/README.md）
+#
+# 生效机制（Orca）：
+#   - 新建 worktree 时，Orca 读取仓库根 orca.yaml 的 scripts.setup，在启动终端以新 worktree 根为 cwd
+#     执行，并注入 ORCA_ROOT_PATH（主检出路径）/ ORCA_WORKTREE_PATH（本 worktree 路径）。
+#   - 首次生效需在 Orca 里批准一次（创建 worktree 时弹窗 approve），或创建时显式
+#     `orca worktree create --setup run`（本次创建视为已批准）。scripts.setup 命令串变更后需重新批准。
+#   - 本仓库 Orca 项目设置的 setupRunPolicy=run-by-default：已批准后，新 worktree 默认自动执行。
+#   - 执行 shell：macOS/Linux 走 sh/bash；Windows 上 Orca 默认用 cmd 家族 runner（写 .cmd 脚本执行，
+#     除非项目设置 terminalWindowsShell 指向 Git Bash）——所以 scripts.setup 的命令串必须同时是
+#     POSIX sh、cmd.exe、PowerShell 都合法的写法（见下面 setup 的说明）。
+#
+# 说明：agent 启动策略保持默认 start-immediately（setup 与 agent 并行，互不阻塞）；
+#       如需「agent 等 setup 完再启动」，可在 Orca 项目设置或此文件加
+#       setupAgentStartupPolicy: wait-for-setup（未采用：避免 setup 失败时 agent 悬起）。
+scripts:
+  # 跨 shell 调起 bash（Windows 适配）：`git -c alias.X=!<cmd> X` 的 `!` alias 由 Git 自带 sh 执行，
+  # Git for Windows 的 /usr/bin/bash 随之必在 PATH 内 —— 同一命令串在 POSIX sh、Windows cmd.exe（Orca 默认
+  # setup runner）、PowerShell、Git Bash 下都能可靠找到 bash，不依赖用户 PATH 里是否装/配了 Git Bash，
+  # 也避开 C:\Windows\System32\bash.exe（WSL 存根）被误当 bash 的坑；前提取 git 在 PATH（仓库操作本就必需）。
+  # 前提：Windows 需装有 Git for Windows（自带 Git Bash）；若想直写 `bash scripts/orca/setup-worktree.sh`，
+  # 需自行保证 bash（Git Bash）已在 PATH 中。详见 scripts/orca/README.md「跨平台（Windows / Git Bash）」。
+  setup: git -c "alias.orcaSetup=!bash scripts/orca/setup-worktree.sh" orcaSetup
