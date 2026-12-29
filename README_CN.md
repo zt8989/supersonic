@@ -91,7 +91,7 @@ podman build --layers -t docker.io/library/supersonic-standalone:local -f docker
 podman build --layers -t docker.io/library/supersonic-webapp:local     -f docker/Dockerfile.webapp .
 ```
 
-- 镜像源 ARG 默认官方；国内值经 `docker/build.env` 注入（仅公共镜像源地址等非机密项，不含密码/secret）。本机 podman-compose 1.6.0 若遇 build 未带 `-f` 的已知 quirk，回退上方直接 build 命令即可。
+- 镜像源 ARG 默认官方；国内值经 `docker/build.env` 注入（仅公共镜像源地址等非机密项，不含密码/secret）。podman-compose 1.6.0 有已知 quirk（会把 build.dockerfile 相对路径二次拼接到 context 上），podman 构建回退上方直接 build 命令即可。
 - 镜像分层缓存：fe-deps/be-deps 依赖层只看清单文件，改源码不重拉依赖；改任一模块只重建该层及下游层。
 
 两个镜像的部署栈（PG + 后端 + 前端 nginx，nginx 为唯一入口、后端不暴露宿主端口）见 `docker/deploy/README.md`。

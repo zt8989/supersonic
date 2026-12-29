@@ -29,12 +29,12 @@ check() {
     if [ "${args[$i]}" = "--" ]; then sep_idx=$i; break; fi
   done
   if [ "$sep_idx" -lt 0 ]; then
-    echo "FAIL  $desc（check 调用缺少 -- 分隔符）"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("$desc"); return
+    echo "FAIL  ${desc}（check 调用缺少 -- 分隔符）"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("$desc"); return
   fi
   local grep_flags=("${args[@]:0:$sep_idx}")
   local pattern="${args[@]:$((sep_idx + 1))}"
   if [ ! -f "$file" ]; then
-    echo "FAIL  $desc（缺文件 $file）"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("$desc"); return
+    echo "FAIL  ${desc}（缺文件 ${file}）"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("$desc"); return
   fi
   if grep "${grep_flags[@]}" -- "$pattern" "$file" >/dev/null 2>&1; then
     echo "PASS  $desc"; PASS=$((PASS + 1))
@@ -47,7 +47,7 @@ check() {
 fail_if_match() {
   local desc="$1" file="$2" pattern="$3"
   if [ ! -f "$file" ]; then
-    echo "FAIL  $desc（缺文件 $file）"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("$desc"); return
+    echo "FAIL  ${desc}（缺文件 ${file}）"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("$desc"); return
   fi
   if grep -v '^[[:space:]]*#' "$file" | grep -Eqi -- "$pattern"; then
     echo "FAIL  $desc"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("$desc")
@@ -91,7 +91,7 @@ check "nginx.conf 为 envsubst 模板：用 \${BACKEND_HOST} 配置后端" docke
 DOCKERFILE_PNPM=$(sed -n 's/^ARG PNPM_VERSION=\([0-9.]*\)$/\1/p' docker/Dockerfile.webapp | head -1)
 PKGJSON_PNPM=$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@\([0-9.]*\)".*/\1/p' webapp/package.json | head -1)
 if [ -n "$DOCKERFILE_PNPM" ] && [ "$DOCKERFILE_PNPM" = "$PKGJSON_PNPM" ]; then
-  echo "PASS  PNPM_VERSION（Dockerfile.webapp=$DOCKERFILE_PNPM）== packageManager（package.json=$PKGJSON_PNPM）"; PASS=$((PASS + 1))
+  echo "PASS  PNPM_VERSION（Dockerfile.webapp=${DOCKERFILE_PNPM}）== packageManager（package.json=${PKGJSON_PNPM}）"; PASS=$((PASS + 1))
 else
   echo "FAIL  PNPM_VERSION 漂移：Dockerfile.webapp='$DOCKERFILE_PNPM' vs package.json='$PKGJSON_PNPM'"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("PNPM_VERSION 钉住相等")
 fi
@@ -104,8 +104,8 @@ check "钩子含 RESOLV_CONF 自动探测 nameserver" docker/nginx-entrypoint-re
 check "钩子兜底 BACKEND_HOST/BACKEND_PORT/NGX_RESOLVER 默认值" docker/nginx-entrypoint-resolver.envsh -q -F -- 'NGX_RESOLVER=127.0.0.11'
 
 echo "== docker-compose.build.yml：两镜像分别构建 + 溯源 build-args 传参 =="
-check "后端构建服务 supersonic-standalone → Dockerfile.standalone" docker/docker-compose.build.yml -q -F -- 'dockerfile: Dockerfile.standalone'
-check "前端构建服务 supersonic-webapp → Dockerfile.webapp" docker/docker-compose.build.yml -q -F -- 'dockerfile: Dockerfile.webapp'
+check "后端构建服务 supersonic-standalone → docker/Dockerfile.standalone（相对 context=仓库根）" docker/docker-compose.build.yml -q -F -- 'dockerfile: docker/Dockerfile.standalone'
+check "前端构建服务 supersonic-webapp → docker/Dockerfile.webapp（相对 context=仓库根）" docker/docker-compose.build.yml -q -F -- 'dockerfile: docker/Dockerfile.webapp'
 check "后端 tag 可区分（APP_IMAGE→supersonic-standalone:local）" docker/docker-compose.build.yml -q -F -- '${APP_IMAGE:-docker.io/library/supersonic-standalone:local}'
 check "前端 tag 可区分（WEBAPP_IMAGE→supersonic-webapp:local）" docker/docker-compose.build.yml -q -F -- '${WEBAPP_IMAGE:-docker.io/library/supersonic-webapp:local}'
 check "前端 build-args 透传 NPM_REGISTRY" docker/docker-compose.build.yml -q -F -- 'NPM_REGISTRY: ${NPM_REGISTRY:-}'
@@ -156,7 +156,7 @@ if [ -f "$DEPLOY_YML" ]; then
   if [ "$RESTART_TOTAL" -eq 3 ]; then
     echo "PASS  三容器全部 restart: \"no\"（owner 铁律）"; PASS=$((PASS + 1))
   else
-    echo "FAIL  restart: \"no\" 数量=$RESTART_TOTAL，应为 3"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("restart no x3")
+    echo "FAIL  restart: \"no\" 数量=${RESTART_TOTAL}，应为 3"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("restart no x3")
   fi
   check "PG 数据卷 named volume（物理卷名中性 supersonic_pg_data）" "$DEPLOY_YML" -q -F -- 'pg_data:/var/lib/postgresql/data'
   check "PG 物理卷名中性无 9080 后缀" "$DEPLOY_YML" -q -F -- 'name: supersonic_pg_data'
@@ -193,7 +193,7 @@ if [ -f "$DEPLOY_YML" ]; then
   if [ "$ACC_RESTART" -eq 3 ]; then
     echo "PASS  验收模板三容器全部 restart: \"no\""; PASS=$((PASS + 1))
   else
-    echo "FAIL  验收模板 restart: \"no\" 数量=$ACC_RESTART，应为 3"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("accept template restart no x3")
+    echo "FAIL  验收模板 restart: \"no\" 数量=${ACC_RESTART}，应为 3"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("accept template restart no x3")
   fi
   BAD9080_ACC=$(grep -v '^[[:space:]]*#' "$ACC" | grep '9080' | grep -v ':-9080'  || true)
   if [ -z "$BAD9080_ACC" ]; then
@@ -203,7 +203,7 @@ if [ -f "$DEPLOY_YML" ]; then
   fi
   check "env 示例存在且密码/secret 为占位符" "$DEPLOY_DIR/.env.example" -q -F -- 'POSTGRES_PASSWORD=change-me'
 else
-  echo "FAIL  缺仓库部署定义 $DEPLOY_YML（部署 compose 已收编入仓库）"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("docker/deploy 收编")
+  echo "FAIL  缺仓库部署定义 ${DEPLOY_YML}（部署 compose 已收编入仓库）"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("docker/deploy 收编")
 fi
 
 # ---------------------------------------------------------------------

@@ -14,18 +14,17 @@
 # 未传时标签为空串；镜像源默认官方，国内值仍放 docker/build.env 注入。
 #
 # 镜像源参数默认官方；国内值一律放 docker/build.env，由 --env-file 注入。
-# 注：本机 podman-compose 1.6.0 有已知 quirk（build 时未带 -f 自定义 dockerfile），
-#     podman 用户若遇 "no Containerfile or Dockerfile specified"，请用上方直接 build 命令，
-#     或 docker compose（不受影响）；docker/test-oci-labels.sh --with-image-build 已内置回退。
+# 注：build.dockerfile 按 Compose Spec 相对 build.context（= 仓库根 ..）解析，故写作 docker/Dockerfile.*；
+#     podman-compose 1.6.0 有已知 quirk（会把该相对路径二次拼接到 context 上，误找 docker/docker/…），
+#     podman 用户请改用上方「直接 build」回退命令；docker/test-oci-labels.sh --with-image-build 已内置回退。
 services:
   supersonic-standalone:
     image: ${APP_IMAGE:-docker.io/library/supersonic-standalone:local}
     build:
       context: ..
-      # dockerfile 相对路径：相对 build.context（podman-compose 1.6.0 按 context 拼）
-      # 亦等价于相对本 compose 文件目录（docker/，Compose Spec）→ 两种口径都指向 docker/Dockerfile.standalone。
-      # 不可写 "docker/Dockerfile.standalone"：podman-compose 按 context 拼接会得到 docker/docker/…（实测 125）。
-      dockerfile: Dockerfile.standalone
+      # Compose Spec：build.dockerfile 相对 build.context（仓库根 ..）解析，必须带 docker/ 前缀
+      # → 解析为 <仓库根>/docker/Dockerfile.standalone（podman-compose 1.6.0 quirk 见头注释）。
+      dockerfile: docker/Dockerfile.standalone
       args:
         MAVEN_MIRROR_URL: ${MAVEN_MIRROR_URL:-}
         APT_MIRROR: ${APT_MIRROR:-}
@@ -36,7 +35,7 @@ services:
     image: ${WEBAPP_IMAGE:-docker.io/library/supersonic-webapp:local}
     build:
       context: ..
-      dockerfile: Dockerfile.webapp
+      dockerfile: docker/Dockerfile.webapp
       args:
         NPM_REGISTRY: ${NPM_REGISTRY:-}
         APT_MIRROR: ${APT_MIRROR:-}

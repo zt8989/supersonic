@@ -93,7 +93,7 @@ podman build --layers -t docker.io/library/supersonic-standalone:local -f docker
 podman build --layers -t docker.io/library/supersonic-webapp:local     -f docker/Dockerfile.webapp .
 ```
 
-- Registry/mirror ARGs default to official sources; China values are injected via `docker/build.env` (public mirror URLs only, no secrets). If local podman-compose 1.6.0 fails to pass `-f` during build, fall back to the direct build commands above.
+- Registry/mirror ARGs default to official sources; China values are injected via `docker/build.env` (public mirror URLs only, no secrets). podman-compose 1.6.0 has a known quirk (it concatenates the `build.dockerfile` relative path onto the build context a second time); with podman, fall back to the direct build commands above.
 - The full image is layered-cache based (fe-deps/be-deps depend only on manifests; changing source code does not re-download dependencies). Changing any module only rebuilds its own and downstream layers.
 
 To deploy the two images (PG + backend + frontend nginx, with nginx as the only entry point and the backend not exposing host ports), see `docker/deploy/README.md`.
