@@ -204,6 +204,31 @@ class SqlRemoveHelperTest {
     }
 
     @Test
+    void testRemoveOrderByFields() {
+        // removes only the listed plain column, keeps the rest of the clause
+        String sql = "SELECT 数据日期, COUNT(DISTINCT user_name) AS 会话数 FROM 会话表 "
+                + "WHERE 数据日期 >= '2026-12-18' GROUP BY 数据日期 ORDER BY id, 数据日期 DESC";
+        Set<String> removeFields = new HashSet<>();
+        removeFields.add("id");
+        String replacedSql = SqlRemoveHelper.removeOrderByFields(sql, removeFields);
+        Assert.assertEquals(
+                "SELECT 数据日期, COUNT(DISTINCT user_name) AS 会话数 FROM 会话表 "
+                        + "WHERE 数据日期 >= '2026-12-18' GROUP BY 数据日期 ORDER BY 数据日期 DESC",
+                replacedSql);
+
+        // removes the whole clause when nothing remains, case-insensitive
+        sql = "SELECT 数据日期, COUNT(id) FROM 会话表 GROUP BY 数据日期 ORDER BY ID DESC";
+        replacedSql = SqlRemoveHelper.removeOrderByFields(sql, removeFields);
+        Assert.assertEquals("SELECT 数据日期, COUNT(id) FROM 会话表 GROUP BY 数据日期", replacedSql);
+
+        // aggregate ORDER BY items are never plain columns and stay untouched
+        sql = "SELECT 部门, SUM(访问次数) FROM 超音数 GROUP BY 部门 ORDER BY SUM(访问次数) DESC";
+        replacedSql = SqlRemoveHelper.removeOrderByFields(sql, removeFields);
+        Assert.assertEquals("SELECT 部门, SUM(访问次数) FROM 超音数 GROUP BY 部门 ORDER BY SUM(访问次数) DESC",
+                replacedSql);
+    }
+
+    @Test
     void testRemoveIsNullInWhere() {
         String sql = "select 数据日期 from 歌曲库 where 歌曲名 is null and 数据日期 = '2023-08-09' and "
                 + "歌曲发布时间 = '2023-08-01' group by 数据日期";

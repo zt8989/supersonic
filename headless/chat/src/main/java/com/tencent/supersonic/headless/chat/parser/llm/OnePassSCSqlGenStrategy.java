@@ -56,6 +56,9 @@ public class OnePassSCSqlGenStrategy extends SqlGenStrategy {
                     + "\n5.ALWAYS use `with` statement if nested aggregation is needed."
                     + "\n6.ALWAYS enclose alias declared by `AS` command in underscores."
                     + "\n7.Alias created by `AS` command must be in the same language ast the `Question`."
+                    + "\n8.If the Question does not explicitly ask for sorting, DO NOT add ORDER BY."
+                    + " NEVER use ORDER BY on the primary key or on a column that is not in the SELECT"
+                    + " clause; ORDER BY is only allowed on grouped columns or aggregate columns."
                     + "\n#Exemplars: {{exemplar}}"
                     + "\n#Query: Question:{{question}},Schema:{{schema}},SideInfo:{{information}}";
 

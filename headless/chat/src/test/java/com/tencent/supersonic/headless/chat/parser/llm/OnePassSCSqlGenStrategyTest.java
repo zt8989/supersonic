@@ -50,4 +50,19 @@ class OnePassSCSqlGenStrategyTest {
         llmReq.setChatAppConfig(chatAppConfig);
         Assert.assertSame(chatApp, OnePassSCSqlGenStrategy.getRequiredChatApp(llmReq));
     }
+
+    /**
+     * Acceptance item 23 (chatbi Q2): the prompt schema exposes PrimaryKeyField, which invites the
+     * LLM to append ORDER BY id on aggregate queries. The instruction must explicitly forbid it.
+     */
+    @Test
+    void testInstructionGuardsAgainstInvalidOrderBy() {
+        String instruction = OnePassSCSqlGenStrategy.INSTRUCTION;
+        Assert.assertTrue("instruction should forbid unconditional ORDER BY",
+                instruction.contains("DO NOT add ORDER BY"));
+        Assert.assertTrue("instruction should forbid ordering by the primary key",
+                instruction.toLowerCase().contains("never use order by on the primary key"));
+        Assert.assertTrue("instruction should restrict ORDER BY to grouped/aggregate columns",
+                instruction.contains("grouped columns or aggregate columns"));
+    }
 }

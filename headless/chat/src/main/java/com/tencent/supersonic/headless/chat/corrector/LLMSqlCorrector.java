@@ -36,6 +36,8 @@ public class LLMSqlCorrector extends BaseSemanticCorrector {
             + "1.ALWAYS specify time range using `>`,`<`,`>=`,`<=` operator."
             + "2.DO NOT calculate date range using functions."
             + "3.SQL columns and values must be mentioned in the `#Schema`."
+            + "4.Remove any ORDER BY on the primary key or on a column that is neither in the"
+            + " SELECT clause nor in the GROUP BY clause of an aggregate query."
             + "\n#Question:{{question}} #Schema:{{schema}} #InputSQL:{{sql}} #Response:";
 
     public LLMSqlCorrector() {

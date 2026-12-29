@@ -465,6 +465,32 @@ public class SqlSelectHelper {
         result.removeAll(aliases);
     }
 
+    /**
+     * Names of ORDER BY items that sort by a bare column (not a function, ordinal or alias
+     * expression), e.g. {@code ORDER BY id} contributes {@code id} while {@code ORDER BY SUM(访问次数)}
+     * contributes nothing. Case is preserved as written in the SQL.
+     */
+    public static List<String> getOrderByPlainFields(String sql) {
+        List<PlainSelect> plainSelectList = getPlainSelect(sql);
+        Set<String> result = new HashSet<>();
+        for (PlainSelect plainSelect : plainSelectList) {
+            if (Objects.isNull(plainSelect)) {
+                continue;
+            }
+            List<OrderByElement> orderByElements = plainSelect.getOrderByElements();
+            if (CollectionUtils.isEmpty(orderByElements)) {
+                continue;
+            }
+            for (OrderByElement orderByElement : orderByElements) {
+                Expression expression = orderByElement.getExpression();
+                if (expression instanceof Column) {
+                    result.add(((Column) expression).getColumnName());
+                }
+            }
+        }
+        return new ArrayList<>(result);
+    }
+
     public static List<FieldExpression> getOrderByExpressions(String sql) {
         List<PlainSelect> plainSelectList = getPlainSelect(sql);
         HashSet<FieldExpression> result = new HashSet<>();

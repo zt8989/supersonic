@@ -13,6 +13,7 @@ import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.statement.select.AllColumns;
 import net.sf.jsqlparser.statement.select.GroupByElement;
+import net.sf.jsqlparser.statement.select.OrderByElement;
 import net.sf.jsqlparser.statement.select.PlainSelect;
 import net.sf.jsqlparser.statement.select.Select;
 import net.sf.jsqlparser.statement.select.SelectItem;
@@ -288,6 +289,37 @@ public class SqlRemoveHelper {
         });
         if (CollectionUtils.isEmpty(groupByExpressionList.getExpressions())) {
             ((PlainSelect) selectStatement).setGroupByElement(null);
+        }
+        return selectStatement.toString();
+    }
+
+    /**
+     * Removes ORDER BY items that sort by a plain column whose name is in the given set
+     * (case-insensitive). When no ORDER BY item remains, the whole ORDER BY clause is removed.
+     * ORDER BY items on functions (e.g. {@code ORDER BY SUM(x)}) or ordinals are kept untouched.
+     */
+    public static String removeOrderByFields(String sql, Set<String> fields) {
+        if (CollectionUtils.isEmpty(fields)) {
+            return sql;
+        }
+        Select selectStatement = SqlSelectHelper.getSelect(sql);
+        if (isInvalidSelect(selectStatement)) {
+            return sql;
+        }
+        List<OrderByElement> orderByElements = ((PlainSelect) selectStatement).getOrderByElements();
+        if (CollectionUtils.isEmpty(orderByElements)) {
+            return sql;
+        }
+        orderByElements.removeIf(orderByElement -> {
+            Expression expression = orderByElement.getExpression();
+            if (expression instanceof Column) {
+                String columnName = ((Column) expression).getColumnName();
+                return fields.stream().anyMatch(field -> field.equalsIgnoreCase(columnName));
+            }
+            return false;
+        });
+        if (CollectionUtils.isEmpty(orderByElements)) {
+            ((PlainSelect) selectStatement).setOrderByElements(null);
         }
         return selectStatement.toString();
     }
