@@ -1,0 +1,14 @@
+# Orca worktree setup hooks —— 本仓库新 worktree 的环境准备（机制见 scripts/orca/README.md）
+#
+# 生效机制（Orca）：
+#   - 新建 worktree 时，Orca 读取仓库根 orca.yaml 的 scripts.setup，在启动终端以新 worktree 根为 cwd
+#     执行，并注入 ORCA_ROOT_PATH（主检出路径）/ ORCA_WORKTREE_PATH（本 worktree 路径）。
+#   - 首次生效需在 Orca 里批准一次（创建 worktree 时弹窗 approve），或创建时显式
+#     `orca worktree create --setup run`（本次创建视为已批准）。scripts.setup 命令串变更后需重新批准。
+#   - 本仓库 Orca 项目设置的 setupRunPolicy=run-by-default：已批准后，新 worktree 默认自动执行。
+#
+# 说明：agent 启动策略保持默认 start-immediately（setup 与 agent 并行，互不阻塞）；
+#       如需「agent 等 setup 完再启动」，可在 Orca 项目设置或此文件加
+#       setupAgentStartupPolicy: wait-for-setup（未采用：避免 setup 失败时 agent 悬起）。
+scripts:
+  setup: bash scripts/orca/setup-worktree.sh

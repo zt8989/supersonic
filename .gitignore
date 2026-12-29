@@ -43,3 +43,7 @@ scripts/e2e/fixtures/podman/*.log
 docker/deploy/.env
 docker/deploy/.env.*
 !docker/deploy/.env.example
+
+# Orca worktree setup hook 本地产物（机器差异覆盖与 worktree 派生环境说明，不入库）
+scripts/orca/setup.local.conf
+/WORKTREE_ENV.md
