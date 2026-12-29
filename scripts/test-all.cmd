@@ -24,8 +24,8 @@ if not defined BASH_EXE (
   )
 )
 
-if not defined BASH_EXE call :try_reg "HKLM\SOFTWARE\GitForGit"
-if not defined BASH_EXE call :try_reg "HKCU\SOFTWARE\GitForGit"
+if not defined BASH_EXE call :try_reg "HKLM\SOFTWARE\GitForWindows"
+if not defined BASH_EXE call :try_reg "HKCU\SOFTWARE\GitForWindows"
 
 if not defined BASH_EXE if exist "%ProgramFiles%\Git\bin\bash.exe" set "BASH_EXE=%ProgramFiles%\Git\bin\bash.exe"
 if not defined BASH_EXE if exist "%ProgramFiles(x86)%\Git\bin\bash.exe" set "BASH_EXE=%ProgramFiles(x86)%\Git\bin\bash.exe"
@@ -47,9 +47,9 @@ if /i "!G:~-12!"=="\cmd\git.exe" (
   set "CAND=!G:~0,-12!\bin\bash.exe"
   if not exist "!CAND!" set "CAND=!G:~0,-12!\usr\bin\bash.exe"
 )
-if /i "!G:~-19!"=="\mingw64\bin\git.exe" (
-  set "CAND=!G:~0,-19!\usr\bin\bash.exe"
-  if not exist "!CAND!" set "CAND=!G:~0,-19!\bin\bash.exe"
+if /i "!G:~-20!"=="\mingw64\bin\git.exe" (
+  set "CAND=!G:~0,-20!\usr\bin\bash.exe"
+  if not exist "!CAND!" set "CAND=!G:~0,-20!\bin\bash.exe"
 )
 if defined CAND if exist "!CAND!" set "BASH_EXE=!CAND!"
 goto :eof

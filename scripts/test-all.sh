@@ -28,7 +28,9 @@
 #   integration        集成层：受影响模块 @SpringBootTest 段（默认 launchers/standalone，--modules 裁剪）；限 ≤5min
 #   smoke              冒烟层：核心主链路可执行口径（SQL 解析/方言改写核心模块 + chat-sdk jest）；限 ≤3min
 #   gate               提交前总门禁：unit → integration → smoke 聚合退出码；限 ≤10min
-#   ---- 兼容入口（旧用法保持可用）----
+#   ---- 兼容入口（旧用法保持可用；口径差异：backend/all 跑全 reactor mvn test 含既有红的
+#        @SpringBootTest 集成类、不套用 TEST_ALL_KNOWN_RED 豁免，当前基线必然非 0；
+#        需要既有红豁免的门禁请用 unit / gate）----
 #   backend [opts]     后端单元测试（mvn test）
 #   frontend [opts]    前端测试（webapp 各 package：jest + tsc + build）
 #   all                backend + frontend（各自全量，不含 e2e；聚合退出码）
@@ -69,6 +71,8 @@
 #   E2E_PG_PORT                         容器栈 PostgreSQL 宿主端口（缺省取 docker/deploy/.env 的 PG_HOST_PORT；
 #                                       再缺省 25432）
 #   E2E_UP_TIMEOUT                      起栈等待就绪秒数（默认 600）
+#   E2E_ENV_FILE                        .env.e2e 路径覆盖（默认 $REPO_ROOT/.env.e2e；影响端口解析与
+#                                       e2e-prepare 引导）
 #   E2E_STACK_ENV_FILE                  栈环境文件（默认 scripts/e2e/e2e-stack.env，已 gitignore，
 #                                       缺失时自动生成 JWT secret / DB 密码）
 #   E2E_PROJECT_NAME                    compose 项目名（默认 supersonic-e2e，隔离网络/卷）
@@ -110,6 +114,7 @@ SPOTLESS_SKIP="${SPOTLESS_SKIP:-true}"
 TEST_ALL_MVN_ARGS="${TEST_ALL_MVN_ARGS:-}"
 TEST_ALL_PNPM_INSTALL_ARGS="${TEST_ALL_PNPM_INSTALL_ARGS:---frozen-lockfile}"
 E2E_UP_TIMEOUT="${E2E_UP_TIMEOUT:-600}"
+E2E_ENV_FILE="${E2E_ENV_FILE:-$REPO_ROOT/.env.e2e}"
 E2E_STACK_ENV_FILE="${E2E_STACK_ENV_FILE:-$E2E_DIR/e2e-stack.env}"
 E2E_PROJECT_NAME="${E2E_PROJECT_NAME:-supersonic-e2e}"
 E2E_COMPOSE="${E2E_COMPOSE:-}"
@@ -143,21 +148,35 @@ url_port() { # url_port <url> → 回显端口；无端口回显空
   printf '%s' "$1" | sed -n 's#^[a-zA-Z][a-zA-Z0-9+.-]*://[^/:]*:\([0-9][0-9]*\).*#\1#p'
 }
 resolve_e2e_web_port() {
-  local p="${E2E_WEB_PORT:-}"
-  [ -n "$p" ] || p="$(url_port "$(env_file_kv "$REPO_ROOT/.env.e2e" E2E_BASE_URL)")"
+  local p="${E2E_WEB_PORT:-}" from_file=0
+  if [ -z "$p" ]; then
+    from_file=1
+    p="$(url_port "$(env_file_kv "$E2E_ENV_FILE" E2E_BASE_URL)")"
+  fi
   [ -n "$p" ] || p="19080"
   if [ "$p" = "9080" ]; then
-    warn "忽略 .env.e2e 里的 9080（主栈端口）→ e2e 容器栈改用 19080（可用 E2E_WEB_PORT 覆盖）。" >&2
+    if [ "$from_file" -eq 1 ]; then
+      warn "忽略 $E2E_ENV_FILE 里的 9080（主栈端口）→ e2e 容器栈改用 19080（可用 E2E_WEB_PORT 覆盖）。" >&2
+    else
+      warn "忽略显式 E2E_WEB_PORT=9080（主栈端口）→ e2e 容器栈改用 19080（请指定其它端口）。" >&2
+    fi
     p="19080"
   fi
   printf '%s' "$p"
 }
 resolve_e2e_pg_port() {
-  local p="${E2E_PG_PORT:-}"
-  [ -n "$p" ] || p="$(env_file_kv "$REPO_ROOT/docker/deploy/.env" PG_HOST_PORT)"
+  local p="${E2E_PG_PORT:-}" from_file=0
+  if [ -z "$p" ]; then
+    from_file=1
+    p="$(env_file_kv "$REPO_ROOT/docker/deploy/.env" PG_HOST_PORT)"
+  fi
   [ -n "$p" ] || p="25432"
   if [ "$p" = "9080" ]; then
-    warn "忽略 PG_HOST_PORT=9080（主栈端口）→ e2e 容器栈 PG 改用 25432（可用 E2E_PG_PORT 覆盖）。" >&2
+    if [ "$from_file" -eq 1 ]; then
+      warn "忽略 docker/deploy/.env 里的 PG_HOST_PORT=9080（主栈端口）→ e2e 容器栈 PG 改用 25432（可用 E2E_PG_PORT 覆盖）。" >&2
+    else
+      warn "忽略显式 E2E_PG_PORT=9080（主栈端口）→ e2e 容器栈 PG 改用 25432（请指定其它端口）。" >&2
+    fi
     p="25432"
   fi
   printf '%s' "$p"
@@ -356,6 +375,7 @@ cmd_frontend() {
   require_node
   require_pnpm
   apply_node_legacy_provider
+  local kr_before="$KNOWN_RED_HITS"
 
   local run_sdk=0 run_fe=0
   case "$pkg" in
@@ -438,7 +458,11 @@ cmd_frontend() {
     warn "前端测试有失败项，见上方逐层 [warn]。"
     return 1
   fi
-  ok "前端测试通过（jest/tsc/build 覆盖见 README「一键测试」）"
+  if [ "$KNOWN_RED_HITS" != "$kr_before" ]; then
+    ok "前端测试通过（含 known-baseline 豁免，见上方 [known-baseline] 行；jest/tsc/build 覆盖见 README「一键测试」）"
+  else
+    ok "前端测试通过（jest/tsc/build 覆盖见 README「一键测试」）"
+  fi
 }
 
 # ---------- e2e 容器栈（独立端口/独立库；宿主机 9080 不受影响） ----------
@@ -517,8 +541,8 @@ probe_web() { # 探测宿主端口 web 可达（任意 HTTP 响应即视为就�
 }
 
 e2e_precheck() {
-  [ "$E2E_WEB_PORT" != "9080" ] && [ "$E2E_PG_PORT" != "9080" ] \
-    || die "e2e 容器栈拒绝占用宿主机 9080（主栈端口）；请用 E2E_WEB_PORT/E2E_PG_PORT 指定独立端口。" 2
+  # 9080 硬守卫已在端口解析阶段生效（resolve_e2e_web_port / resolve_e2e_pg_port 会把显式或 env 文件里的
+  # 9080 warn 并回退到 19080 / 25432），到这里 E2E_WEB_PORT / E2E_PG_PORT 已不可能是 9080。
   resolve_compose >/dev/null
   require_node
   ok "容器编排: $(resolve_compose)；栈端口 web=$E2E_WEB_PORT pg=$E2E_PG_PORT（独立于 9080 主栈）"
@@ -530,16 +554,17 @@ cmd_e2e_prepare() {
   info "安装 scripts/e2e 依赖（npm install）..."
   (cd "$E2E_DIR" && "$NPM_CMD" install) || die "scripts/e2e 依赖安装失败。"
   ok "scripts/e2e 依赖就绪"
-  if [ ! -f "$REPO_ROOT/.env.e2e" ]; then
+  if [ ! -f "$E2E_ENV_FILE" ]; then
     if [ -f "$REPO_ROOT/.env.e2e.example" ]; then
+      mkdir -p "$(dirname "$E2E_ENV_FILE")"
       sed "s|^E2E_BASE_URL=.*|E2E_BASE_URL=http://localhost:$E2E_WEB_PORT|" \
-        "$REPO_ROOT/.env.e2e.example" > "$REPO_ROOT/.env.e2e"
-      warn "已从模板引导 $REPO_ROOT/.env.e2e（E2E_BASE_URL 指向容器栈端口 $E2E_WEB_PORT）。请核对其中账号/LLM 网关等字段后使用。"
+        "$REPO_ROOT/.env.e2e.example" > "$E2E_ENV_FILE"
+      warn "已从模板引导 $E2E_ENV_FILE（E2E_BASE_URL 指向容器栈端口 $E2E_WEB_PORT）。请核对其中账号/LLM 网关等字段后使用。"
     else
-      warn "缺少 .env.e2e.example，无法自动引导 e2e 配置，请手工准备 .env.e2e。"
+      warn "缺少 .env.e2e.example，无法自动引导 e2e 配置，请手工准备 $E2E_ENV_FILE。"
     fi
   else
-    ok ".env.e2e 已存在（不覆盖；可用 E2E_ENV_FILE 指定其它路径）"
+    ok "$E2E_ENV_FILE 已存在（不覆盖；默认 $REPO_ROOT/.env.e2e，可用 E2E_ENV_FILE 指定其它路径）"
   fi
   if [ "${E2E_SKIP_BROWSER_INSTALL:-0}" = "1" ]; then
     warn "按 E2E_SKIP_BROWSER_INSTALL=1 跳过 playwright chromium 安装。"
@@ -636,11 +661,12 @@ integration_classes() { # integration_classes [mvn 模块路径] → 回显该�
     printf '%s' "$TEST_ALL_INTEGRATION_CLASSES"; return 0
   fi
   local mod="${1:-$INTEGRATION_MAVEN_MODULE}" f cls classes=""
-  for f in $(LC_ALL=C grep -rl "@SpringBootTest" "$REPO_ROOT/$mod/src/test" 2>/dev/null | LC_ALL=C sort); do
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
     case "$f" in *Test.java) ;; *) continue ;; esac
     cls="$(basename "$f" .java)"
     classes="${classes:+$classes }$cls"
-  done
+  done < <(LC_ALL=C grep -rl "@SpringBootTest" "$REPO_ROOT/$mod/src/test" 2>/dev/null | LC_ALL=C sort)
   printf '%s' "$classes"
 }
 UNIT_TARGET="${TEST_ALL_UNIT_TARGET:-180}";            UNIT_LIMIT="${TEST_ALL_UNIT_LIMIT:-300}"

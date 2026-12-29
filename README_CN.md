@@ -236,7 +236,7 @@ supersonic-fe 的 tsc 当前因约 700 个存量遗留类型错误为红，`laun
 既有红阶段默认 `TEST_ALL_KNOWN_RED="fe-tsc integration"`（显式标为 `[known-baseline]` 并计数、不计入退出码；`TEST_ALL_STRICT=1` 提升为硬失败）。
 时长与集成类名单可用 `TEST_ALL_UNIT_TARGET/_LIMIT`、`TEST_ALL_INTEGRATION_TARGET/_LIMIT`、`TEST_ALL_SMOKE_TARGET/_LIMIT`、
 `TEST_ALL_GATE_TARGET/_LIMIT`、`TEST_ALL_INTEGRATION_CLASSES`、`TEST_ALL_INTEGRATION_MODULE` 覆盖（集成类默认自动发现 `@SpringBootTest`）。
-兼容入口 `backend` / `frontend` / `all` 保持可用（all = backend + frontend 全量聚合，不含 e2e）。
+兼容入口 `backend` / `frontend` / `all` 保持可用（all = backend + frontend 全量聚合，不含 e2e）。口径差异：`backend` / `all` 的后端段是全 reactor `mvn test`（含既有红的 15 个 `@SpringBootTest` 集成类），`cmd_backend` 不套用 `TEST_ALL_KNOWN_RED` 豁免，当前基线下必然非 0；需要既有红豁免的门禁请用 `unit` / `gate`（`frontend` 与 `all` 的前端段共用 `cmd_frontend`，`fe-tsc` 豁免仍生效）。
 
 冒烟口径说明：需要起实例的冒烟归 e2e/验收车道；worktree 无服务环境下的冒烟采用「单元级核心主链路」——
 后端跑 SQL 解析 → 语义改写 → 方言适配的核心模块单测，前端跑聊天渲染核心链（chat-sdk jest），可在 ≤3min 内原生完成。
