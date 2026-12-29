@@ -142,7 +142,11 @@ public class QueryReqBuilder {
             SchemaElement metric) {
         if (aggregateType == null || aggregateType.equals(AggregateTypeEnum.NONE)
                 || AggOperatorEnum.COUNT_DISTINCT.name().equalsIgnoreCase(metric.getDefaultAgg())) {
-            return StringUtils.defaultIfBlank(metric.getDefaultAgg(), "");
+            // NONE 聚合且指标未声明 defaultAgg 时回退为 SUM：S2SQL 必须保留指标列，
+            // 否则渲染成 COUNT(1) 会丢失指标引用 —— ParseInfoFormatProcessor 从 S2SQL
+            // 反提指标会清空 metrics，翻译器 join 图也会丢掉指标所在模型（MetricTest 回归）。
+            // count(1) 型字段指标按行计数，求和即总量；派生指标由翻译器整体替换表达式，不受影响。
+            return StringUtils.defaultIfBlank(metric.getDefaultAgg(), "SUM");
         }
         return aggregateType.name();
     }
