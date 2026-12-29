@@ -131,7 +131,21 @@ public class ChatQueryServiceImpl implements ChatQueryService {
                     new IllegalStateException("createChatQuery 未返回 questionId"));
         }
 
-        ParseContext parseContext = buildParseContext(chatParseReq, new ChatParseResp(queryId));
+        ParseContext parseContext;
+        try {
+            parseContext = buildParseContext(chatParseReq, new ChatParseResp(queryId));
+        } catch (IllegalStateException e) {
+            // agent 无法解析（item 58，口径同 buildExecuteContext）：FAILED 终态落库带真实原因，
+            // 不以 500/静默结束（s2_chat_query 行已存在，updateParseResult 可落库，issue #53）
+            log.error("chat parse aborted, agent unresolvable, queryId:{}, agentId:{}", queryId,
+                    chatParseReq.getAgentId(), e);
+            ChatParseResp failed = new ChatParseResp(queryId);
+            failed.getSelectedParses().clear();
+            failed.setState(ParseResp.ParseState.FAILED);
+            failed.setErrorMsg(e.getMessage());
+            chatManageService.updateParseResult(failed);
+            return failed;
+        }
         try {
             for (ChatQueryParser parser : chatQueryParsers) {
                 if (parser.accept(parseContext)) {
@@ -248,9 +262,29 @@ public class ChatQueryServiceImpl implements ChatQueryService {
         return execute(executeReq);
     }
 
-    private ParseContext buildParseContext(ChatParseReq chatParseReq, ChatParseResp chatParseResp) {
+    /**
+     * 包可见便于单测（item 58）。缺 agentId 的调用从已落库 query（s2_chat_query.agent_id）反查补齐并回填请求，
+     * 与 {@link #buildExecuteContext}（item 55）一致口径；仍无法解析时抛明确业务错误，不允许 null agent
+     * 流入解析链路——NL2PluginParser/PlainTextParser.accept、NL2SQLParser、ErrorMsgRewriteProcessor、
+     * QueryRecommendProcessor、QueryReqConverter 均直接解引用 parseContext.getAgent()，null agent 必 NPE
+     * （search 链路无 try/catch 直接 500，parse 链路会以含糊的 NullPointerException 落 FAILED）。
+     */
+    ParseContext buildParseContext(ChatParseReq chatParseReq, ChatParseResp chatParseResp) {
         ParseContext parseContext = new ParseContext(chatParseReq, chatParseResp);
-        Agent agent = agentService.getAgent(chatParseReq.getAgentId());
+        Integer agentId = chatParseReq.getAgentId();
+        if (agentId == null && chatParseReq.getQueryId() != null) {
+            // parse 链路缺 agentId：从已落库 query 反查补齐（item 58，口径同 buildExecuteContext）
+            ChatQueryDO storedQuery = chatManageService.getChatQueryDO(chatParseReq.getQueryId());
+            agentId = storedQuery == null ? null : storedQuery.getAgentId();
+            chatParseReq.setAgentId(agentId);
+        }
+        Agent agent = agentId == null ? null : agentService.getAgent(agentId);
+        if (agent == null) {
+            throw new IllegalStateException(String.format(
+                    "解析失败：agent 无法解析（agentId=%s，queryId=%s）。"
+                            + "请确认请求携带 agentId，且该 queryId 对应的会话记录（s2_chat_query.agent_id）存在、agent 未被删除",
+                    chatParseReq.getAgentId(), chatParseReq.getQueryId()));
+        }
         parseContext.setAgent(agent);
         return parseContext;
     }

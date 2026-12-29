@@ -184,6 +184,15 @@ public class ChatStreamServiceImpl implements ChatStreamService {
      */
     void run(ChatStreamReq req, User user, AgUiEventSink sink) {
         req.applyForwardedProps();
+        // item 58：editedStatement 服务端长度上限——超限截断+记日志，保证 correct_sql ui-action 节点
+        // 仍写入（不因超长 payload 写库失败被 onRunStart catch 静默吞掉）；文本不进执行链路
+        String editedStatement = req.getEditedStatement();
+        if (editedStatement != null
+                && editedStatement.length() > ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH) {
+            log.warn("editedStatement exceeds server limit, truncated, runId:{}, originalChars:{}",
+                    req.getRunId(), editedStatement.length());
+            req.setEditedStatement(ChatStreamReq.limitEditedStatement(editedStatement));
+        }
         // correct/切换候选重执行请求可能缺 agentId（开放接口/e2e 直连，item 55）：
         // 从已落库 query（s2_chat_query.agent_id）反查补齐，保证会话树与服务端执行拿到同一 agent，
         // 不再以 null agentId 流入 ExecuteContext（SqlExecutor NPE 根因）。尽力而为：

@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -128,6 +129,74 @@ class SessionTreeRecorderTest {
                 runCaptor.capture(), any());
         assertEquals(ChatNodeTypes.CUSTOM_RUN, runCaptor.getValue().get("customType"));
         assertEquals(ChatNodeTypes.RUN_STARTED, runCaptor.getValue().get("phase"));
+    }
+
+    /**
+     * item 58：超长 editedStatement 截断后 correct_sql ui-action 节点仍写入， payload 带截断标记与
+     * truncated=true（不因超长 payload 写库失败被 onRunStart 静默吞掉）
+     */
+    @Test
+    void overlongEditedStatementTruncatedInUiActionPayloadWithMarker() {
+        when(agentService.getAgent(6)).thenReturn(null);
+        when(treeService.getActiveChain(1L)).thenReturn(new ArrayList<>());
+        when(treeService.getTree(1L)).thenReturn(null);
+        when(treeService.getActiveChainForward(1L)).thenReturn(new ArrayList<>());
+
+        String overlong = "SELECT "
+                + "a".repeat(ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH + 1);
+        recorder.onRunStart(1L, 6, "run-cut", 100L, null, null, overlong, null, user);
+
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(treeService, Mockito.times(2)).appendNode(eq(1L), eq("run-cut"), isNull(),
+                eq("custom"), captor.capture(), any());
+        Map<String, Object> payload = captor.getAllValues().get(0);
+        assertEquals(ChatNodeTypes.CUSTOM_UI_ACTION, payload.get("customType"));
+        assertEquals(ChatNodeTypes.ACTION_CORRECT_SQL, payload.get("action"));
+        String sql = (String) payload.get("sql");
+        assertTrue(sql.startsWith("SELECT "));
+        assertTrue(sql.contains("[server-truncated]"));
+        assertEquals(Boolean.TRUE, payload.get("truncated"));
+    }
+
+    /** item 58：等于上限的 editedStatement 原样写入，不标记 truncated（边界不变行为） */
+    @Test
+    void editedStatementAtLimitRecordedVerbatimWithoutTruncatedFlag() {
+        when(agentService.getAgent(6)).thenReturn(null);
+        when(treeService.getActiveChain(1L)).thenReturn(new ArrayList<>());
+        when(treeService.getTree(1L)).thenReturn(null);
+        when(treeService.getActiveChainForward(1L)).thenReturn(new ArrayList<>());
+
+        String boundary = "SELECT " + "a".repeat(ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH - 7);
+        recorder.onRunStart(1L, 6, "run-limit", 100L, null, null, boundary, null, user);
+
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(treeService, Mockito.times(2)).appendNode(eq(1L), eq("run-limit"), isNull(),
+                eq("custom"), captor.capture(), any());
+        Map<String, Object> payload = captor.getAllValues().get(0);
+        assertEquals(boundary, payload.get("sql"));
+        assertFalse(payload.containsKey("truncated"));
+    }
+
+    /** item 58：forwardedProps.uiAction.sql 入口同样受服务端长度上限约束（超限截断+标记） */
+    @Test
+    void uiActionSqlFromForwardedPropsAlsoTruncated() {
+        when(agentService.getAgent(6)).thenReturn(null);
+        when(treeService.getActiveChain(1L)).thenReturn(new ArrayList<>());
+        when(treeService.getTree(1L)).thenReturn(null);
+        when(treeService.getActiveChainForward(1L)).thenReturn(new ArrayList<>());
+
+        Map<String, Object> forwardedProps = new LinkedHashMap<>();
+        forwardedProps.put("uiAction", Map.of("action", ChatNodeTypes.ACTION_CORRECT_SQL, "sql",
+                "SELECT " + "a".repeat(ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH + 1)));
+        recorder.onRunStart(1L, 6, "run-uiact", 100L, null, "问题", null, forwardedProps, user);
+
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(treeService, Mockito.times(2)).appendNode(eq(1L), eq("run-uiact"), isNull(),
+                eq("custom"), captor.capture(), any());
+        Map<String, Object> payload = captor.getAllValues().get(0);
+        String sql = (String) payload.get("sql");
+        assertTrue(sql.contains("[server-truncated]"));
+        assertEquals(Boolean.TRUE, payload.get("truncated"));
     }
 
     @Test

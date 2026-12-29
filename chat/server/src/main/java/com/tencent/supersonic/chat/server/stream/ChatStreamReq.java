@@ -44,6 +44,15 @@ public class ChatStreamReq {
      */
     private String editedStatement;
 
+    /**
+     * editedStatement 服务端长度上限（字符，item 58）：会话树 payload 列本身无硬限（MySQL json / H2 text /
+     * PG jsonb），但用户可控文本落库必须有服务端上限——超长 payload 一旦写库失败会被 onRunStart catch
+     * 静默吞掉，correct_sql ui-action 节点丢失（恰是 item 55 要治的症状）。取值依据：按最坏情况估算，
+     * 8000 字符 ≈ 48KB（UTF-8 3 字节/汉字，JSON 控制符转义最多 6 倍），仍在 MySQL TEXT 64KB 列宽内；
+     * 16K 字符最坏可达 96KB 会超列宽，故取 8K。
+     */
+    public static final int MAX_EDITED_STATEMENT_LENGTH = 8000;
+
     /** 跳过大模型解析（规则路径，供 e2e/回退场景） */
     private boolean disableLLM = false;
 
@@ -101,6 +110,25 @@ public class ChatStreamReq {
         }
         // 注意：editedStatement 仅用于会话树 correct_sql ui-action 记录（item 55），不进入任何
         // 执行链路；服务端永远执行已落库解析，不存在任意 SQL 执行入口（对齐上游）
+    }
+
+    /**
+     * item 58：editedStatement 超限截断（上限 MAX_EDITED_STATEMENT_LENGTH）。截断文本自带
+     * server-truncated 标记（SQL 注释形态，会话树 UI 可读），保证 correct_sql ui-action 节点仍写入，
+     * 不因超长 payload 写库失败被 onRunStart 静默吞掉；未超限原样返回（同引用），null 安全。
+     */
+    public static String limitEditedStatement(String statement) {
+        if (statement == null || statement.length() <= MAX_EDITED_STATEMENT_LENGTH) {
+            return statement;
+        }
+        int cut = MAX_EDITED_STATEMENT_LENGTH;
+        // 避免拆散代理对（emoji 等增补字符），宁可少 1 字符
+        if (Character.isHighSurrogate(statement.charAt(cut - 1))) {
+            cut--;
+        }
+        return statement.substring(0, cut) + String.format(
+                "\n/* [server-truncated] 原始长度 %d 字符，超过服务端上限 %d，已截断；仅影响会话树记录展示，不影响执行 */",
+                statement.length(), MAX_EDITED_STATEMENT_LENGTH);
     }
 
     private static String str(Object value) {

@@ -1,5 +1,7 @@
 package com.tencent.supersonic.chat.server.pojo.session;
 
+import com.tencent.supersonic.chat.server.stream.ChatStreamReq;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -215,7 +217,16 @@ public final class SessionNodePayloads {
         payload.put(ChatNodeTypes.KEY_CUSTOM_TYPE, ChatNodeTypes.CUSTOM_UI_ACTION);
         payload.put("action", action);
         putIfNotNull(payload, "candidateId", candidateId);
-        putIfNotNull(payload, "sql", sql);
+        if (sql != null) {
+            // item 58：sql（含 editedStatement 与 forwardedProps.uiAction.sql 两个入口）统一过
+            // 服务端长度上限，超限截断并带 truncated 标记，ui-action 节点不因超长 payload
+            // 写库失败被 onRunStart 静默吞掉
+            String limitedSql = ChatStreamReq.limitEditedStatement(sql);
+            putIfNotNull(payload, "sql", limitedSql);
+            if (limitedSql.length() != sql.length()) {
+                payload.put("truncated", true);
+            }
+        }
         putIfNotNull(payload, "score", score);
         return payload;
     }

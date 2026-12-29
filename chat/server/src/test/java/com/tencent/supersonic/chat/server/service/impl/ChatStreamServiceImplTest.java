@@ -481,6 +481,51 @@ class ChatStreamServiceImplTest {
     }
 
     /**
+     * item 58：超长 editedStatement 服务端截断并带 server-truncated 标记后仍透传 onRunStart—— correct_sql ui-action
+     * 节点照常落库（不因超长 payload 写库失败被 onRunStart catch 静默吞掉）， run 本身不受影响正常结束
+     */
+    @Test
+    void overlongEditedStatementTruncatedButUiActionStillRecorded() throws Exception {
+        SemanticParseInfo stored = completedParseResp().getSelectedParses().get(0);
+        when(chatManageService.getParseInfo(100L, 2)).thenReturn(stored);
+        when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
+
+        String overlong = "SELECT 探测金额 FROM 数据 -- "
+                + "a".repeat(ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH + 500);
+        List<Event> events = run(ChatStreamReq.builder().runId("run-overlong").chatId(3)
+                .queryId(100L).parseId(2).editedStatement(overlong).build());
+
+        // 会话树收到截断后的文本：保留前缀 + 截断标记（含原始长度与上限）
+        ArgumentCaptor<String> editedCaptor = ArgumentCaptor.forClass(String.class);
+        verify(sessionTreeRecorder).onRunStart(eq(3L), any(), eq("run-overlong"), eq(100L), eq(2),
+                isNull(), editedCaptor.capture(), isNull(), eq(user));
+        String recorded = editedCaptor.getValue();
+        assertTrue(recorded.length() < overlong.length());
+        assertTrue(recorded.startsWith("SELECT 探测金额 FROM 数据 -- "));
+        assertTrue(recorded.contains("[server-truncated]"));
+        assertTrue(recorded.contains("原始长度 " + overlong.length() + " 字符"));
+        assertTrue(recorded.contains("上限 " + ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH));
+        // ui-action 节点照常记录、run 正常结束（节点不丢）
+        assertEquals("RUN_FINISHED", type(events.get(events.size() - 1)));
+        assertTrue(events.stream().noneMatch(e -> "RUN_ERROR".equals(e.type().name())));
+    }
+
+    /** item 58：截断边界契约——null 安全；等于上限原样返回；上限+1 截断且保留前缀与标记 */
+    @Test
+    void editedStatementLimitBoundaryContract() {
+        org.junit.jupiter.api.Assertions.assertNull(ChatStreamReq.limitEditedStatement(null));
+        String boundary = "x".repeat(ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH);
+        assertEquals(boundary, ChatStreamReq.limitEditedStatement(boundary));
+        assertFalse(ChatStreamReq.limitEditedStatement("SELECT 1").contains("server-truncated"),
+                "不超限的文本不得被改动");
+
+        String limited = ChatStreamReq.limitEditedStatement(boundary + "超限1字符");
+        assertTrue(limited.startsWith(boundary));
+        assertTrue(limited.contains("[server-truncated]"));
+        assertTrue(limited.contains("原始长度 " + (boundary.length() + 5) + " 字符"));
+    }
+
+    /**
      * item 55：反查不到 agentId（query 无记录/无 agent_id）时尽力而为不阻断流， 由执行侧 buildExecuteContext 兑现明确业务错误（见
      * ChatQueryServiceImplExecuteContextTest）
      */
