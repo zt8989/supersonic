@@ -60,6 +60,9 @@ cd docker/deploy
 # 旧卷名只出现在变量默认值里，不同环境可覆盖
 OLD_PG_VOLUME=${OLD_PG_VOLUME:-supersonic_pg_9080_data}
 NEW_PG_VOLUME=${NEW_PG_VOLUME:-supersonic_pg_data}
+# 库账号/库名同样变量化（与 .env 口径一致，默认值仅为约定名）
+POSTGRES_USER=${POSTGRES_USER:-supersonic}
+POSTGRES_DB=${POSTGRES_DB:-supersonic}
 
 # 方式 A（推荐）：逻辑迁移 pg_dump → 恢复（跨 PG 大版本也安全）
 DUMP_FILE=${DUMP_FILE:-./pg-old.dump}
@@ -67,14 +70,14 @@ DUMP_FILE=${DUMP_FILE:-./pg-old.dump}
 #      数据目录已初始化，镜像不会再跑 initdb，本地套接字免密导出）
 podman run --rm -d --name supersonic-pg-migrate \
   -v "${OLD_PG_VOLUME}:/var/lib/postgresql/data" docker.io/pgvector/pgvector:0.8.0-pg17
-sleep 5
-podman exec supersonic-pg-migrate pg_dump -U supersonic -d supersonic -Fc > "${DUMP_FILE}"
+until podman exec supersonic-pg-migrate pg_isready -U "${POSTGRES_USER}" >/dev/null 2>&1; do sleep 2; done
+podman exec supersonic-pg-migrate pg_dump -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -Fc > "${DUMP_FILE}"
 podman rm -f supersonic-pg-migrate
-#   2) 起新栈的 PG（新卷），把 dump 从宿主变量路径灌回（全程变量，无硬编码路径）
+#   2) 起新栈的 PG（新卷），pg_isready 就绪后再把 dump 从宿主变量路径灌回（全程变量，无硬编码路径）
 podman compose --env-file .env -f docker-compose-deploy.yml up -d supersonic-pg
-sleep 8
 PG_CTR=$(podman ps --format '{{.Names}}' | grep 'supersonic-pg' | head -1)
-podman exec -i "${PG_CTR}" pg_restore -U supersonic -d supersonic --clean --if-exists < "${DUMP_FILE}"
+until podman exec "${PG_CTR}" pg_isready -U "${POSTGRES_USER}" >/dev/null 2>&1; do sleep 2; done
+podman exec -i "${PG_CTR}" pg_restore -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" --clean --if-exists < "${DUMP_FILE}"
 podman compose --env-file .env -f docker-compose-deploy.yml up -d   # 起完整栈
 rm -f "${DUMP_FILE}"
 ```

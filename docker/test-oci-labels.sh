@@ -87,6 +87,14 @@ fail_if_match "非注释行无硬编码国内源（registry.cn/npmmirror/aliyun/
 
 echo "== webapp nginx 配置：后端主机名/resolver 全 env 化，不写死容器名 =="
 check "nginx.conf 为 envsubst 模板：用 \${BACKEND_HOST} 配置后端" docker/nginx.conf -q -F -- 'set $backend http://${BACKEND_HOST}:${BACKEND_PORT};'
+# PNPM_VERSION 与 webapp/package.json packageManager 钉住相等（消灭手工双写漂移）
+DOCKERFILE_PNPM=$(sed -n 's/^ARG PNPM_VERSION=\([0-9.]*\)$/\1/p' docker/Dockerfile.webapp | head -1)
+PKGJSON_PNPM=$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@\([0-9.]*\)".*/\1/p' webapp/package.json | head -1)
+if [ -n "$DOCKERFILE_PNPM" ] && [ "$DOCKERFILE_PNPM" = "$PKGJSON_PNPM" ]; then
+  echo "PASS  PNPM_VERSION（Dockerfile.webapp=$DOCKERFILE_PNPM）== packageManager（package.json=$PKGJSON_PNPM）"; PASS=$((PASS + 1))
+else
+  echo "FAIL  PNPM_VERSION 漂移：Dockerfile.webapp='$DOCKERFILE_PNPM' vs package.json='$PKGJSON_PNPM'"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("PNPM_VERSION 钉住相等")
+fi
 check "nginx.conf resolver 用 \${NGX_RESOLVER} 注入" docker/nginx.conf -q -F -- 'resolver ${NGX_RESOLVER} valid=10s ipv6=off;'
 fail_if_match "nginx 配置非注释行不写死后端容器名/服务名" docker/nginx.conf 'supersonic_standalone|supersonic-app|supersonic_app_9080'
 check "Dockerfile.webapp 拷贝 nginx 模板到 templates/" docker/Dockerfile.webapp -q -F -- 'COPY docker/nginx.conf /etc/nginx/templates/default.conf.template'
