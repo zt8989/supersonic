@@ -32,6 +32,8 @@ podman build --layers -t docker.io/library/supersonic-webapp:local     -f docker
 
 镜像源 ARG 默认官方；国内值经 `docker/build.env` 注入（build.env 只含公共镜像源地址等非机密项，不含任何密码/secret）。
 
+缓存口径（测试代码 vs 业务代码）：测试源码（Java `**/src/test/**`、前端 `**/__tests__/` 与 `**/*.test.*` 等）已被 `.dockerignore` 排除出构建上下文，且镜像内 maven 用 `-Dmaven.test.skip=true` 不编译测试 —— 纯测试改动不会失效任何层、不触发重新打包；只有业务源码/清单变更才会重建对应模块层及下游层。
+
 ## 2. 部署栈启动（默认对外端口 9080，.env 可覆盖）
 
 ```bash
