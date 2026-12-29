@@ -5,20 +5,20 @@
     {
       "id": "llm-s2sql:llm-golden",
       "kind": "llm-golden",
-      "format": "llm-json-v1",
+      "format": "llm-json-v2",
       "status": "active",
       "content": {
         "file": "llm-golden.json"
       },
-      "fingerprint": "sha256:5499b841d48d797899f49e7d8ec9ec2bfffc3bf3688fc38614b270ef980bca2c",
+      "fingerprint": "sha256:5c2c020bc8d5680de2b5ce7451067d21de39abd676d9c6b34472880867ce5cfb",
       "meta": {
-        "description": "LLM 真实返回精样（thinking 文本 / SQL 三段 / 候选 / 解析结果），extract_golden.java 从夹具库提取；艺人问法金样为缺口 #1 补样（e2e_artist 夹具库重跑 extract 后可刷新）",
+        "description": "LLM 真实返回精样（thinking 文本 / SQL 三段 / 候选 / 解析结果）+ REWRITE_MULTI_TURN 多轮改写金样（v2 rewrites 段：6 条恒等透传 + 2 条非透传改写文命中 questions 金样），extract_golden.java 从夹具库提取；艺人问法金样为缺口 #1 补样（e2e_artist 夹具库重跑 extract 后可刷新）",
         "generator": "scripts/e2e/fixtures/extract_golden.java",
         "consumers": [
           "fixtures/s2sql_mock.py（按 E2E_LLM_GOLDEN_FILE 回放）",
           "e2e/golden-replay.spec.ts（逐字段一致性校验）"
         ],
-        "capturedAt": "2026-12-27",
+        "capturedAt": "2026-12-28",
         "environmentAgnostic": true
       }
     },

@@ -6,7 +6,9 @@
  *   1. manifest.json 可解析、version 受支持、id 唯一；
  *   2. 三元组一致：每条 entry 的 content.file 存在，且 sha256(全文，换行归一 LF) == fingerprint
  *      ——指纹对不上即样例已漂移，直接失败（防止"改了样例忘了指纹"的静默漂移）；
- *   3. active 的 llm-golden：JSON 可解析、version=1、questions 非空且每条含 question/candidates；
+ *   3. active 的 llm-golden：JSON 可解析；v1（questions 非空且每条含 question/candidates）或
+ *      v2（另含 rewrites 非空：mode∈{identity,rewrite}，identity⟺rewritten==question，
+ *      非透传改写文必须精确命中 questions 金样问法——保证改写后 S2SQL 仍可零真实 LLM 回放）；
  *      active 的 agui-sse：首个事件帧为 RUN_STARTED、存在 RUN_FINISHED/RUN_ERROR 终态帧；
  *   4. 环境无关硬检查：所有 active 金样全文不得出现 host/端口/协议串（127.0.0.1、localhost、
  *      host.docker.internal、http://、https://、具体端口冒号串）；
@@ -126,8 +128,32 @@ for (const entry of entries) {
       const questions = data.questions ?? [];
       const shaped = Array.isArray(questions) && questions.length > 0
         && questions.every((q) => typeof q.question === "string" && Array.isArray(q.candidates));
-      record(data.version === 1 && shaped, `${label}：llm-golden 结构（version=1，questions[].candidates）`,
-        shaped ? "" : `version=${data.version}，questions=${Array.isArray(questions) ? questions.length : "非数组"}`);
+      if (data.version === 1) {
+        record(shaped, `${label}：llm-golden 结构（v1，questions[].candidates）`,
+          shaped ? "" : `questions=${Array.isArray(questions) ? questions.length : "非数组"}`);
+      } else if (data.version === 2) {
+        // v2（REWRITE_MULTI_TURN 金样覆盖，PR !3）：questions 形态同 v1，另验 rewrites 契约：
+        // mode identity⟺rewritten==question；非透传改写文精确命中 questions 金样（改写后
+        // S2SQL 才能走 questions 金样零真实 LLM 回放；与 golden-replay.spec.ts 契约断言同口径）
+        const rewrites = data.rewrites ?? [];
+        const phraseSet = new Set(questions.map((q) => q.question));
+        const rwShaped = Array.isArray(rewrites) && rewrites.length > 0
+          && rewrites.every((r) => typeof r.question === "string" && typeof r.rewritten === "string"
+            && (r.mode === "identity" || r.mode === "rewrite"));
+        const identityHold = rwShaped && rewrites.every(
+          (r) => (r.mode === "identity") === (r.rewritten === r.question));
+        const rewriteHitsQuestions = rwShaped && rewrites
+          .filter((r) => r.mode === "rewrite")
+          .every((r) => phraseSet.has(r.rewritten));
+        record(shaped && rwShaped && identityHold && rewriteHitsQuestions,
+          `${label}：llm-golden 结构（v2，questions[].candidates + rewrites 契约）`,
+          !shaped ? `questions=${Array.isArray(questions) ? questions.length : "非数组"}`
+            : !rwShaped ? `rewrites=${Array.isArray(rewrites) ? rewrites.length : "非数组"}（缺 question/rewritten/mode）`
+            : !identityHold ? "identity⟺rewritten==question 被破坏"
+            : "非透传改写文未精确命中 questions 金样问法");
+      } else {
+        record(false, `${label}：llm-golden 结构`, `不支持的 version=${data.version}`);
+      }
     } catch (err) {
       record(false, `${label}：llm-golden JSON 可解析`, String(err));
     }
