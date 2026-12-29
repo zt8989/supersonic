@@ -19,6 +19,7 @@ import com.tencent.supersonic.chat.api.pojo.request.ChatParseReq;
 import com.tencent.supersonic.chat.api.pojo.request.ChatQueryDataReq;
 import com.tencent.supersonic.chat.api.pojo.response.ChatParseResp;
 import com.tencent.supersonic.chat.api.pojo.response.QueryResult;
+import com.tencent.supersonic.chat.server.persistence.dataobject.ChatQueryDO;
 import com.tencent.supersonic.chat.server.pojo.session.ChatNodeTypes;
 import com.tencent.supersonic.chat.server.service.ChatManageService;
 import com.tencent.supersonic.chat.server.service.ChatQueryService;
@@ -183,13 +184,27 @@ public class ChatStreamServiceImpl implements ChatStreamService {
      */
     void run(ChatStreamReq req, User user, AgUiEventSink sink) {
         req.applyForwardedProps();
+        // correct/切换候选重执行请求可能缺 agentId（开放接口/e2e 直连，item 55）：
+        // 从已落库 query（s2_chat_query.agent_id）反查补齐，保证会话树与服务端执行拿到同一 agent，
+        // 不再以 null agentId 流入 ExecuteContext（SqlExecutor NPE 根因）。尽力而为：
+        // 反查失败只记日志不阻断流，由执行侧 buildExecuteContext 兑现明确业务错误
+        if (req.getAgentId() == null && req.getQueryId() != null) {
+            try {
+                ChatQueryDO storedQuery = chatManageService.getChatQueryDO(req.getQueryId());
+                if (storedQuery != null && storedQuery.getAgentId() != null) {
+                    req.setAgentId(storedQuery.getAgentId());
+                }
+            } catch (Exception e) {
+                log.warn("chat stream backfill agentId failed, queryId:{}", req.getQueryId(), e);
+            }
+        }
         String runId = req.getRunId();
         Long chatId = req.getChatId() == null ? 0L : req.getChatId().longValue();
         // 会话树写入路径（issue #75）：fork 语义（ui-action → system hash 检测 → run:started），
-        // 记录失败只记日志不影响流。editedStatement 恒传 null：card-fix2 无 SQL 编辑入口（fix #5），
-        // 服务端永远执行已落库解析，会话树不会出现 correct_sql fork
+        // 记录失败只记日志不影响流。editedStatement 仅用于会话树 correct_sql ui-action 记录
+        // （item 55：聊天卡片无 SQL 编辑入口（fix #5），开放接口/e2e 可传），执行链路仍只信任已落库解析
         sessionTreeRecorder.onRunStart(chatId, req.getAgentId(), runId, req.getQueryId(),
-                req.getParseId(), req.getQueryText(), null,
+                req.getParseId(), req.getQueryText(), req.getEditedStatement(),
                 req.getForwardedProps(), user);
         // RUN_ERROR 是终态：其后不再发 RUN_FINISHED（AG-UI 语义）
         AtomicBoolean errored = new AtomicBoolean(false);
@@ -331,8 +346,10 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         }
     }
 
-    /** 重新查询 run：已落库解析 + 服务端覆盖日期/维度筛选后重查（聊天 UI 不再走同步 queryData；
-     * SQL 编辑一律不接受，永远执行服务端已落库解析，无任意 SQL 执行入口） */
+    /**
+     * 重新查询 run：已落库解析 + 服务端覆盖日期/维度筛选后重查（聊天 UI 不再走同步 queryData； SQL 编辑一律不接受，永远执行服务端已落库解析，无任意 SQL
+     * 执行入口）
+     */
     private void runRequery(ChatStreamReq req, User user, AgUiEventSink sink,
             AtomicReference<Long> queryIdRef) {
         SemanticParseInfo parseInfo =
@@ -415,9 +432,8 @@ public class ChatStreamServiceImpl implements ChatStreamService {
     }
 
     /**
-     * 底层查询失败判定（包可见便于单测）：JdbcExecutor 会把 SQL 执行异常放进 errorMsg 后正常返回
-     * （queryState 可能仍被上游标成 SUCCESS），此时不能当空结果渲染。有数据行则视为部分成功（如
-     * 附带翻译告警的查询），仍按数据展示。
+     * 底层查询失败判定（包可见便于单测）：JdbcExecutor 会把 SQL 执行异常放进 errorMsg 后正常返回 （queryState 可能仍被上游标成
+     * SUCCESS），此时不能当空结果渲染。有数据行则视为部分成功（如 附带翻译告警的查询），仍按数据展示。
      */
     static boolean isQueryFailed(QueryResult queryResult) {
         if (queryResult == null) {
@@ -438,8 +454,8 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         if (StringUtils.isNotBlank(queryResult.getErrorMsg())) {
             return String.format("SQL 执行失败：%s", queryResult.getErrorMsg());
         }
-        return String.format("执行失败（queryState=%s）",
-                queryResult.getQueryState() == null ? "UNKNOWN" : queryResult.getQueryState().name());
+        return String.format("执行失败（queryState=%s）", queryResult.getQueryState() == null ? "UNKNOWN"
+                : queryResult.getQueryState().name());
     }
 
     /** 切换候选 run：只信任服务端落库的解析（同样按 思考/意图解析 → SQL 生成 → 数据查询 逐节点下发） */
@@ -741,8 +757,8 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             // 筛选条件行：仅当解析确实带日期区间时才下发（无筛选不渲染整行，避免空筛选行常显）
             boolean hasDateFilter = dataModel.get("parseInfo") instanceof Map
                     && ((Map<?, ?>) dataModel.get("parseInfo")).get("dateInfo") != null;
-            List<String> intentChildren = new ArrayList<>(
-                    List.of("intent_summary_" + queryId, "intent_tabs_" + queryId));
+            List<String> intentChildren =
+                    new ArrayList<>(List.of("intent_summary_" + queryId, "intent_tabs_" + queryId));
             if (hasDateFilter) {
                 intentChildren.add(1, "intent_filter_" + queryId);
             }

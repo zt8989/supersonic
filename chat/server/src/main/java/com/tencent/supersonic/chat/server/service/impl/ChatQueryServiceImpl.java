@@ -255,7 +255,12 @@ public class ChatQueryServiceImpl implements ChatQueryService {
         return parseContext;
     }
 
-    private ExecuteContext buildExecuteContext(ChatExecuteReq chatExecuteReq) {
+    /**
+     * 包可见便于单测（item 55）。缺 agentId 的 correct 重执行等调用从已落库 query
+     * （s2_chat_query.agent_id）反查补齐；仍无法解析时抛明确业务错误， 不允许 null agent 流入执行器（SqlExecutor 记忆回写
+     * ExecuteContext.getAgent().getId() NPE 根因）， 也不静默吞异常
+     */
+    ExecuteContext buildExecuteContext(ChatExecuteReq chatExecuteReq) {
         ExecuteContext executeContext = new ExecuteContext(chatExecuteReq);
         SemanticParseInfo parseInfo = chatManageService.getParseInfo(chatExecuteReq.getQueryId(),
                 chatExecuteReq.getParseId());
@@ -266,7 +271,21 @@ public class ChatQueryServiceImpl implements ChatQueryService {
                     String.format("解析信息不存在，无法执行：queryId=%s parseId=%s（解析候选未落库或已被清理）",
                             chatExecuteReq.getQueryId(), chatExecuteReq.getParseId()));
         }
-        Agent agent = agentService.getAgent(chatExecuteReq.getAgentId());
+        Integer agentId = chatExecuteReq.getAgentId();
+        if (agentId == null) {
+            // correct 重执行等调用缺 agentId：从已落库 query 反查补齐（item 55）
+            ChatQueryDO storedQuery = chatManageService.getChatQueryDO(chatExecuteReq.getQueryId());
+            agentId = storedQuery == null ? null : storedQuery.getAgentId();
+            chatExecuteReq.setAgentId(agentId);
+        }
+        Agent agent = agentId == null ? null : agentService.getAgent(agentId);
+        if (agent == null) {
+            throw new IllegalStateException(String.format(
+                    "执行失败：agent 无法解析（agentId=%s，queryId=%s，parseId=%s）。"
+                            + "请确认请求携带 agentId，且该 queryId 对应的会话记录（s2_chat_query.agent_id）存在、agent 未被删除",
+                    chatExecuteReq.getAgentId(), chatExecuteReq.getQueryId(),
+                    chatExecuteReq.getParseId()));
+        }
         executeContext.setAgent(agent);
         executeContext.setParseInfo(parseInfo);
         return executeContext;
@@ -423,8 +442,10 @@ public class ChatQueryServiceImpl implements ChatQueryService {
         }
 
         queryResult.setQueryMode(queryMode);
-        queryResult.setQueryState(queryResp != null && StringUtils.isNotBlank(queryResp.getErrorMsg())
-                ? QueryState.SEARCH_EXCEPTION : QueryState.SUCCESS);
+        queryResult
+                .setQueryState(queryResp != null && StringUtils.isNotBlank(queryResp.getErrorMsg())
+                        ? QueryState.SEARCH_EXCEPTION
+                        : QueryState.SUCCESS);
         return queryResult;
     }
 
