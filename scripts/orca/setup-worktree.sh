@@ -108,7 +108,9 @@ step_end() { # $1=PASS|WARN|FAIL|SKIP  $2=说明
 ANY_FAIL=0
 mark_fail() { ANY_FAIL=1; }
 
-# ---------- 参数加载（仓库 conf → 主检出 local → worktree local → 环境变量已天然优先） ----------
+# ---------- 参数加载（主检出 conf → worktree conf → 主检出 local → worktree local；同名键后 source 者覆盖前者）----------
+# 注意：本文件与 conf 内是赋值语句，同名键会覆盖环境变量；只有这些文件未定义的键
+# （如 ORCA_SETUP_NODE_BIN、NODE_HOME、JAVA_HOME）才是环境变量优先。
 load_conf() {
   local f
   for f in "${MAIN_ROOT:+$MAIN_ROOT/$CONF_REL}" "$WT/$CONF_REL" \
@@ -213,7 +215,7 @@ get_kv() { # $1=file $2=key → 回显值（去 CR 与首尾引号；不存在�
 sed_repl_escape() { # sed 替换串转义（\ & | 为 sed 元字符）
   printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'
 }
-set_kv() { # $1=file $2=key $3=value（改首处，无则追加；调用前 env 文件已 normalize_lf）
+set_kv() { # $1=file $2=key $3=value（同名键行全部改写，无则追加；get_kv 只读首行；调用前 env 文件已 normalize_lf）
   local f="$1" k="$2" v="$3" repl
   repl=$(sed_repl_escape "$v")
   if LC_ALL=C grep -qE "^${k}=" "$f" 2>/dev/null; then
@@ -240,7 +242,7 @@ if [ -n "$MAIN_ROOT" ] && [ -d "$MAIN_ROOT" ]; then
     MAIN_IS_SELF=1
     step_end SKIP "ORCA_ROOT_PATH 即本目录（主检出自跑），env 补缺步骤将跳过"
   else
-    if [ -n "$ORCA_ROOT_PATH" ]; then src="ORCA_ROOT_PATH 注入"; else src="git worktree list 兜底"; fi
+    if [ -n "${ORCA_ROOT_PATH:-}" ]; then src="ORCA_ROOT_PATH 注入"; else src="git worktree list 兜底"; fi
     step_end PASS "主检出=${MAIN_ROOT}（来源：${src}）"
   fi
 else
@@ -391,7 +393,7 @@ EOF
 step_begin "fe-deps"
 NODE_BIN_FILE=""; toolchain_note=""
 declare -a PNPM_RUN=()
-find_node() { # → 设置 NODE_BIN_FILE 与 toolchain_note（local conf → nvm → 候选目录 → PATH/where 兜底）
+find_node() { # → 设置 NODE_BIN_FILE 与 toolchain_note（local conf → nvm → $NODE_HOME → 候选目录 → PATH/where 兜底）
   local cand c
   if [ -n "${ORCA_SETUP_NODE_BIN:-}" ]; then
     cand=$(norm_path "$ORCA_SETUP_NODE_BIN")
@@ -532,9 +534,9 @@ else
   fi
   if [ -f "$E2EDIR/package-lock.json" ]; then
     if ( cd "$E2EDIR" && "$NPM" ci --prefer-offline ); then
-      E2E_STATUS="PASS"; E2E_NOTE="${e2e_note}npm ci --prefer-offline 成功（node=${E2E_NODE_V}）"
+      E2E_STATUS="PASS"; E2E_NOTE="${e2e_node_note}${e2e_note}npm ci --prefer-offline 成功（node=${E2E_NODE_V}）"
     else
-      E2E_STATUS="FAIL"; E2E_NOTE="${e2e_note}npm ci 失败（lock 与 package.json 不一致或网络/缓存问题）"; mark_fail
+      E2E_STATUS="FAIL"; E2E_NOTE="${e2e_node_note}${e2e_note}npm ci 失败（lock 与 package.json 不一致或网络/缓存问题）"; mark_fail
     fi
   else
     warn "无 package-lock.json（主检出也没有）→ 退回 npm install --prefer-offline（会在 worktree 生成 lock，gitignored）"
@@ -552,7 +554,7 @@ else
     if [ -n "$chrome_path" ] && [ -f "$chrome_path" ]; then
       log "E2E_CHROME_PATH 已配置且存在（本机 Chrome：${chrome_path}），跳过自带 chromium 核对"
     elif [ -n "$chrome_path" ]; then
-      warn "E2E_CHROME_PATH 指向的文件不存在（${chrome_path}）；Windows 路径请用 / 分隔或写在 setup.local.conf；仍继续核对自带 chromium"
+      warn "E2E_CHROME_PATH 指向的文件不存在（${chrome_path}；路径写法已由 norm_path 归一，请确认文件确实存在）；仍继续核对自带 chromium"
       chrome_path=""
     fi
     if [ -z "$chrome_path" ]; then

@@ -3,7 +3,7 @@
 新建 Orca worktree 时自动把「一键跑测试」需要的环境准备齐：复制/派生 gitignored env、装前端依赖、装 e2e 依赖、核对后端工具链。幂等可重跑：
 
 ```bash
-bash scripts/orca/setup-worktree.sh   # 任意 worktree 内可手动重跑（Windows 用 Git Bash 或 Git Bash 里跑）
+bash scripts/orca/setup-worktree.sh   # 任意 worktree 内可手动重跑（Windows 在 Git Bash 里跑；未注入 ORCA_ROOT_PATH 时自动用 git worktree list 兜底定位主检出）
 ```
 
 ## 组成
@@ -36,6 +36,8 @@ bash scripts/orca/setup-worktree.sh   # 任意 worktree 内可手动重跑（Win
 - `ORCA_WORKTREE_PATH` = 本 worktree 绝对路径；`ORCA_ROOT_PATH` = 主检出绝对路径；
 - `ORCA_WORKSPACE_NAME` / `ORCA_WORKSPACE_ID` = 工作区名/ID。
 
+手动重跑时（未经 Orca 注入）：`ORCA_WORKTREE_PATH` 缺省取当前目录；`ORCA_ROOT_PATH` 缺省用 `git worktree list --porcelain` 的首个条目（主检出）兜底；两者都不可用则主检出步骤 WARN、只装依赖不做 env 补缺。
+
 Windows 上这两个路径的注入值可能是 `C:\...`、`C:/...` 或 `/c/...` 任一写法，脚本统一归一（`norm_path`：反斜杠→`/`、盘符→msys `/c/...`、去尾斜杠）后再比较/使用，含空格路径全程加引号。
 
 ## 跨平台（Windows / Git Bash）
@@ -52,7 +54,7 @@ scripts.setup: git -c "alias.orcaSetup=!bash scripts/orca/setup-worktree.sh" orc
 
 **工具链查找（不写死本机路径）**：
 
-- node：`ORCA_SETUP_NODE_BIN`（目录或 `node.exe` 全路径，来自环境变量或 gitignored `scripts/orca/setup.local.conf`）→ nvm（POSIX `~/.nvm/versions/node/vX.Y.Z/bin`、nvm-windows `$NVM_HOME/vX.Y.Z`）→ `ORCA_SETUP_NODE_CANDIDATE_DIRS`（默认 `$HOME/apps/node18 $HOME/apps/nodejs18 $HOME/apps/node`）→ `$NODE_HOME` → 系统 PATH / `where node` 兜底。命中目录里找 `node` / `node.exe` / `bin/node`。
+- node：`ORCA_SETUP_NODE_BIN`（目录或 `node.exe` 全路径，来自环境变量或 gitignored `scripts/orca/setup.local.conf`）→ nvm（POSIX `~/.nvm/versions/node/vX.Y.Z/bin`、nvm-windows `$NVM_HOME/vX.Y.Z`）→ `$NODE_HOME` → `ORCA_SETUP_NODE_CANDIDATE_DIRS`（默认 `$HOME/apps/node18 $HOME/apps/nodejs18 $HOME/apps/node`）→ 系统 PATH / `where node` 兜底。命中目录里找 `node` / `node.exe` / `bin/node`。
 - pnpm：node 目录内 `pnpm` / `pnpm.cmd` / `pnpm.exe` → PATH（含 `.cmd` 后缀）→ 退化 `corepack pnpm`（`corepack` / `corepack.cmd`）。Windows 只装了 `.cmd` 时也会被解析。
 - npm（e2e）：`npm` / `npm.cmd` / `npm.exe`；playwright 可执行文件认 `node_modules/.bin/playwright`、`.cmd`、`.exe` 任一。
 - 后端：`JAVA_HOME` 已设则不动；未设时按 `ORCA_SETUP_JAVA_CANDIDATE_DIRS`（默认 `$HOME/apps/jdk-17 $HOME/apps/jdk17 $HOME/apps/java-17`）找候选；`mvn`/`java` 同样补 `.cmd`/`.exe` 后缀查找。
@@ -66,6 +68,7 @@ scripts.setup: git -c "alias.orcaSetup=!bash scripts/orca/setup-worktree.sh" orc
 - 端口占用探测依赖 bash 的 `/dev/tcp`（Git Bash、macOS/Linux bash 均支持）；不支持的极简 sh 下本机探测恒判「不忙」，仍有排除表与 docker 侧核对兜底。
 - cmd 若开了延迟展开（DelayedExpansion）会吃掉命令串里的 `!`，导致 `git -c alias...` 失败；正常默认 cmd 不开。
 - 浏览器候选只做提示，不自动改写 `.env.e2e`。
+- node/java 候选目录按空格分词（conf 里是空白分隔的列表），所以 `$HOME` 含空格（如 `C:/Users/John Doe`）时候选目录会失效，退回 PATH / `where node` 兜底并告警；这类机器请在 `setup.local.conf` 直接设 `ORCA_SETUP_NODE_BIN` / `JAVA_HOME`。
 - 未在「原生 cmd 下的真实 Orca worktree 创建」场景做过真机端到端验证（受纪律限制不真实创建 Orca worktree）；已用 Git Bash 语法 + PATH 打桩在临时目录模拟验证（见下）。
 
 ## 本机差异示例（`scripts/orca/setup.local.conf`，gitignored 不入库）
@@ -88,7 +91,7 @@ export ORCA_SETUP_NODE_BIN="$HOME/.nvm/versions/node/v18.20.7/bin"
 ```bash
 bash -n scripts/orca/setup-worktree.sh          # 语法检查（Git Bash / POSIX bash 均可）
 # 临时目录模拟：假主检出 + 假 worktree（含空格路径）+ 假 env（CRLF）+ PATH 打桩 pnpm/npm/mvn/docker，
-# 设置 ORCA_WORKTREE_PATH/ORCA_ROOT_PATH 跑两次，核对派生值、幂等、CRLF 保留、.cmd 工具解析、退出码 0
+# 设置 ORCA_WORKTREE_PATH/ORCA_ROOT_PATH 跑两次，核对派生值、幂等、CRLF 归一为 LF 后取值语义保留、.cmd 工具解析、退出码 0
 ```
 
 机器差异（node 路径、额外排除端口、额外 env 文件、JAVA_HOME）一律走 `setup.local.conf` 或环境变量，不入库。
