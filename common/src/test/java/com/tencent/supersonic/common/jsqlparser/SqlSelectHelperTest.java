@@ -244,6 +244,25 @@ class SqlSelectHelperTest {
     }
 
     @Test
+    void testGetOrderByPlainFields() {
+        String sql = "SELECT 数据日期, COUNT(id) FROM 会话表 GROUP BY 数据日期 ORDER BY id";
+        List<String> plainFields = SqlSelectHelper.getOrderByPlainFields(sql);
+        Assert.assertEquals(1, plainFields.size());
+        Assert.assertEquals("id", plainFields.get(0));
+
+        // aggregate functions and ordinals are not plain columns
+        sql = "SELECT 部门, SUM(访问次数) FROM 超音数 GROUP BY 部门 ORDER BY SUM(访问次数) DESC, 1 LIMIT 10";
+        plainFields = SqlSelectHelper.getOrderByPlainFields(sql);
+        Assert.assertTrue(plainFields.isEmpty());
+
+        // mixed: only the bare column is reported
+        sql = "SELECT 部门, SUM(访问次数) FROM 超音数 GROUP BY 部门 ORDER BY id, SUM(访问次数) DESC";
+        plainFields = SqlSelectHelper.getOrderByPlainFields(sql);
+        Assert.assertEquals(1, plainFields.size());
+        Assert.assertEquals("id", plainFields.get(0));
+    }
+
+    @Test
     void testGetHavingExpression() {
 
         String sql = "SELECT user_name FROM 超音数 WHERE sys_imp_date <= '2023-09-03' AND "
