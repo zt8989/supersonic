@@ -1,0 +1,8 @@
+# Windows checkout 时强制 LF：这些文件会进入容器 build context 或被容器内 sh/yaml 解析，
+# CRLF 会直接破坏 nginx 启动脚本（\r）、Dockerfile/Compose 解析。
+*.sh text eol=lf
+*.conf text eol=lf
+Dockerfile* text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.env text eol=lf

@@ -1,0 +1,37 @@
+#!/bin/sh
+# =====================================================================
+# webapp 镜像启动前钩子。注意：文件名必须是 .envsh 后缀（官方 entrypoint 对
+# .envsh 是 source 执行、对 .sh 是子进程执行，只有 source 才能把导出变量
+# 传给后续 20-envsubst-on-templates.sh）；文件名 15- 保证先于官方 20- 执行。
+# 作用：保证 nginx.conf 模板（/etc/nginx/templates/default.conf.template）用到的
+# 三个环境变量在任何启动方式下都有值（compose 未注入、直接 docker/podman run 也成立）：
+#   BACKEND_HOST  后端主机名（默认 supersonic_standalone）
+#   BACKEND_PORT  后端端口（默认 9080）
+#   NGX_RESOLVER  DNS resolver：默认从 /etc/resolv.conf 自动探测第一个 nameserver
+#                 （Docker=127.0.0.11，Podman netavark=网络网关 IP；aardvark-dns），
+#                 探测不到时回落 Docker 默认 127.0.0.11。
+# 可用 RESOLV_CONF 环境变量重定向 resolv 路径（便于本地单测注入 fixture）。
+# =====================================================================
+set -e
+
+RESOLV_CONF="${RESOLV_CONF:-/etc/resolv.conf}"
+
+if [ -z "${BACKEND_HOST:-}" ]; then
+    BACKEND_HOST=supersonic_standalone
+    export BACKEND_HOST
+fi
+
+if [ -z "${BACKEND_PORT:-}" ]; then
+    BACKEND_PORT=9080
+    export BACKEND_PORT
+fi
+
+if [ -z "${NGX_RESOLVER:-}" ] && [ -r "$RESOLV_CONF" ]; then
+    NGX_RESOLVER=$(awk '/^nameserver[[:space:]]/{print $2; exit}' "$RESOLV_CONF")
+    export NGX_RESOLVER
+fi
+
+if [ -z "${NGX_RESOLVER:-}" ]; then
+    NGX_RESOLVER=127.0.0.11
+    export NGX_RESOLVER
+fi

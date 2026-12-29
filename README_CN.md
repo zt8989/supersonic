@@ -75,6 +75,27 @@ export SUPERSONIC_JWT_SECRET="$(openssl rand -hex 64)"
 - 执行："docker-compose up -d"
 - 在浏览器访问http://localhost:9080 开启探索
 
+### Docker 镜像：前后端构建分离 + 运行分离
+
+两个生产镜像分别独立构建、独立运行（前端静态资源由 nginx 镜像服务并反代 API 到后端镜像；后端镜像不再打包任何前端产物）：
+
+```bash
+# 仅构建后端镜像（默认 tag docker.io/library/supersonic-standalone:local）
+podman compose --env-file docker/build.env -f docker/docker-compose.build.yml build supersonic-standalone
+# 仅构建前端镜像（默认 tag docker.io/library/supersonic-webapp:local）
+podman compose --env-file docker/build.env -f docker/docker-compose.build.yml build supersonic-webapp
+# 或一次全建：去掉服务名即可；标准 Docker 平台用 docker compose（命令等价）
+
+# 等价的直接 build 命令（详见各 Dockerfile 头注释）：
+podman build --layers -t docker.io/library/supersonic-standalone:local -f docker/Dockerfile.standalone .
+podman build --layers -t docker.io/library/supersonic-webapp:local     -f docker/Dockerfile.webapp .
+```
+
+- 镜像源 ARG 默认官方；国内值经 `docker/build.env` 注入（仅公共镜像源地址等非机密项，不含密码/secret）。本机 podman-compose 1.6.0 若遇 build 未带 `-f` 的已知 quirk，回退上方直接 build 命令即可。
+- 镜像分层缓存：fe-deps/be-deps 依赖层只看清单文件，改源码不重拉依赖；改任一模块只重建该层及下游层。
+
+两个镜像的部署栈（PG + 后端 + 前端 nginx，nginx 为唯一入口、后端不暴露宿主端口）见 `docker/deploy/README.md`。
+
 ### 本地构建
 
 SuperSonic自带样例的语义模型和问答对话，只需以下三步即可快速体验：

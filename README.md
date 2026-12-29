@@ -77,6 +77,27 @@ Visit http://117.72.46.148:9080 to register and experience as a new user. Please
 - Execute "docker-compose up -d".
 - Open a browser and visit http://localhost:9080 to start exploring.
 
+### Docker images: separated frontend / backend build and runtime
+
+The two production images are built and run independently (frontend static files are served by an nginx image that also reverse-proxies API calls to the backend image; the backend image no longer bundles any frontend assets):
+
+```bash
+# Build the backend image only (default tag docker.io/library/supersonic-standalone:local)
+podman compose --env-file docker/build.env -f docker/docker-compose.build.yml build supersonic-standalone
+# Build the frontend image only (default tag docker.io/library/supersonic-webapp:local)
+podman compose --env-file docker/build.env -f docker/docker-compose.build.yml build supersonic-webapp
+# Or build both at once: drop the service name; on standard Docker platforms use docker compose (equivalent)
+
+# Equivalent direct build commands (see each Dockerfile header for details):
+podman build --layers -t docker.io/library/supersonic-standalone:local -f docker/Dockerfile.standalone .
+podman build --layers -t docker.io/library/supersonic-webapp:local     -f docker/Dockerfile.webapp .
+```
+
+- Registry/mirror ARGs default to official sources; China values are injected via `docker/build.env` (public mirror URLs only, no secrets). If local podman-compose 1.6.0 fails to pass `-f` during build, fall back to the direct build commands above.
+- The full image is layered-cache based (fe-deps/be-deps depend only on manifests; changing source code does not re-download dependencies). Changing any module only rebuilds its own and downstream layers.
+
+To deploy the two images (PG + backend + frontend nginx, with nginx as the only entry point and the backend not exposing host ports), see `docker/deploy/README.md`.
+
 ### Local build
 SuperSonic comes with sample semantic models as well as chat conversations that can be used as a starting point. Please follow the steps: 
 
