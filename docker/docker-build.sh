@@ -9,8 +9,15 @@ execute_build_script() {
 # Function to build the Docker image
 build_docker_image() {
   local version=$1
-  echo "Building Docker image: supersonic:$version"
-  docker build --no-cache --build-arg SUPERSONIC_VERSION=$version -t supersonicbi/supersonic:$version -f docker/Dockerfile .
+  # OCI 溯源标签（item 39）：GIT_COMMIT=源码 commit，BUILD_DATE=RFC3339 构建时刻；
+  # 环境变量优先（CI 直接传 GIT_COMMIT），否则本机取 git HEAD
+  GIT_COMMIT=${GIT_COMMIT:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}
+  BUILD_DATE=${BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
+  echo "Building Docker image: supersonic:$version (revision=$GIT_COMMIT)"
+  docker build --no-cache --build-arg SUPERSONIC_VERSION=$version \
+                      --build-arg GIT_COMMIT=$GIT_COMMIT \
+                      --build-arg BUILD_DATE=$BUILD_DATE \
+                      -t supersonicbi/supersonic:$version -f docker/Dockerfile .
   if [ $? -ne 0 ]; then
     echo "Docker build failed. Exiting."
     exit 1

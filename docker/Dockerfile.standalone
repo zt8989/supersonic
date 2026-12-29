@@ -13,6 +13,13 @@
 #   --build-arg MAVEN_MIRROR_URL=…      Maven 镜像（默认不写 mirror=官方 central）
 #   --build-arg APT_MIRROR=…            debian 源替换（默认空=官方 deb.debian.org）
 #
+# 溯源标签（OCI LABEL，构建时注入，podman inspect 直查 commit）：
+#   --build-arg GIT_COMMIT=…            源码 commit（→ LABEL org.opencontainers.image.revision，默认空）
+#   --build-arg BUILD_DATE=…            构建时刻 RFC3339（→ LABEL org.opencontainers.image.created，默认空）
+#   GIT_COMMIT=$(git rev-parse HEAD) BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
+#     podman build --build-arg GIT_COMMIT --build-arg BUILD_DATE …
+#   验证：podman inspect --format '{{index .Labels "org.opencontainers.image.revision"}}' <镜像>
+#
 # 分层缓存策略（源码不变时绝不重拉依赖、绝不重新编译）：
 #   fe-deps        只 COPY package.json + pnpm-lock.yaml + pnpm-workspace.yaml + patches/（源自
 #                  webapp/patches/，目标相对 WORKDIR）+ 各包 package.json，`pnpm install --frozen-lockfile`；
@@ -191,6 +198,10 @@ RUN mvn -B -pl launchers,launchers/common,launchers/chat,launchers/headless,laun
 
 # ------------------------- 运行镜像 -------------------------
 FROM docker.io/library/eclipse-temurin:17-jre AS runtime
+# 溯源 ARG：构建脚本/CI 传参（GIT_COMMIT=源码 commit，BUILD_DATE=RFC3339 时刻），
+# 未传时为空串——镜像仍可构建，但 revision 标签为空，构建方应始终传值。
+ARG GIT_COMMIT=""
+ARG BUILD_DATE=""
 # debian apt 源参数化：默认空=官方，非空才替换（本镜像当前无 apt-get 调用，保留参数化以便扩展）
 ARG APT_MIRROR=""
 RUN if [ -n "${APT_MIRROR}" ]; then \
@@ -199,7 +210,9 @@ RUN if [ -n "${APT_MIRROR}" ]; then \
     fi
 LABEL org.opencontainers.image.title="supersonic-standalone" \
       org.opencontainers.image.description="SuperSonic standalone (backend jar + webapp static + conf), built with per-module layered cache" \
-      org.opencontainers.image.source="https://github.com/tencentmusic/supersonic"
+      org.opencontainers.image.source="https://github.com/tencentmusic/supersonic" \
+      org.opencontainers.image.revision=${GIT_COMMIT} \
+      org.opencontainers.image.created=${BUILD_DATE}
 ENV TZ=Asia/Shanghai \
     LANG=C.UTF-8 \
     S2_DB_TYPE=postgres \

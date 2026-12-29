@@ -28,5 +28,8 @@ jobs:
       - name: Build and publish Docker image
         run: |
           VERSION=${{ github.event.inputs.version }}
+          # OCI 溯源标签传参（item 39）：docker-build-publish.sh 会透传给 --build-arg
+          export GIT_COMMIT=${{ github.sha }}
+          export BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           chmod +x docker/docker-build-publish.sh
           sh docker/docker-build-publish.sh $VERSION
