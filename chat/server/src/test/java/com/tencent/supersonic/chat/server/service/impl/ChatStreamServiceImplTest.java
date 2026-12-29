@@ -481,6 +481,93 @@ class ChatStreamServiceImplTest {
     }
 
     /**
+     * item 58：超长 editedStatement 服务端截断并带 server-truncated 标记后仍透传 onRunStart—— correct_sql ui-action
+     * 节点照常落库（不因超长 payload 写库失败被 onRunStart catch 静默吞掉）， run 本身不受影响正常结束
+     */
+    @Test
+    void overlongEditedStatementTruncatedButUiActionStillRecorded() throws Exception {
+        SemanticParseInfo stored = completedParseResp().getSelectedParses().get(0);
+        when(chatManageService.getParseInfo(100L, 2)).thenReturn(stored);
+        when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
+
+        String overlong = "SELECT 探测金额 FROM 数据 -- "
+                + "a".repeat(ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH + 500);
+        List<Event> events = run(ChatStreamReq.builder().runId("run-overlong").chatId(3)
+                .queryId(100L).parseId(2).editedStatement(overlong).build());
+
+        // 会话树收到截断后的文本：保留前缀 + 截断标记（含原始长度与上限）
+        ArgumentCaptor<String> editedCaptor = ArgumentCaptor.forClass(String.class);
+        verify(sessionTreeRecorder).onRunStart(eq(3L), any(), eq("run-overlong"), eq(100L), eq(2),
+                isNull(), editedCaptor.capture(), isNull(), eq(user));
+        String recorded = editedCaptor.getValue();
+        assertTrue(recorded.length() < overlong.length());
+        assertTrue(recorded.length() <= ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH,
+                "截断产物必须满足硬上限 ≤ " + ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH);
+        assertTrue(recorded.startsWith("SELECT 探测金额 FROM 数据 -- "));
+        assertTrue(recorded.contains("[server-truncated]"));
+        assertTrue(recorded.contains("原始长度 " + overlong.length() + " 字符"));
+        assertTrue(recorded.contains("上限 " + ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH));
+        // ui-action 节点照常记录、run 正常结束（节点不丢）
+        assertEquals("RUN_FINISHED", type(events.get(events.size() - 1)));
+        assertTrue(events.stream().noneMatch(e -> "RUN_ERROR".equals(e.type().name())));
+    }
+
+    /**
+     * item 58（review MEDIUM-1/MINOR-2）：截断契约——null 安全；等于/小于上限原样返回；
+     * 输出硬上限 ≤ 上限且幂等（二次应用不变、marker 原始长度准确）；覆盖 8001-9999 与 10000+ 原文
+     */
+    @Test
+    void editedStatementLimitBoundaryContract() {
+        org.junit.jupiter.api.Assertions.assertNull(ChatStreamReq.limitEditedStatement(null));
+        String boundary = "x".repeat(ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH);
+        assertEquals(boundary, ChatStreamReq.limitEditedStatement(boundary));
+        String under = "SELECT 1";
+        assertEquals(under, ChatStreamReq.limitEditedStatement(under));
+        assertFalse(ChatStreamReq.limitEditedStatement(under).contains("server-truncated"),
+                "不超限的文本不得被改动");
+
+        // 覆盖 8001-9999 与 10000+ 原文：硬上限、原始长度准确、幂等
+        for (int originalLength : new int[] {8001, 8_500, 9_000, 9_999, 10_000, 20_000}) {
+            String original = "y".repeat(originalLength);
+            String once = ChatStreamReq.limitEditedStatement(original);
+            assertTrue(once.length() <= ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH,
+                    "原文 " + originalLength + " 截断产物超硬上限：" + once.length());
+            assertTrue(once.contains("原始长度 " + originalLength + " 字符"),
+                    "原文 " + originalLength + " 的 marker 原始长度必须准确");
+            String twice = ChatStreamReq.limitEditedStatement(once);
+            assertEquals(once, twice, "原文 " + originalLength + " 二次应用必须幂等不变");
+        }
+    }
+
+    /**
+     * item 58（review MINOR-1）：截断边界落在代理对中间时不拆散增补字符（emoji）： 两种奇偶布局保证必有一次命中
+     * Character.isHighSurrogate 回退分支，产物无孤立代理且满足硬上限与幂等
+     */
+    @Test
+    void truncationAtSurrogateBoundaryNeverSplitsPair() {
+        // 全 emoji（9000 字符，代理对落在偶数位）与前置 1 个 ASCII（对齐奇移一位）：两种奇偶覆盖 cut 落点
+        String evenPairs = "\uD83D\uDE00".repeat(4500);
+        String oddShifted = "a" + evenPairs;
+        for (String original : new String[] {evenPairs, oddShifted}) {
+            String limited = ChatStreamReq.limitEditedStatement(original);
+            assertTrue(limited.length() <= ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH);
+            assertTrue(limited.contains("原始长度 " + original.length() + " 字符"));
+            assertNoLoneSurrogate(limited);
+            assertEquals(limited, ChatStreamReq.limitEditedStatement(limited), "必须幂等");
+        }
+    }
+
+    /** 产物中不得出现孤立高代理（代理对被截断拆散） */
+    private static void assertNoLoneSurrogate(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (Character.isHighSurrogate(text.charAt(i))) {
+                assertTrue(i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1)),
+                        "位置 " + i + " 代理对被拆散");
+            }
+        }
+    }
+
+    /**
      * item 55：反查不到 agentId（query 无记录/无 agent_id）时尽力而为不阻断流， 由执行侧 buildExecuteContext 兑现明确业务错误（见
      * ChatQueryServiceImplExecuteContextTest）
      */
