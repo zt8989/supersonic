@@ -47,3 +47,6 @@ docker/deploy/.env.*
 # Orca worktree setup hook 本地产物（机器差异覆盖与 worktree 派生环境说明，不入库）
 scripts/orca/setup.local.conf
 /WORKTREE_ENV.md
+
+# e2e 独立容器栈环境（test-all.sh e2e-up 首次自动生成：JWT secret / DB 密码 / 端口 / release 目录）
+scripts/e2e/e2e-stack.env

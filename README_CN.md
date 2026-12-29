@@ -195,6 +195,68 @@ CREATE TABLE IF NOT EXISTS s2_chat_tree (
 
 行为：写入路径挂在流式编排器（`SessionTreeRecorder`）上，功能开关 `chat.session.tree.enabled`（默认 `true`）；记录器任何失败只记日志、不影响流。历史刷新重建按开关从活跃链取该 queryId 最近一次 run 片段重放其 `a2ui` 节点；旧会话无树节点时回退旧表确定性重建（PR #73 机制），不回填。REST：`GET /api/chat/session/{chatId}/tree`（fork 点 + 分支摘要）与 `POST /api/chat/session/{chatId}/leaf`（`{nodeId}`；第一期仅服务端能力，候选时间线/切回交互后置；允许回退任意历史节点，旧分支保留）。LLM 上下文还原（活跃链 message 序列）为服务端方法，供审计/回放，不暴露 REST。已知取舍：self-consistency 多路调用 token 用量只落一条（首路为代表）；数据集内部 schema 变化在未改变 agent 数据集绑定时不会轮换 system hash。
 
+## 一键测试（worktree 测试工作流）
+
+仓库提供环境无关的一键测试入口 `scripts/test-all.sh`（Windows/cmd 用 `scripts\test-all.cmd`）：
+路径、端口、密钥一律经参数/环境变量注入，不硬编码本机环境；缺依赖/缺工具时给出明确提示，绝不静默失败。
+
+### worktree 创建即就绪（Orca setup hook）
+
+新建 Orca worktree 会自动完成测试环境准备：仓库根 `orca.yaml` 把 `scripts.setup` 接到 `scripts/orca/setup-worktree.sh`（仓库级参数在 `scripts/orca/worktree-setup.conf`，机器差异在 gitignored 的 `scripts/orca/setup.local.conf`；详见 `scripts/orca/README.md`）。
+hook 从主检出补缺 gitignored env 并为本 worktree 派生唯一端口/库名/compose 项目名（绝不占用宿主机 9080 主栈）、安装 webapp 与 `scripts/e2e` 依赖、检查后端工具链。
+它是**唯一**的环境/依赖准备入口（不再有第二套 `worktree-setup` 脚本）：`scripts/test-all.sh prepare` 直接委托同一个 hook，测试命令默认复用 hook 装好的 `node_modules`（缺失才装，`--install` 可强制重装），不会重复安装依赖。
+
+### 命令与覆盖范围
+
+| 命令 | 覆盖 | 说明 |
+| --- | --- | --- |
+| `scripts/test-all.sh check` | 依赖预检 | 只检查 java/maven/node/pnpm/容器引擎，不安装、不跑测试 |
+| `scripts/test-all.sh prepare` | 环境准备 | 委托 `scripts/orca/setup-worktree.sh`（Orca hook）；hook 缺失时回退为「预检 + 安装 webapp 依赖」 |
+| `scripts/test-all.sh backend` | 后端单元测试 | 全模块 `mvn test`；`--modules common,chat` 只测指定模块（含上游 `-am`，`--exact` 关闭）；`--` 后参数透传给 mvn |
+| `scripts/test-all.sh frontend` | 前端 jest + tsc + build | supersonic-chat-sdk：jest（CI 模式单次）+ tsc；supersonic-fe：tsc + build:os-local + verify-bundle；`--install/--skip-install/--skip-jest/--skip-tsc/--skip-build` 可分段 |
+| `scripts/test-all.sh all` | backend + frontend | 不含 e2e |
+| `scripts/test-all.sh e2e-prepare` | e2e 环境准备 | 容器引擎预检、`scripts/e2e` npm 依赖、`.env.e2e` 引导（从模板复制并指向容器栈端口）、playwright chromium |
+| `scripts/test-all.sh e2e-up` / `e2e-down [--purge]` / `e2e-status` | e2e 容器栈一键起停 | 独立 compose 项目：宿主端口缺省取 hook 派生的 `.env.e2e` / `docker/deploy/.env` 值（无则 19080 / 25432），**绝不占用宿主机 9080**；独立库（`supersonic_e2e`、独立数据卷）+ 首次 `e2e-up` 随机生成密钥（`scripts/e2e/e2e-stack.env`，已 gitignore） |
+| `scripts/test-all.sh e2e` | e2e 全流程 | prepare + 起栈 + playwright 跑用例；**owner 铁律：编码 worker 禁止执行**，由独立验收助手运行（HTML 报告见 `scripts/e2e/playwright-report/`） |
+
+注：supersonic-fe 的 jest 是脚手架遗留（引用的 `tests/` 目录从未入库），有真实用例时会自动运行，当前明确跳过并提示；前端单测在 `supersonic-chat-sdk`。
+supersonic-fe 的 tsc 当前因约 700 个存量遗留类型错误为红，`launchers/standalone` 的 `@SpringBootTest` 集成段也是既有红（均属既有基线、本工作流不修产品代码）：这两类阶段列入 `TEST_ALL_KNOWN_RED`（默认 `fe-tsc integration`），失败时显式标为 `[known-baseline]` 并计数、不计入退出码（`TEST_ALL_STRICT=1` 可提升为硬失败）；其余阶段照常执行，build 与 tsc 解耦、互不阻断。
+
+### 角色 × 阶段门禁（SOUL §4）
+
+| 角色 | 阶段 | 命令 | 覆盖 | 目标 / 上限（秒） |
+| --- | --- | --- | --- | --- |
+| 编码助手 | 单测 | `scripts/test-all.sh unit` | 后端全 reactor `mvn test`（排除集成类）+ 前端 chat-sdk jest / 两包 tsc | 180 / 300 |
+| 编码助手 | 集成 | `scripts/test-all.sh integration [--modules <path>]` | 受影响模块 @SpringBootTest 段（默认自动发现 launchers/standalone 下全部 @SpringBootTest 类——当前 15 个，`TEST_ALL_INTEGRATION_CLASSES` 可覆盖；upstream 仅编译不重复跑单测） | 300 / 600 |
+| 编码助手 | 冒烟 | `scripts/test-all.sh smoke` | 核心主链路：SQL 解析/方言改写核心模块（common, auth, headless/core）+ chat-sdk jest（聊天渲染核心链） | 180 / 300 |
+| 编码助手 | 提交前总门禁 | `scripts/test-all.sh gate` | unit → integration → smoke 顺序聚合退出码 | 600 / 900 |
+| 验收助手 | e2e | `scripts/test-all.sh e2e`（及 e2e-prepare / up / down / status） | 容器栈 + playwright 用例（编码 worker 禁跑） | 验收侧口径 |
+
+判定：每层跑完打印「实测 X s | 目标 Y s / 上限 Z s → 达标 / 达限超目标 / FAIL（超上限=不通过）」，超上限计入退出码。
+既有红阶段默认 `TEST_ALL_KNOWN_RED="fe-tsc integration"`（显式标为 `[known-baseline]` 并计数、不计入退出码；`TEST_ALL_STRICT=1` 提升为硬失败）。
+时长与集成类名单可用 `TEST_ALL_UNIT_TARGET/_LIMIT`、`TEST_ALL_INTEGRATION_TARGET/_LIMIT`、`TEST_ALL_SMOKE_TARGET/_LIMIT`、
+`TEST_ALL_GATE_TARGET/_LIMIT`、`TEST_ALL_INTEGRATION_CLASSES`、`TEST_ALL_INTEGRATION_MODULE` 覆盖（集成类默认自动发现 `@SpringBootTest`）。
+兼容入口 `backend` / `frontend` / `all` 保持可用（all = backend + frontend 全量聚合，不含 e2e）。口径差异：`backend` / `all` 的后端段是全 reactor `mvn test`（含既有红的 15 个 `@SpringBootTest` 集成类），`cmd_backend` 不套用 `TEST_ALL_KNOWN_RED` 豁免，当前基线下必然非 0；需要既有红豁免的门禁请用 `unit` / `gate`（`frontend` 与 `all` 的前端段共用 `cmd_frontend`，`fe-tsc` 豁免仍生效）。
+
+冒烟口径说明：需要起实例的冒烟归 e2e/验收车道；worktree 无服务环境下的冒烟采用「单元级核心主链路」——
+后端跑 SQL 解析 → 语义改写 → 方言适配的核心模块单测，前端跑聊天渲染核心链（chat-sdk jest），可在 ≤3min 内原生完成。
+
+### 依赖前提
+
+- 后端：JDK 17+、Maven 3.9+。
+- 前端：Node 18+（构建链按仓库约定经 `npx -y pnpm@<固定版本>` 引导，本机 pnpm 版本无关，见 `webapp/scripts/build-webapp.mjs`）。
+- e2e：docker（含 compose 插件）或 podman（`podman compose` / `podman-compose`）；跑用例另需 chromium（`e2e-prepare` 自动安装，`E2E_SKIP_BROWSER_INSTALL=1` 可跳过）。
+- 工具命令可整体覆盖：`JAVA_CMD/MVN_CMD/NODE_CMD/NPM_CMD/PNPM_BIN/E2E_COMPOSE`；端口/超时/栈细节：`E2E_WEB_PORT/E2E_PG_PORT/E2E_UP_TIMEOUT/SUPERSONIC_RELEASE_DIR/E2E_PG_IMAGE/E2E_JRE_IMAGE` 等，全部见 `scripts/test-all.sh` 头部说明。
+
+### e2e 容器栈
+
+`scripts/e2e/docker-compose.e2e.yml`（由 `e2e-up` 编排，docker compose / podman-compose 通用）：
+pgvector + 本地 release bind-mount 的 standalone，不构建镜像（改代码重打包后 `e2e-up` 即生效）。
+镜像缺省官方源（国内镜像源同 `docker/build.env` 约定经 `E2E_PG_IMAGE`/`E2E_JRE_IMAGE` 注入）。
+standalone release 用 `SUPERSONIC_RELEASE_DIR` 注入（自动探测 `assembly/build/supersonic-standalone-*`；
+否则先跑 `assembly/bin/supersonic-build.sh standalone` 并显式指定）。夹具恢复沿用 `scripts/e2e/setup-env.sh`
+（mocks / mysql / fixtures，见 `scripts/e2e/e2e-spec.md`）。
+
 ## 如何构建和部署
 
 请参考项目[文档](https://supersonicbi.github.io/docs/%E7%B3%BB%E7%BB%9F%E9%83%A8%E7%BD%B2/%E6%BA%90%E7%A0%81%E7%BC%96%E8%AF%91%E9%83%A8%E7%BD%B2/)。

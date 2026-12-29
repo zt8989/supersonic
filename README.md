@@ -213,6 +213,46 @@ Node payloads (full DDL in `launchers/standalone/src/main/resources/db/schema-*.
 
 Behavior: the write path hooks the stream orchestrator (`SessionTreeRecorder`) behind `chat.session.tree.enabled` (default `true`); recorder failures never break the stream. History rebuild reads the latest run segment of a queryId from the active chain and replays its `a2ui` nodes; chats without tree nodes fall back to the previous table-driven rebuild. REST: `GET /api/chat/session/{chatId}/tree` (fork points + branch summaries) and `POST /api/chat/session/{chatId}/leaf` (`{nodeId}`; server-side capability only — candidate timeline/switch UI comes later; rewinding to any historical node is allowed and old branches are kept). LLM context restore (active-chain message sequence) is a server-side service method for audit/replay, not exposed via REST. Known trade-offs: self-consistency multi-call token usage is persisted once (first call as representative); dataset-internal schema changes do not rotate the system hash until they change the agent's dataset binding.
 
+## One-click Testing (worktree test workflow)
+
+The repo ships an environment-agnostic one-click test entry: `scripts/test-all.sh` (Windows/cmd: `scripts\test-all.cmd`). Paths, ports and secrets are injected via arguments/environment variables only — nothing machine-specific is hardcoded; missing tools fail with explicit instructions instead of silently.
+
+### Worktree readiness (Orca setup hook)
+
+A newly created Orca worktree is test-ready automatically: repo-root `orca.yaml` wires `scripts.setup` to `scripts/orca/setup-worktree.sh` (parameters in `scripts/orca/worktree-setup.conf`, machine overrides in the gitignored `scripts/orca/setup.local.conf`; see `scripts/orca/README.md`). The hook copies missing gitignored env files, derives per-worktree ports/db/compose project (never touching the host 9080 stack), installs webapp + `scripts/e2e` dependencies and checks the backend toolchain. It is the **single** setup/dependency-install entry — there is no second `worktree-setup` script; `scripts/test-all.sh prepare` simply delegates to the same hook, and the test commands reuse the `node_modules` it installed (they only install when dependencies are missing, or with an explicit `--install`).
+
+| Command | Coverage | Notes |
+| --- | --- | --- |
+| `scripts/test-all.sh check` | dependency precheck | checks java/maven/node/pnpm/container engine only |
+| `scripts/test-all.sh prepare` | environment preparation | delegates to `scripts/orca/setup-worktree.sh` (the Orca hook); falls back to precheck + webapp install only when the hook is absent |
+| `scripts/test-all.sh backend` | backend unit tests | `mvn test` on all modules; `--modules common,chat` limits to modules (+ upstream `-am`, `--exact` to disable); args after `--` pass through to mvn |
+| `scripts/test-all.sh frontend` | frontend jest + tsc + build | supersonic-chat-sdk: jest (single CI run) + tsc; supersonic-fe: tsc + build:os-local + verify-bundle; `--install/--skip-install/--skip-jest/--skip-tsc/--skip-build` |
+| `scripts/test-all.sh all` | backend + frontend | excludes e2e |
+| `scripts/test-all.sh e2e-prepare` | e2e environment | container engine precheck, `scripts/e2e` npm deps, `.env.e2e` bootstrap, playwright chromium |
+| `scripts/test-all.sh e2e-up` / `e2e-down [--purge]` / `e2e-status` | e2e container stack one-click up/down | isolated compose project: host ports default to the hook-derived `.env.e2e` / `docker/deploy/.env` values (19080 / 25432 if absent) — **never host port 9080**; isolated database (`supersonic_e2e`, dedicated volume) and auto-generated secrets (`scripts/e2e/e2e-stack.env`, gitignored) |
+| `scripts/test-all.sh e2e` | full e2e | prepare + stack up + playwright run; **owner rule: coding workers must not execute e2e** — run by the dedicated acceptance assistant (HTML report in `scripts/e2e/playwright-report/`) |
+
+Note: supersonic-fe's jest setup is scaffolding legacy (the referenced `tests/` directory was never committed); it runs automatically once real cases exist, and is currently skipped with an explicit notice. Frontend unit tests live in `supersonic-chat-sdk`.
+supersonic-fe's tsc is currently red due to ~700 pre-existing legacy type errors (never gated by any pipeline; owner-pending), and the `launchers/standalone` `@SpringBootTest` integration segment is pre-existing red as well (existing baseline, not fixed by the test workflow). Such stages are listed in `TEST_ALL_KNOWN_RED` (default `fe-tsc integration`): their failures are reported explicitly as `[known-baseline]` with counts and excluded from the exit code (`TEST_ALL_STRICT=1` turns them into hard failures); every other stage keeps running — build is decoupled from tsc and does not block on it.
+
+### Role × stage gate (SOUL §4)
+
+| Role | Stage | Command | Coverage | Target / limit (s) |
+| --- | --- | --- | --- | --- |
+| coding worker | unit | `scripts/test-all.sh unit` | full-reactor backend `mvn test` (integration classes excluded) + frontend chat-sdk jest / both packages' tsc | 180 / 300 |
+| coding worker | integration | `scripts/test-all.sh integration [--modules <path>]` | @SpringBootTest segments of affected modules (default: every `@SpringBootTest` class discovered in launchers/standalone — 15 currently; `TEST_ALL_INTEGRATION_CLASSES` overrides; upstream modules compile only) | 300 / 600 |
+| coding worker | smoke | `scripts/test-all.sh smoke` | core main chain: SQL parsing / dialect rewrite core modules (common, auth, headless/core) + chat-sdk jest (chat rendering core) | 180 / 300 |
+| coding worker | pre-submit gate | `scripts/test-all.sh gate` | unit → integration → smoke, aggregated exit code | 600 / 900 |
+| acceptance worker | e2e | `scripts/test-all.sh e2e` (plus e2e-prepare / up / down / status) | container stack + playwright (coding workers must not run) | acceptance-side SLA |
+
+Each layer prints `measured Xs | target Ys / limit Zs → pass / over-target-but-in-limit / FAIL (over limit)`; over-limit failures count into the exit code. Pre-existing red stages default to `TEST_ALL_KNOWN_RED="fe-tsc integration"` (reported as `[known-baseline]` with counts, excluded from the exit code; `TEST_ALL_STRICT=1` makes them fail). Durations and the integration class list are overridable via `TEST_ALL_UNIT_TARGET/_LIMIT`, `TEST_ALL_INTEGRATION_TARGET/_LIMIT`, `TEST_ALL_SMOKE_TARGET/_LIMIT`, `TEST_ALL_GATE_TARGET/_LIMIT`, `TEST_ALL_INTEGRATION_CLASSES`, `TEST_ALL_INTEGRATION_MODULE` (the class list is auto-discovered from `@SpringBootTest` by default). The compatibility entries `backend` / `frontend` / `all` remain (all = backend + frontend full aggregate, no e2e). Known-baseline divergence: `backend` / `all` run the full-reactor `mvn test`, which includes the 15 pre-existing-red `@SpringBootTest` integration classes, and `cmd_backend` does not map them to `TEST_ALL_KNOWN_RED` — so `backend` / `all` exit non-zero on the current baseline; use `unit` / `gate` for baseline-aware gating (`frontend` and the frontend half of `all` share `cmd_frontend`, so the `fe-tsc` exemption still applies there).
+
+Smoke definition: instance-boot smoke belongs to the e2e/acceptance lane; in a service-less worktree, smoke means a "unit-level core main chain" — backend tests of the SQL parse → semantic rewrite → dialect adaptor core modules, plus the chat rendering core chain (chat-sdk jest), natively finished within ≤3min.
+
+Prerequisites: JDK 17+ and Maven 3.9+ for the backend; Node 18+ for the frontend (pnpm is bootstrapped via `npx -y pnpm@<pinned>` per repo convention, see `webapp/scripts/build-webapp.mjs`); docker (compose plugin) or podman for the e2e stack. Tool commands are overridable via `JAVA_CMD/MVN_CMD/NODE_CMD/NPM_CMD/PNPM_BIN/E2E_COMPOSE`; ports/timeout/stack details via `E2E_WEB_PORT/E2E_PG_PORT/E2E_UP_TIMEOUT/SUPERSONIC_RELEASE_DIR/E2E_PG_IMAGE/E2E_JRE_IMAGE` etc. — see the header of `scripts/test-all.sh`.
+
+The e2e stack (`scripts/e2e/docker-compose.e2e.yml`, orchestrated by `e2e-up`, works with docker compose and podman-compose): pgvector plus a standalone bound-mount from the local release — no image builds; image defaults are official sources (override via `E2E_PG_IMAGE`/`E2E_JRE_IMAGE` for mirrors, same convention as `docker/build.env`). Re-package and `e2e-up` again to pick up changes; provide the release via `SUPERSONIC_RELEASE_DIR` (auto-detected under `assembly/build/supersonic-standalone-*`, or build it first with `assembly/bin/supersonic-build.sh standalone`). Fixture recovery keeps using `scripts/e2e/setup-env.sh` (mocks / mysql / fixtures, see `scripts/e2e/e2e-spec.md`).
+
 ## How to build and deploy
 
 ## Build and Development
