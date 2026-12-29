@@ -16,7 +16,7 @@
 #   - 后端主机名经 env 注入（BACKEND_HOST，默认 supersonic-app 即本文件应用服务名），
 #     nginx 配置不写死任何容器名；DNS resolver 启动时从 /etc/resolv.conf 自动探测
 #     （Docker=127.0.0.11，Podman netavark=网关 IP），可用 NGX_RESOLVER 显式覆盖
-#   - PG 使用持久 named volume（见 volumes 段，物理卷名沿用历史名保数据连续）
+#   - PG 使用持久 named volume（物理卷名中性：supersonic_pg_data；存量数据一次性迁移见 README）
 #   - PG 对宿主机暴露 PG_HOST_PORT（默认 15432，供 pg_dump/psql 等管理），
 #     应用走 compose 内网访问 PG
 #   - 全部容器 restart: "no"（按需启停，不自动重启）
@@ -90,13 +90,13 @@ services:
       - supersonic-net
 
 volumes:
-  # compose 内键名中性；物理卷名用 name: 钔在既有数据卷（supersonic_pg_9080_data /
-  # supersonic_app_9080_logs），保证既有部署数据连续不丢；后续如需中性物理卷名，
-  # 先 pg_dump 迁数据再改（不属于本文件职责）。
+  # 物理卷名中性（不带端口号）；默认按新卷名启动。存量数据一次性迁移步骤见同目录
+  # README.md「存量数据卷一次性迁移」节（pg_dump 恢复或 podman volume export/import，
+  # 全程变量驱动、不写死环境路径）。
   pg_data:
-    name: supersonic_pg_9080_data
+    name: supersonic_pg_data
   app_logs:
-    name: supersonic_app_9080_logs
+    name: supersonic_app_logs
 
 networks:
   supersonic-net:

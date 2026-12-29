@@ -46,10 +46,53 @@ podman compose --env-file .env -f docker-compose-deploy.yml down   # 数据卷�
 - `supersonic-webapp`（nginx）：宿主 `${WEB_HOST_PORT:-9080}` → 容器 80，**唯一对外入口**；静态资源直接服务，API 反代后端。
 - `supersonic-app`：不暴露宿主机端口，仅 compose 内网可见。
 - `supersonic-pg`：宿主 `${PG_HOST_PORT:-15432}` 供管理；应用走内网。
-- 全部容器 `restart: "no"`（按需启停，不自动重启）；PG 数据在 named volume（物理卷名沿用既有部署的数据卷，保数据连续）。
+- 全部容器 `restart: "no"`（按需启停，不自动重启）；PG 数据在 named volume（物理卷名中性 `supersonic_pg_data`，存量数据一次性迁移见下节）。
 - webapp 反代目标由 `BACKEND_HOST`/`BACKEND_PORT` 注入（默认 `supersonic-app:9080`，服务名中性）；DNS resolver 由容器启动时自动探测 `/etc/resolv.conf`（Docker=127.0.0.11，Podman netavark=网关 IP），需要时用 `NGX_RESOLVER` 覆盖。
 
-## 3. 多实例验收
+## 3. 存量数据卷一次性迁移（旧部署 → 新中性卷名）
+
+物理卷名已全部中性化（`supersonic_pg_data` / `supersonic_app_logs`），默认按**新卷名**启动；若存在带旧后缀的存量数据卷（历史部署），首次切换前做一次迁移即可，后续不再需要。
+
+变量驱动、不写死环境路径；按需覆盖变量即可。前提：旧栈已停（`podman ps` 确认旧 PG 容器已 Exited），避免导出时数据变动：
+
+```bash
+cd docker/deploy
+# 旧卷名只出现在变量默认值里，不同环境可覆盖
+OLD_PG_VOLUME=${OLD_PG_VOLUME:-supersonic_pg_9080_data}
+NEW_PG_VOLUME=${NEW_PG_VOLUME:-supersonic_pg_data}
+
+# 方式 A（推荐）：逻辑迁移 pg_dump → 恢复（跨 PG 大版本也安全）
+DUMP_FILE=${DUMP_FILE:-./pg-old.dump}
+#   1) 用旧卷临时起一个一次性 PG 容器（挂载点是 PG 官方镜像标准数据目录，非宿主环境路径；
+#      数据目录已初始化，镜像不会再跑 initdb，本地套接字免密导出）
+podman run --rm -d --name supersonic-pg-migrate \
+  -v "${OLD_PG_VOLUME}:/var/lib/postgresql/data" docker.io/pgvector/pgvector:0.8.0-pg17
+sleep 5
+podman exec supersonic-pg-migrate pg_dump -U supersonic -d supersonic -Fc > "${DUMP_FILE}"
+podman rm -f supersonic-pg-migrate
+#   2) 起新栈的 PG（新卷），把 dump 从宿主变量路径灌回（全程变量，无硬编码路径）
+podman compose --env-file .env -f docker-compose-deploy.yml up -d supersonic-pg
+sleep 8
+PG_CTR=$(podman ps --format '{{.Names}}' | grep 'supersonic-pg' | head -1)
+podman exec -i "${PG_CTR}" pg_restore -U supersonic -d supersonic --clean --if-exists < "${DUMP_FILE}"
+podman compose --env-file .env -f docker-compose-deploy.yml up -d   # 起完整栈
+rm -f "${DUMP_FILE}"
+```
+
+```bash
+# 方式 B：物理卷直接复制（同 PG 大版本、停机窗口内做；数据目录是镜像标准路径，非宿主环境路径）
+OLD_PG_VOLUME=${OLD_PG_VOLUME:-supersonic_pg_9080_data}
+NEW_PG_VOLUME=${NEW_PG_VOLUME:-supersonic_pg_data}
+podman volume export "${OLD_PG_VOLUME}" --output pg-old.tar
+podman volume create "${NEW_PG_VOLUME}"
+podman volume import "${NEW_PG_VOLUME}" pg-old.tar && rm -f pg-old.tar
+# 注意：旧卷若由旧版 PG 镜像创建，PG 大版本不一致时用方式 A。
+```
+
+- `app_logs` 卷只存运行日志，无需迁移，新卷直接启用。
+- 迁移完成、新栈验证通过后，旧卷可 `podman volume rm <旧卷名>` 清理（先确认不再回滚）。
+
+## 4. 多实例验收
 
 ```bash
 cd docker/deploy

@@ -150,9 +150,18 @@ if [ -f "$DEPLOY_YML" ]; then
   else
     echo "FAIL  restart: \"no\" 数量=$RESTART_TOTAL，应为 3"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("restart no x3")
   fi
-  check "PG 数据卷 named volume（物理卷名钟定既有数据卷保连续）" "$DEPLOY_YML" -q -F -- 'pg_data:/var/lib/postgresql/data'
+  check "PG 数据卷 named volume（物理卷名中性 supersonic_pg_data）" "$DEPLOY_YML" -q -F -- 'pg_data:/var/lib/postgresql/data'
+  check "PG 物理卷名中性无 9080 后缀" "$DEPLOY_YML" -q -F -- 'name: supersonic_pg_data'
+  check "日志物理卷名中性无 9080 后缀" "$DEPLOY_YML" -q -F -- 'name: supersonic_app_logs'
+  # 卷名/命名一律中性：deploy+accept 两个 yml 非注释行不得出现带 9080 的卷名/命名（owner 约束）
+  BAD_VNAME=$(grep -v '^[[:space:]]*#' "$DEPLOY_YML" "$ACC" | grep -E 'supersonic_[a-zA-Z_]*9080|9080_(data|logs|pg|app|webapp|net)' || true)
+  if [ -z "$BAD_VNAME" ]; then
+    echo "PASS  compose 无带 9080 的卷名/命名"; PASS=$((PASS + 1))
+  else
+    echo "FAIL  发现带 9080 的卷名/命名: $BAD_VNAME"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("中性卷名/命名")
+  fi
   # 非注释行中的 9080 只能以 ${VAR:-9080} 默认值形式出现（owner 约束：9080 不是专属命名）
-  BAD9080=$(grep -v '^[[:space:]]*#' "$DEPLOY_YML" | grep '9080' | grep -v ':-9080' | grep -v 'name: supersonic_pg_9080_data' | grep -v 'name: supersonic_app_9080_logs' || true)
+  BAD9080=$(grep -v '^[[:space:]]*#' "$DEPLOY_YML" | grep '9080' | grep -v ':-9080'  || true)
   if [ -z "$BAD9080" ]; then
     echo "PASS  9080 仅作为 \${VAR:-9080} 默认值出现，无端口专属命名"; PASS=$((PASS + 1))
   else
@@ -178,7 +187,7 @@ if [ -f "$DEPLOY_YML" ]; then
   else
     echo "FAIL  验收模板 restart: \"no\" 数量=$ACC_RESTART，应为 3"; FAIL=$((FAIL + 1)); FAILED_CHECKS+=("accept template restart no x3")
   fi
-  BAD9080_ACC=$(grep -v '^[[:space:]]*#' "$ACC" | grep '9080' | grep -v ':-9080' | grep -v 'name: supersonic_pg_9080_data' | grep -v 'name: supersonic_app_9080_logs' || true)
+  BAD9080_ACC=$(grep -v '^[[:space:]]*#' "$ACC" | grep '9080' | grep -v ':-9080'  || true)
   if [ -z "$BAD9080_ACC" ]; then
     echo "PASS  验收模板 9080 仅作为默认值出现"; PASS=$((PASS + 1))
   else
