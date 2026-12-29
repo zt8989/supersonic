@@ -39,6 +39,11 @@ public class ChatStreamReq {
     /** 切换候选 run：目标 parseId */
     private Integer parseId;
 
+    /**
+     * 修正 S2SQL 重执行（correct_sql）标记：仅用于会话树 ui-action 落库（item 55）， 服务端永不执行该文本（永远执行已落库解析，无任意 SQL 执行入口）
+     */
+    private String editedStatement;
+
     /** 跳过大模型解析（规则路径，供 e2e/回退场景） */
     private boolean disableLLM = false;
 
@@ -83,6 +88,9 @@ public class ChatStreamReq {
         if (parseId == null && forwardedProps.get("parseId") != null) {
             parseId = mapper.convertValue(forwardedProps.get("parseId"), Integer.class);
         }
+        if (editedStatement == null && forwardedProps.get("editedStatement") != null) {
+            editedStatement = str(forwardedProps.get("editedStatement"));
+        }
         if (dateInfo == null && forwardedProps.get("dateInfo") != null) {
             dateInfo = mapper.convertValue(forwardedProps.get("dateInfo"),
                     com.tencent.supersonic.common.pojo.DateConf.class);
@@ -91,8 +99,8 @@ public class ChatStreamReq {
             dimensionFilters = mapper.convertValue(forwardedProps.get("dimensionFilters"),
                     new com.fasterxml.jackson.core.type.TypeReference<java.util.Set<com.tencent.supersonic.headless.api.pojo.request.QueryFilter>>() {});
         }
-        // 注意：不接受前端下发的 editedStatement/SQL 文本，服务端永远执行已落库解析，
-        // 不存在任意 SQL 执行入口（对齐上游，聊天卡片不提供编辑/执行 SQL 功能）
+        // 注意：editedStatement 仅用于会话树 correct_sql ui-action 记录（item 55），不进入任何
+        // 执行链路；服务端永远执行已落库解析，不存在任意 SQL 执行入口（对齐上游）
     }
 
     private static String str(Object value) {

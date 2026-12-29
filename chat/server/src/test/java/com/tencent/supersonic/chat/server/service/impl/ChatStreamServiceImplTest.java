@@ -13,6 +13,7 @@ import com.tencent.supersonic.chat.api.pojo.request.ChatExecuteReq;
 import com.tencent.supersonic.chat.api.pojo.request.ChatParseReq;
 import com.tencent.supersonic.chat.api.pojo.response.ChatParseResp;
 import com.tencent.supersonic.chat.api.pojo.response.QueryResult;
+import com.tencent.supersonic.chat.server.persistence.dataobject.ChatQueryDO;
 import com.tencent.supersonic.chat.server.service.ChatManageService;
 import com.tencent.supersonic.chat.server.service.ChatQueryService;
 import com.tencent.supersonic.chat.server.service.ChatSessionTreeService;
@@ -45,6 +46,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -439,6 +442,65 @@ class ChatStreamServiceImplTest {
         assertEquals("RUN_FINISHED", type(events.get(events.size() - 1)));
     }
 
+    /**
+     * item 55：correct（修正 S2SQL）重执行请求缺 agentId（e2e session-tree③ 现场）： 服务端从已落库
+     * query（s2_chat_query.agent_id）反查补齐，执行链路与会话树拿到同一 agent， 不再以 null agentId 走到
+     * ExecuteContext.getAgent() == null NPE； editedStatement 仅作会话树 correct_sql ui-action 记录，不进入执行链路
+     */
+    @Test
+    void correctReexecWithoutAgentIdBackfillsFromStoredQuery() throws Exception {
+        SemanticParseInfo stored = completedParseResp().getSelectedParses().get(0);
+        when(chatManageService.getParseInfo(100L, 2)).thenReturn(stored);
+        ChatQueryDO storedQuery = new ChatQueryDO();
+        storedQuery.setQuestionId(100L);
+        storedQuery.setAgentId(6);
+        when(chatManageService.getChatQueryDO(100L)).thenReturn(storedQuery);
+        when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
+
+        String editedStatement =
+                "SELECT 探测金额, 公司名称 FROM 数据集 GROUP BY 公司名称 ORDER BY 探测金额 DESC LIMIT 10";
+        List<Event> events = run(ChatStreamReq.builder().runId("run-correct").chatId(3)
+                .queryId(100L).parseId(2).editedStatement(editedStatement).build());
+
+        // 会话树收到补齐后的 agentId + editedStatement（correct_sql ui-action 落库依据）
+        ArgumentCaptor<Integer> runStartAgentId = ArgumentCaptor.forClass(Integer.class);
+        ArgumentCaptor<String> runStartEditedStatement = ArgumentCaptor.forClass(String.class);
+        verify(sessionTreeRecorder).onRunStart(eq(3L), runStartAgentId.capture(), eq("run-correct"),
+                eq(100L), eq(2), isNull(), runStartEditedStatement.capture(), isNull(), eq(user));
+        assertEquals(6, runStartAgentId.getValue());
+        assertEquals(editedStatement, runStartEditedStatement.getValue());
+
+        // 服务端执行拿到补齐后的 agentId（SqlExecutor 记忆回写 ExecuteContext.getAgent() 不再为 null）
+        ArgumentCaptor<ChatExecuteReq> captor = ArgumentCaptor.forClass(ChatExecuteReq.class);
+        verify(chatQueryService).execute(captor.capture());
+        assertEquals(6, captor.getValue().getAgentId());
+
+        // 不触发解析（执行已落库解析），run 正常结束
+        verify(chatQueryService, never()).parse(any());
+        assertEquals("RUN_FINISHED", type(events.get(events.size() - 1)));
+    }
+
+    /**
+     * item 55：反查不到 agentId（query 无记录/无 agent_id）时尽力而为不阻断流， 由执行侧 buildExecuteContext 兑现明确业务错误（见
+     * ChatQueryServiceImplExecuteContextTest）
+     */
+    @Test
+    void correctReexecBackfillIsBestEffortWhenQueryRecordMissing() throws Exception {
+        SemanticParseInfo stored = completedParseResp().getSelectedParses().get(0);
+        when(chatManageService.getParseInfo(100L, 2)).thenReturn(stored);
+        when(chatManageService.getChatQueryDO(100L)).thenReturn(null);
+        when(chatQueryService.execute(any()))
+                .thenThrow(new IllegalStateException("执行失败：agent 无法解析"));
+
+        List<Event> events = run(ChatStreamReq.builder().runId("run-correct-no-agent").chatId(3)
+                .queryId(100L).parseId(2).editedStatement("SELECT 1").build());
+
+        // 反查无果不抛出阻断流：落 RUN_ERROR 终态 + 真实原因（执行侧明确报错）
+        RunErrorEvent last = (RunErrorEvent) events.get(events.size() - 1);
+        assertEquals("RUN_ERROR", last.type().name());
+        assertTrue(last.message().contains("agent 无法解析"));
+    }
+
     @Test
     void streamPropagatesE2eScenarioIntoExecutorThreadAndCleansUp() throws Exception {
         java.util.concurrent.atomic.AtomicReference<String> seenInExecutor =
@@ -603,8 +665,10 @@ class ChatStreamServiceImplTest {
         assertTrue(captor.getValue().getErrorMsg().contains("服务端执行失败"));
     }
 
-    /** 底层 SQL 执行失败（JdbcExecutor 吞掉异常放进 errorMsg 正常返回，如 ORA-00907）：
-     * 数据查询节点必须渲染失败态与真实原因，不能按成功空结果渲染导致前端永远"数据查询中" */
+    /**
+     * 底层 SQL 执行失败（JdbcExecutor 吞掉异常放进 errorMsg 正常返回，如 ORA-00907）：
+     * 数据查询节点必须渲染失败态与真实原因，不能按成功空结果渲染导致前端永远"数据查询中"
+     */
     @Test
     void swallowedSqlFailureEmitsResultErrorInsteadOfEmptySuccess() throws Exception {
         when(chatQueryService.parse(any())).thenReturn(completedParseResp());
@@ -618,8 +682,8 @@ class ChatStreamServiceImplTest {
         failed.setErrorMsg("ORA-00907: missing right parenthesis");
         when(chatQueryService.execute(any())).thenReturn(failed);
 
-        List<Event> events = run(ChatStreamReq.builder().runId("run-ora")
-                .queryText("各部门访问量").chatId(3).agentId(1).build());
+        List<Event> events = run(ChatStreamReq.builder().runId("run-ora").queryText("各部门访问量")
+                .chatId(3).agentId(1).build());
 
         // RUN_ERROR 终态带数据库真实错误（ORA 原文透传）
         RunErrorEvent last = (RunErrorEvent) events.get(events.size() - 1);
@@ -627,8 +691,8 @@ class ChatStreamServiceImplTest {
         assertTrue(last.message().contains("ORA-00907"));
         // 数据查询节点渲染失败态：result_node / result_view 带 errorText 绑定
         List<CustomEvent> a2ui = a2uiEvents(events);
-        List<Map<String, Object>> errorComponents = (List<Map<String, Object>>) a2uiPayload(a2ui,
-                a2ui.size() - 1).get("components");
+        List<Map<String, Object>> errorComponents =
+                (List<Map<String, Object>>) a2uiPayload(a2ui, a2ui.size() - 1).get("components");
         Map<String, Object> resultNode = findComponent(errorComponents, "result_node_100");
         assertEquals(Map.of("@path", "/resultError"), resultNode.get("errorText"));
         Map<String, Object> resultView = findComponent(errorComponents, "result_view_100");
@@ -672,8 +736,8 @@ class ChatStreamServiceImplTest {
         assertEquals("RUN_ERROR", last.type().name());
         assertTrue(last.message().contains("ORA-00907"));
         List<CustomEvent> a2ui = a2uiEvents(events);
-        List<Map<String, Object>> errorComponents = (List<Map<String, Object>>) a2uiPayload(a2ui,
-                a2ui.size() - 1).get("components");
+        List<Map<String, Object>> errorComponents =
+                (List<Map<String, Object>>) a2uiPayload(a2ui, a2ui.size() - 1).get("components");
         Map<String, Object> resultNode = findComponent(errorComponents, "result_node_100");
         assertEquals(Map.of("@path", "/resultError"), resultNode.get("errorText"));
     }
