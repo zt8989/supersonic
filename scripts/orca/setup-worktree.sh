@@ -142,7 +142,8 @@ if [ -n "$MAIN_ROOT" ] && [ -d "$MAIN_ROOT" ]; then
     MAIN_IS_SELF=1
     step_end SKIP "ORCA_ROOT_PATH 即本目录（主检出自跑），env 补缺步骤将跳过"
   else
-    step_end PASS "主检出=${MAIN_ROOT}（来源：${ORCA_ROOT_PATH:+ORCA_ROOT_PATH}${ORCA_ROOT_PATH:-git worktree list}）"
+    if [ -n "$ORCA_ROOT_PATH" ]; then src="ORCA_ROOT_PATH 注入"; else src="git worktree list 兜底"; fi
+    step_end PASS "主检出=${MAIN_ROOT}（来源：${src}）"
   fi
 else
   MAIN_ROOT=""
@@ -331,10 +332,11 @@ E2EDIR="$WT/$ORCA_SETUP_E2E_DIR"
 # playwright 要求 node ≥20：优先用 nvm 的 ORCA_SETUP_E2E_NODE_VERSION 版本（缺该版本则回退当前 PATH node）
 e2e_node_note=""
 if [ -n "$ORCA_SETUP_E2E_NODE_VERSION" ]; then
-  cand_e="$nvm_dir/versions/node/v$ORCA_SETUP_E2E_NODE_VERSION/bin"
-  if [ -x "$cand_e/node" ]; then
-    PATH="$cand_e:$PATH"; export PATH
-    e2e_node_note="e2e node=v$ORCA_SETUP_E2E_NODE_VERSION(nvm)；"
+  # 主版本号前缀匹配 nvm 已装的最高版本（conf 写 "20" 可命中 v20.10.0 等）
+  best_e=$(ls -1 "$nvm_dir/versions/node" 2>/dev/null | grep -E "^v${ORCA_SETUP_E2E_NODE_VERSION}\." | sort -V | tail -n1)
+  if [ -n "$best_e" ] && [ -x "$nvm_dir/versions/node/$best_e/bin/node" ]; then
+    PATH="$nvm_dir/versions/node/$best_e/bin:$PATH"; export PATH
+    e2e_node_note="e2e node=$best_e(nvm)；"
   fi
 fi
 E2E_NODE_V=$(command -v node >/dev/null 2>&1 && node -v || echo missing)
@@ -409,7 +411,17 @@ for p in "$WEB_PORT" "$PG_PORT" "$THINK_PORT" "$S2SQL_PORT"; do
   port_excluded "$p" && clash="$clash $p(命中排除表)"
 done
 if command -v docker >/dev/null 2>&1; then
-  main_ports=$(docker ps 2>/dev/null | grep -oE '(0\.0\.0\.0|\[::\]):[0-9]+' | grep -oE '[0-9]+$' | sort -un)
+  # docker ps 加 10s 上限：容器栈冷启动可能拖到分钟级，只读核对不能卡住整个 hook
+  dpf=$(mktemp "${TMPDIR:-/tmp}/orca-setup-dockerps.XXXXXX")
+  docker ps --format '{{.Ports}}' > "$dpf" 2>/dev/null &
+  dp_pid=$!
+  dp_i=0
+  while [ "$dp_i" -lt 10 ] && kill -0 "$dp_pid" 2>/dev/null; do sleep 1; dp_i=$((dp_i+1)); done
+  kill "$dp_pid" 2>/dev/null
+  wait "$dp_pid" 2>/dev/null
+  main_ports=$(grep -oE '(0\.0\.0\.0|\[::\]):[0-9]+' "$dpf" 2>/dev/null | grep -oE '[0-9]+$' | sort -un)
+  rm -f "$dpf"
+  [ "$dp_i" -ge 10 ] && log "docker ps 超 10s 未响应，跳过 docker 侧核对（本机探测已做）"
   for p in "$WEB_PORT" "$PG_PORT" "$THINK_PORT" "$S2SQL_PORT"; do
     [ -n "$p" ] || continue
     printf '%s\n' "$main_ports" | grep -qx "$p" && clash="$clash $p(主栈 docker 已发布)"
