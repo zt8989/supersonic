@@ -159,8 +159,8 @@ class OracleAdaptorTest {
                 adaptor.appendLimit("SELECT field_a, COUNT(1) FROM t_1 GROUP BY field_a "
                         + "ORDER BY field_a DESC", 1000));
         assertEquals(
-                "SELECT * FROM (WITH t AS (SELECT field_a FROM t_1) SELECT field_a FROM t) "
-                        + "WHERE ROWNUM <= 1000",
+                "WITH t AS (SELECT field_a FROM t_1) "
+                        + "SELECT * FROM (SELECT field_a FROM t) WHERE ROWNUM <= 1000",
                 adaptor.appendLimit("WITH t AS (SELECT field_a FROM t_1) SELECT field_a FROM t",
                         1000));
     }
