@@ -201,7 +201,10 @@ class QueryStructReqBuildSqlTest {
         assertNotNull(sql);
         assertTrue(sql.contains("SUM(授信申请金额)"), sql);
         assertTrue(containsIgnoreCase(sql, "COUNT(DISTINCT 授信进件客户数)"), sql);
-        assertTrue(sql.contains("COUNT(1)"), sql);
+        // 无 defaultAgg 的指标在 NONE 聚合下回退为 SUM（保留指标列引用）；
+        // 旧的 COUNT(1) 渲染会丢指标列，导致 ParseInfoFormatProcessor 反提清空 metrics、
+        // 翻译器 join 图丢模型（MetricTest 回归）
+        assertTrue(sql.contains("SUM(记录数)"), sql);
         parseToPlainSelect(sql);
     }
 }

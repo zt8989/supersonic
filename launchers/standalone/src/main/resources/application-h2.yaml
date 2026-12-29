@@ -6,6 +6,9 @@ spring:
     password: semantic
   sql:
     init:
+      # SQL 脚本（schema/data）均为 UTF-8；不显式指定编码时 Spring 会用平台默认字符集
+      # （Windows 中文环境为 GBK）读取，导致歌手名等维度值乱码、词典匹配失效（DetailTest 回归）
+      encoding: UTF-8
       schema-locations: classpath:db/schema-h2.sql,classpath:db/schema-h2-demo.sql
       data-locations: classpath:db/data-h2.sql,classpath:db/data-h2-demo.sql
   h2:

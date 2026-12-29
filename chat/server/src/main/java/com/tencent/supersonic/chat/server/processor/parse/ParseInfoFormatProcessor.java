@@ -95,8 +95,11 @@ public class ParseInfoFormatProcessor implements ParseResultProcessor {
         DataSetSchema dsSchema = semanticLayerService.getDataSetSchema(dataSetId);
 
         // extract date filter from S2SQL
+        // 只在解析结果缺失时间范围时才从 S2SQL 回填：规则解析（TimeRangeParser）产出的 dateInfo
+        // 带 unit/period/detectWord，且右开区间在 S2SQL 里写作 < endDate+1，盲目回填会把
+        // 已解析好的 dateInfo 改写成 endDate 多一天、unit 退化为默认值（MetricTest 回归）。
         try {
-            if (!CollectionUtils.isEmpty(expressions)) {
+            if (!CollectionUtils.isEmpty(expressions) && Objects.isNull(parseInfo.getDateInfo())) {
                 parseInfo.setDateInfo(extractDateFilter(expressions, dsSchema));
             }
         } catch (Exception e) {
@@ -111,11 +114,13 @@ public class ParseInfoFormatProcessor implements ParseResultProcessor {
             log.error("failed to extract dimension filters:", e);
         }
 
-        // extract metrics from S2SQL
+        // extract metrics from S2SQL 并合并进解析出的 metrics：规则解析已经根据 schema
+        // 命中解析出指标集合，而 NONE 聚合口径的指标在 S2SQL 中被渲染为 COUNT(1)、不带
+        // 指标列名，直接覆盖会把解析结果 metrics 清空（MetricTest 回归）。
         List<String> allFields =
                 filterDateField(dsSchema, SqlSelectHelper.getAllSelectFields(s2SQL));
         Set<SchemaElement> metrics = matchSchemaElements(allFields, dsSchema.getMetrics());
-        parseInfo.setMetrics(metrics);
+        parseInfo.getMetrics().addAll(metrics);
 
         // extract dimensions from S2SQL
         if (QueryType.AGGREGATE.equals(parseInfo.getQueryType())) {
