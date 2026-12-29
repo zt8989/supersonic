@@ -4,6 +4,7 @@
 收口文档：耗时/冗余步骤清单（附证据）、可落地优化项与落地状态、金样/夹具覆盖现状、
 串行锁守卫排查结论（守卫侧修）。实施细节见 `E2E_OPT_ROUNDC_IMPL_REPORT.md`（Round C
 实施报告，items 1-9）与 `GOLDEN_REWRITE_COVERAGE.md`（REWRITE_MULTI_TURN 金样覆盖）。
+（两文均在 scripts/e2e/ 下）
 
 ## 一、两轮验收耗时/冗余步骤清单（证据）
 
