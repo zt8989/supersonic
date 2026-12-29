@@ -31,6 +31,19 @@ bash scripts/orca/setup-worktree.sh   # 任意 worktree 内可手动重跑（Win
 
 失败不静默：任一步 FAIL 时脚本非 0 退出并在汇总里点名，但不会阻断 worktree 创建；修完重跑脚本即可（幂等）。
 
+## 与一键测试入口 `scripts/test-all.sh` 的分工
+
+本 hook 是**唯一**的环境/依赖准备入口（不再有第二套 `scripts/worktree-setup.sh`）；测试执行与门禁判定统一走仓库根的 `scripts/test-all.sh`（Windows：`scripts\test-all.cmd`）：
+
+| 阶段 | 入口 | 说明 |
+| --- | --- | --- |
+| 环境/依赖准备 | 本 hook（`orca.yaml` 自动触发；手动：`bash scripts/orca/setup-worktree.sh`） | env 补缺 + 端口派生 + webapp pnpm 安装 + `scripts/e2e` 依赖 + 后端检查 |
+| `prepare` | `bash scripts/test-all.sh prepare` | 直接委托本 hook（同一个脚本），不重复安装依赖 |
+| 测试/门禁 | `bash scripts/test-all.sh unit \| integration \| smoke \| gate` | 角色分层 + 时长门禁对照（SOUL §4）；默认复用 hook 装好的 `node_modules`（缺失才装，`--install` 可强制重装） |
+| e2e | `bash scripts/test-all.sh e2e`（验收助手；编码 worker 禁跑） | 容器栈宿主端口缺省取本 hook 派生写入 `.env.e2e` / `docker/deploy/.env` 的值（即本 worktree 唯一端口），仍绝不占用 9080 |
+
+两侧零硬编码：端口/路径/镜像源全部经 conf/环境变量注入；本 hook 的 conf（`worktree-setup.conf` + gitignored `setup.local.conf`）是 worktree 端口派生的单一来源，`test-all.sh` 只读取其产物，不另搞一套派生。
+
 ## 环境变量（Orca 注入，脚本依赖）
 
 - `ORCA_WORKTREE_PATH` = 本 worktree 绝对路径；`ORCA_ROOT_PATH` = 主检出绝对路径；

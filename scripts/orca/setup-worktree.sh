@@ -379,12 +379,14 @@ $(for r in "${ENV_ROWS[@]:-}"; do [ -n "$r" ] && printf -- '- %s\n' "$r"; done)
 （accept-template 的卷按 <project>_pg_data 自动命名；网络与容器名同前缀，down 即清）
 
 ## 一键测试命令（hook 就绪后应全部可直接跑）
+- 一键入口（角色分层，含时长门禁对照）：bash scripts/test-all.sh unit | integration | smoke | gate
+  （Windows/cmd：scripts\test-all.cmd …；依赖已由 hook 装好，不会重复安装；详见 README「一键测试」）
 - 前端单测（chat-sdk jest；CI=1 防止进 watch）：cd webapp/packages/chat-sdk && CI=1 pnpm test -- --testPathPattern=<关键字>
 - 前端单测（supersonic-fe max jest）：cd webapp && CI=1 pnpm --filter supersonic-fe test
 - 前端 tsc：cd webapp && pnpm --filter supersonic-fe tsc
 - 前端构建：cd webapp && pnpm build
 - 后端：mvn test（JDK17；依赖走共享 ~/.m2）
-- e2e（验收通道跑，编码 worker 不跑真 e2e）：cd scripts/e2e && npx playwright test
+- e2e（验收通道跑，编码 worker 不跑真 e2e）：bash scripts/test-all.sh e2e（或 cd scripts/e2e && npx playwright test）
 EOF
   log "WORKTREE_ENV.md 已生成"
 }

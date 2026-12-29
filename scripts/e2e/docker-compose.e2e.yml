@@ -1,0 +1,80 @@
+# e2e 独立容器栈（scripts/test-all.sh e2e-up/e2e-down/e2e-status 编排；docker compose / podman-compose 通用）
+#
+# 设计（owner 2026-12-29「一键测试」要求）：
+#   - 环境无关：一切细节经 ${VAR} 注入，全部有缺省值；密钥类（JWT secret / DB 密码）由
+#     scripts/test-all.sh 首次 e2e-up 时随机生成写入 scripts/e2e/e2e-stack.env（已 gitignore）。
+#   - 独立端口：宿主侧 web=E2E_WEB_PORT（默认 19080）、pg=E2E_PG_PORT（默认 25432），
+#     绝不占用宿主机 9080（容器内仍是应用固定端口 9080，仅做端口映射）。
+#   - 独立库：独立 compose 项目（test-all.sh 以 -p supersonic-e2e 启动）+ 独立数据卷
+#     e2e_pg_data + 独立库名 E2E_DB_NAME（默认 supersonic_e2e），与生产 docker/docker-compose.yml
+#     和本机实例互不影响。
+#   - 不构建镜像：standalone 用本地 release 目录 bind-mount（SUPERSONIC_RELEASE_DIR，
+#     由 test-all.sh 自动探测 assembly/build/supersonic-standalone-* 或显式指定），
+#     避免每个 worktree 重复构建镜像。
+#
+# 变量一览（均可环境变量 / e2e-stack.env 覆盖）：
+#   SUPERSONIC_RELEASE_DIR  必填（test-all.sh 自动注入）：本地 standalone release 目录（含 bin/ webapp/）
+#   SUPERSONIC_JWT_SECRET   必填（自动生成）：实例 JWT 密钥
+#   E2E_DB_PASSWORD         必填（自动生成）：栈内 PostgreSQL 密码
+#   E2E_WEB_PORT/E2E_PG_PORT 宿主端口（默认 19080 / 25432）
+#   E2E_DB_NAME/E2E_DB_USER  库名/用户（默认 supersonic_e2e / supersonic_user）
+#   E2E_PG_IMAGE/E2E_JRE_IMAGE 镜像覆盖（缺省官方源：与 docker/deploy 模板同源 pgvector + JRE17；
+#                              国内镜像源同 docker/build.env 约定，经环境变量注入，不写死在仓库文件）
+services:
+  supersonic_postgres_e2e:
+    image: ${E2E_PG_IMAGE:-docker.io/pgvector/pgvector:0.8.0-pg17}
+    privileged: true
+    environment:
+      LANG: 'C.UTF-8'
+      POSTGRES_ROOT_PASSWORD: ${E2E_DB_PASSWORD:?Set E2E_DB_PASSWORD（test-all.sh e2e-up 会自动生成）}
+      POSTGRES_DATABASE: ${E2E_DB_NAME:-supersonic_e2e}
+      POSTGRES_USER: ${E2E_DB_USER:-supersonic_user}
+      POSTGRES_PASSWORD: ${E2E_DB_PASSWORD:?Set E2E_DB_PASSWORD（test-all.sh e2e-up 会自动生成）}
+    ports:
+      - "${E2E_PG_PORT:-25432}:5432"
+    volumes:
+      - e2e_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "sh -c 'pg_isready -U ${E2E_DB_USER:-supersonic_user} -d ${E2E_DB_NAME:-supersonic_e2e}'"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+    networks:
+      - e2e_network
+
+  supersonic_standalone_e2e:
+    image: ${E2E_JRE_IMAGE:-docker.io/library/eclipse-temurin:17-jre}
+    privileged: true
+    working_dir: /work
+    environment:
+      S2_DB_TYPE: postgres
+      SUPERSONIC_JWT_SECRET: ${SUPERSONIC_JWT_SECRET:?Set SUPERSONIC_JWT_SECRET（test-all.sh e2e-up 会自动生成）}
+      S2_DB_HOST: supersonic_postgres_e2e
+      S2_DB_PORT: 5432
+      S2_DB_DATABASE: ${E2E_DB_NAME:-supersonic_e2e}
+      S2_DB_USER: ${E2E_DB_USER:-supersonic_user}
+      S2_DB_PASSWORD: ${E2E_DB_PASSWORD:?Set E2E_DB_PASSWORD（test-all.sh e2e-up 会自动生成）}
+    ports:
+      - "${E2E_WEB_PORT:-19080}:9080"
+    volumes:
+      # 本地 release 直接 bind-mount（long 语法避开 Windows 盘符冒号；不构建镜像，改代码重打包后 e2e-up 即生效）
+      - type: bind
+        source: ${SUPERSONIC_RELEASE_DIR:?Set SUPERSONIC_RELEASE_DIR（test-all.sh e2e-up 自动探测 assembly/build/supersonic-standalone-* 或显式指定）}
+        target: /work/release
+    command: >-
+      bash -c "cd /work/release &&
+      bash bin/supersonic-daemon.sh restart standalone $${S2_DB_TYPE} &&
+      tail -f /dev/null"
+    depends_on:
+      supersonic_postgres_e2e:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - e2e_network
+
+volumes:
+  e2e_pg_data:
+
+networks:
+  e2e_network:

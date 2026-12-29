@@ -23,7 +23,15 @@ const distinctFieldsByName = (fields?: any[]) => {
   });
 };
 
-export const getTipNode = ({ parseInfo, dimensionFilters, entityInfo }) => {
+export const getTipNode = ({
+  parseInfo,
+  dimensionFilters,
+  entityInfo,
+}: {
+  parseInfo?: any;
+  dimensionFilters?: any;
+  entityInfo?: any;
+}) => {
   const {
     dataSet,
     dimensions,

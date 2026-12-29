@@ -100,6 +100,8 @@ supersonic/
 
 ## Testing
 
+**One-click entry (preferred):** `scripts/test-all.sh` (Windows: `scripts\test-all.cmd`) — env-agnostic runner with dependency precheck and role-layered gates (SOUL §4): `unit` (backend unit + frontend jest/tsc, ≤3min), `integration` (@SpringBootTest segments, `--modules` to trim, ≤5min), `smoke` (core-chain subset, ≤3min), `gate` (unit→integration→smoke aggregated, ≤10min; each layer prints measured duration vs target/limit), `backend`/`frontend`/`all` compatibility entries, `e2e-*` (container stack up/down + playwright entry; e2e execution is owner-forbidden for coding workers). `prepare` delegates to the Orca worktree hook `scripts/orca/setup-worktree.sh` (the single environment/dependency setup entry, wired by repo-root `orca.yaml`; it also derives per-worktree ports and env files), so a freshly created worktree is test-ready with no duplicate dependency installs. See README「One-click Testing」and `scripts/orca/README.md`.
+
 **Java tests:** JUnit 5, Mockito. Located in `src/test/java/` of each module.
 
 **Frontend tests:** Jest with Puppeteer environment in `webapp/packages/supersonic-fe/`
