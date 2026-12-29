@@ -1,0 +1,43 @@
+# 容器 Oracle（gvenzl/oracle-free 23-slim）：本机「进件」业务真库。
+# 独立容器 + 独立库 + 持久卷 + 非 9080 端口 + restart="no" 按需启动（不随 podman 自启）。
+# 与本机 9080 supersonic 实例零接触：本文件只启动 Oracle 本身。
+#
+# 启动（compose 项目名固定为 supersonic-oracle-free，避免与其他栈冲突）：
+#   podman-compose -f docker-compose.oracle-free.yml up -d
+#   或： docker compose -f docker-compose.oracle-free.yml up -d
+#
+# 已知 quirk：podman-compose 1.6.0 在「build」时丢 -f 自定义 dockerfile；
+# 本 compose 无 build 段（纯镜像运行），不受影响。
+#
+# 首次启动会跑 initdb/01-mweis-intake-schema.sh 建 MWEIS 进件 schema 并灌数
+# （幂等，可对已初始化 PDB 重跑；正常仅首次建库自动执行一次，数据随持久卷保存）。
+# 初始化约需 3-6 分钟（建库 + 跑 init 脚本），用 `podman logs -f <容器>` 看
+# "DATABASE IS READY TO USE" / "MWEIS intake schema ready"。
+name: supersonic-oracle-free
+
+services:
+  oracle-free:
+    image: ${ORACLE_IMAGE:-gvenzl/oracle-free:23-slim}
+    container_name: ${ORACLE_CONTAINER:-supersonic-oracle}
+    restart: "no"
+    environment:
+      # 密码无默认值：未在 .env 设置时 compose 显式报错（真实口令不入库）
+      ORACLE_PASSWORD: "${ORACLE_PASSWORD:?请在 .env 设置}"
+      # 进件 schema 密码，注入给 initdb 脚本
+      MWEIS_SCHEMA_PASSWORD: "${MWEIS_SCHEMA_PASSWORD:?请在 .env 设置}"
+      # 传给 initdb 的 PDB 名（默认 FREEPDB1）
+      ORACLE_PDB: "${ORACLE_PDB:-FREEPDB1}"
+      # 用轻量 UTF8 locale，避免依赖宿主机 locale
+      LANG: C.UTF-8
+    ports:
+      - "${ORACLE_HOST_PORT:-15216}:1521"
+    volumes:
+      # 持久卷：oradata 全量数据（数据文件/PDB/初始化标记），容器删除后仍在
+      - oracle-data:/opt/oracle/oradata
+      # 首次建库后自动执行进件 schema 初始化（幂等，可重跑）
+      - ./initdb:/container-entrypoint-initdb.d:ro,Z
+
+volumes:
+  # 实际卷名可用 ORACLE_VOLUME 覆盖（.env）；默认 supersonic-oracle-data
+  oracle-data:
+    name: ${ORACLE_VOLUME:-supersonic-oracle-data}

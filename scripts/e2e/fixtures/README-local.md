@@ -19,6 +19,8 @@ profile 只写差异：环境变量 `E2E_ENV_FILE=<profile 覆盖层路径>`（e
 - `build_profile_fixtures.py`—— 全流程编排：建表 → 实例数据源 → LLM chat model（按名发现/对齐配置）
                                → winbuddy 模型/数据集/助理5 → join 模型/数据集/助理6 → 可见性授权
 - `grant_model_vis.java`     —— 按名称前缀授权夹具模型（admin 空 → 非管理员丢指标列，Q1 0 行根因）
+- `build_oracle_intake_fixture.py` —— 幂等注册「进件」业务数据源（容器 Oracle 真库）+ join 模型
+                               + 进件数据集（前置：docker/oracle-free 栈已就绪，见其 README）
 - `s2sql_mock.py`            —— golden 精样回放版 mock LLM（读 golden/llm-golden.json 逐字段回放
                                thinking/SQL，多候选按调用次序轮替；无 golden 匹配退关键词兜底）。
                                另回放 REWRITE_MULTI_TURN 多轮改写调用点（golden rewrites 段）：
