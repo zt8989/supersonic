@@ -33,6 +33,9 @@
 #
 #   逐模块 install 把上游构件落入本层 /root/.m2，下游层直接复用（不重复编译上游）；
 #   改任一模块源码只失效该层及下游层，上游层全部 CACHED。
+#   测试代码不入缓存键：各模块 src/test 已被 .dockerignore 排除出构建上下文，且所有 mvn
+#   均带 -Dmaven.test.skip=true（不编译测试，-DskipTests 只跳运行不跳编译），
+#   改测试文件不会失效任何 COPY/RUN 层（纯测试改动 → 全层 CACHED）。
 #   模块拓扑（与根 pom Reactor 顺序一致）：
 #     common → auth(api→authentication→authorization) → headless-api → chat-api
 #     → headless(core→chat→server) → chat-server → launchers(common→chat→headless→standalone)

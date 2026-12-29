@@ -26,3 +26,22 @@ NUL.*
 scripts/e2e/test-results
 scripts/e2e/playwright-report
 scripts/e2e/e2e/.auth
+
+# ---- 测试代码不入构建上下文（纯测试改动不得触发重新打包/重建）----
+# 缓存口径：Docker 层缓存按 COPY 进镜像的文件内容判定，而镜像内 maven 已用
+# -Dmaven.test.skip=true 不编译测试（-DskipTests 只跳运行不跳编译），测试代码本就不进产物；
+# 因此把测试源码也从构建输入里排除后，改测试只影响宿主/CI，不会失效任何 COPY 层。
+# Java：各模块 src/test（common/auth/headless/chat/launchers 的 COPY 整目录时不再携带）
+**/src/test/**
+# 前端：jest 用例目录与测试文件（umi/rollup 生产构建只按 import 打包，不引用下列路径）
+**/__tests__/
+**/*.test.js
+**/*.test.jsx
+**/*.test.ts
+**/*.test.tsx
+**/*.spec.js
+**/*.spec.ts
+**/*.spec.tsx
+**/setupTests.*
+**/jest.config.*
+**/jest.setup.*
