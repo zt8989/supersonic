@@ -19,10 +19,11 @@
 podman compose --env-file docker/build.env -f docker/docker-compose.build.yml build supersonic-standalone
 # 仅前端镜像（默认 tag docker.io/library/supersonic-webapp:local）
 podman compose --env-file docker/build.env -f docker/docker-compose.build.yml build supersonic-webapp
-# 或一次全建：把上面服务名去掉；标准 Docker 平台用 docker compose（命令等价）
+# 或一次全建：把上面服务名去掉；标准 Docker 平台用 docker compose（命令等价）：
+docker compose --env-file docker/build.env -f docker/docker-compose.build.yml build
 ```
 
-国内 podman-compose 1.6.0 已知 quirk（build 未带 `-f` 自定义 dockerfile，报 "no Containerfile or Dockerfile specified"）时，回退直接 build：
+podman-compose 1.6.0 已知 quirk（会把 `build.dockerfile` 相对路径二次拼接到 context 上，误找 docker/docker/…），podman 构建时回退直接 build：
 
 ```bash
 podman build --layers -t docker.io/library/supersonic-standalone:local -f docker/Dockerfile.standalone .
@@ -45,7 +46,7 @@ podman compose --env-file .env -f docker-compose-deploy.yml down   # 数据卷�
 
 - `supersonic-webapp`（nginx）：宿主 `${WEB_HOST_PORT:-9080}` → 容器 80，**唯一对外入口**；静态资源直接服务，API 反代后端。
 - `supersonic-app`：不暴露宿主机端口，仅 compose 内网可见。
-- `supersonic-pg`：宿主 `${PG_HOST_PORT:-15432}` 供管理；应用走内网。
+- `supersonic-pg`：宿主 `${PG_HOST_PORT:-15432}` 供管理；应用走内网；镜像可经 `PG_IMAGE` 覆盖（默认 `docker.io/pgvector/pgvector:0.8.0-pg17`，替换镜像需含 pgvector 扩展，如 `registry.cn-hangzhou.aliyuncs.com/fastgpt/pgvector:0.8.0-pg15`）。
 - 全部容器 `restart: "no"`（按需启停，不自动重启）；PG 数据在 named volume（物理卷名中性 `supersonic_pg_data`，存量数据一次性迁移见下节）。
 - webapp 反代目标由 `BACKEND_HOST`/`BACKEND_PORT` 注入（默认 `supersonic-app:9080`，服务名中性）；DNS resolver 由容器启动时自动探测 `/etc/resolv.conf`（Docker=127.0.0.11，Podman netavark=网关 IP），需要时用 `NGX_RESOLVER` 覆盖。
 
