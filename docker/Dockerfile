@@ -23,6 +23,17 @@ WORKDIR /usr/src/app
 # Argument to pass in the supersonic version at build time
 ARG SUPERSONIC_VERSION
 
+# OCI traceability args must be re-declared to cross the stage boundary
+ARG GIT_COMMIT
+ARG BUILD_DATE
+
+# OCI labels: image can be traced back to the exact source commit, e.g.
+#   podman inspect --format '{{index .Labels "org.opencontainers.image.revision"}}' supersonicbi/supersonic:<tag>
+LABEL org.opencontainers.image.title="supersonic" \
+      org.opencontainers.image.source="https://github.com/tencentmusic/supersonic" \
+      org.opencontainers.image.revision=${GIT_COMMIT} \
+      org.opencontainers.image.created=${BUILD_DATE}
+
 # Copy the supersonic standalone folder into the container
 COPY --from=base /usr/src/app/supersonic-standalone-${SUPERSONIC_VERSION} ./supersonic-standalone-${SUPERSONIC_VERSION}
 
