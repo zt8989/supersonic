@@ -36,6 +36,35 @@ class SqlDialectFactoryTest {
     }
 
     @Test
+    void oracleJoinModelSqlFromOwnerCaseMustRenderWithoutTableAliasAs() throws Exception {
+        // owner 2026-12-28 真实案例（进件数据助理）：进件数据集 join 模型，最终执行 SQL 在 Oracle
+        // 报 ORA-00907 缺失右括号，根因即 FROM (SELECT * FROM ...) AS t2/t3 的表别名 AS。
+        // 用 owner 实际最终 SQL（已含 ROWNUM 行数包装）做方言往返，不得再出现表别名 AS。
+        String ownerSql =
+                "WITH t_5 AS (SELECT t3.AMOUNT, t2.HX_ORG_CUS_ID, t2.CREATE_TIME, t2.UPDATE_TIME, "
+                        + "t3.TASK_ID FROM (SELECT * FROM MWEIS.MWEIS_CREDIT_APPLY) AS t2 "
+                        + "LEFT JOIN (SELECT * FROM MWEIS.MWEIS_LOAN_APPLY) AS t3 "
+                        + "ON t2.HX_ORG_CUS_ID = t3.HX_ORG_CUS_ID) "
+                        + "SELECT * FROM (SELECT TO_CHAR(TRUNC(UPDATE_TIME, 'DD'), 'YYYY-MM-DD'), "
+                        + "TO_CHAR(TRUNC(CREATE_TIME, 'DD'), 'YYYY-MM-DD'), "
+                        + "COUNT(TASK_ID) AS credit_apply_cnt, COUNT(TASK_ID) AS loan_apply_cnt, "
+                        + "SUM(AMOUNT) AS loan_apply_amount, "
+                        + "count(DISTINCT HX_ORG_CUS_ID) AS credit_apply_cust_cnt FROM t_5 "
+                        + "WHERE CREATE_TIME >= TO_DATE('2026-12-01', 'YYYY-MM-DD') "
+                        + "AND CREATE_TIME < TO_DATE('2026-12-02', 'YYYY-MM-DD') "
+                        + "GROUP BY TO_CHAR(TRUNC(UPDATE_TIME, 'DD'), 'YYYY-MM-DD'), "
+                        + "TO_CHAR(TRUNC(CREATE_TIME, 'DD'), 'YYYY-MM-DD')) WHERE ROWNUM <= 200";
+        String rendered = toSql(EngineType.ORACLE, ownerSql);
+        String normalized = rendered.replaceAll("\\s+", " ").toUpperCase();
+        // WITH 的 AS（SqlWithItem 固定输出）合法且必需，保留；派生表别名 AS 必须消失
+        assertTrue(normalized.contains("WITH T_5 AS"), rendered);
+        assertFalse(normalized.contains("MWEIS_CREDIT_APPLY) AS T2"), rendered);
+        assertFalse(normalized.contains("MWEIS_LOAN_APPLY) AS T3"), rendered);
+        assertTrue(normalized.contains("MWEIS_CREDIT_APPLY) T2"), rendered);
+        assertTrue(normalized.contains("MWEIS_LOAN_APPLY) T3"), rendered);
+    }
+
+    @Test
     void oracleGeneratedSqlShouldNotContainBacktickOrLimit() throws Exception {
         String sql = toSql(EngineType.ORACLE,
                 "SELECT field_a, COUNT(1) AS impressions FROM t_1 WHERE field_a = 'x' "
@@ -52,11 +81,20 @@ class SqlDialectFactoryTest {
     }
 
     @Test
+    void oracleGeneratedSqlShouldKeepPlainIdentifiersUnquoted() throws Exception {
+        String sql = toSql(EngineType.ORACLE, "SELECT field_a, COUNT(1) FROM t_1 GROUP BY field_a");
+        assertTrue(sql.contains("SELECT field_a, COUNT(1)"), sql);
+        assertTrue(sql.contains("t_1"), sql);
+    }
+
+    @Test
     void oracleDerivedTableAliasMustNotUseAs() throws Exception {
-        // Oracle 不接受派生表 AS 别名（ORA-00907 缺失右括号）：dialect.allowsAs() 必须为 false，
-        // FROM (SELECT ...) AS t2 要渲染成 FROM (SELECT ...) t2
+        // Oracle 不接受派生表/表别名的 AS：FROM (SELECT ...) AS t2 报 ORA-00907（缺失右括号），
+        // 见 owner 进件数据集 join 模型样本；SqlAsOperator 按 dialect.allowsAs() 决定是否输出 AS，
+        // 因此 Oracle 方言必须返回 false，把 AS t2 渲染成 t2
         assertFalse(((SemanticOracleDialect) SqlDialectFactory.getSqlDialect(EngineType.ORACLE))
                 .allowsAs(), "Oracle dialect must not allow AS for table aliases");
+        // owner 场景同构：join 模型派生表 AS 别名 + LEFT JOIN；Oracle 不接受表别名 AS（ORA-00907）
         String sql = toSql(EngineType.ORACLE,
                 "SELECT t2.field_a, t3.field_b FROM (SELECT * FROM db_a.model_a) AS t2 "
                         + "LEFT JOIN (SELECT * FROM db_b.model_b) AS t3 ON t2.id = t3.id");
@@ -69,22 +107,15 @@ class SqlDialectFactoryTest {
                 "SELECT field_a AS alias_a FROM t_1");
         assertFalse(columnAliasSql.toUpperCase().contains(" AS "), columnAliasSql);
         assertTrue(columnAliasSql.contains("alias_a"), columnAliasSql);
-        // WITH 子句仍保留 AS（Oracle WITH 语法要求 AS，与派生表别名无关）
+        // WITH 子句仍保留 AS（SqlWithItem 固定输出 AS，Oracle WITH 语法要求 AS）
         String withSql = toSql(EngineType.ORACLE,
                 "WITH t_5 AS (SELECT field_a FROM (SELECT * FROM t_1) t2) SELECT field_a FROM t_5");
         assertTrue(withSql.replaceAll("\\s+", " ").toUpperCase().contains("WITH T_5 AS"), withSql);
         assertFalse(withSql.toUpperCase().contains(") AS T2"), withSql);
-        // 生成的 SQL 仍可被 JSqlParser 解析（Oracle 行数改写链路依赖重新解析）
+        // 生成 SQL 仍可被 JSqlParser 解析（Oracle 行数改写链路依赖重新解析），且改写后仍无 AS 表别名
         String rewritten = OracleSqlRewriteUtil.rewriteRowLimit(sql, 200);
         assertFalse(rewritten.toUpperCase().contains("LIMIT"), rewritten);
         assertTrue(rewritten.toUpperCase().contains("ROWNUM"), rewritten);
-    }
-
-    @Test
-    void oracleGeneratedSqlShouldKeepPlainIdentifiersUnquoted() throws Exception {
-        String sql = toSql(EngineType.ORACLE, "SELECT field_a, COUNT(1) FROM t_1 GROUP BY field_a");
-        assertTrue(sql.contains("SELECT field_a, COUNT(1)"), sql);
-        assertTrue(sql.contains("t_1"), sql);
     }
 
     @Test
