@@ -53,6 +53,16 @@ public class ChatStreamReq {
      */
     public static final int MAX_EDITED_STATEMENT_LENGTH = 8000;
 
+    /**
+     * 截断标记凭据（唯一标识服务端截断产物）：供 truncated 标注复用。 注意不能作为「跳过处理」的短路条件——用户原文若恰好含此标记且超限，
+     * 仍必须重截断以维持硬上限（幂等由「产物恒 ≤ 上限」结构性保证，见 limitEditedStatement）。
+     */
+    public static final String TRUNCATION_MARKER_TAG = "[server-truncated]";
+
+    /** 截断标记模板：%d=原始长度 / 服务端上限；长度随位数微变，必须先格式化再预留预算 */
+    private static final String TRUNCATION_MARKER_TEMPLATE =
+            "\n/* [server-truncated] 原始长度 %d 字符，超过服务端上限 %d，已截断；仅影响会话树记录展示，不影响执行 */";
+
     /** 跳过大模型解析（规则路径，供 e2e/回退场景） */
     private boolean disableLLM = false;
 
@@ -113,22 +123,32 @@ public class ChatStreamReq {
     }
 
     /**
-     * item 58：editedStatement 超限截断（上限 MAX_EDITED_STATEMENT_LENGTH）。截断文本自带
-     * server-truncated 标记（SQL 注释形态，会话树 UI 可读），保证 correct_sql ui-action 节点仍写入，
-     * 不因超长 payload 写库失败被 onRunStart 静默吞掉；未超限原样返回（同引用），null 安全。
+     * item 58：editedStatement 超限截断（上限 MAX_EDITED_STATEMENT_LENGTH，review MEDIUM-1 口径）。 契约：
+     * <ul>
+     * <li>硬上限：marker 预算算进上限内（cut = 上限 - marker 长度），输出恒 ≤ 上限；</li>
+     * <li>幂等：产物（含已截断文本）恒 ≤ 上限，再次应用走首分支原样返回，不二次追加/不改写 marker；</li>
+     * <li>原始长度准确：marker 记录本次截断前真值（run() 先截、recorder 后进时长度不变，真值保留）；</li>
+     * <li>未超限原样返回（同引用），null 安全；cut 落在代理对中间时回退 1 字符不拆散增补字符。</li>
+     * </ul>
      */
     public static String limitEditedStatement(String statement) {
         if (statement == null || statement.length() <= MAX_EDITED_STATEMENT_LENGTH) {
             return statement;
         }
-        int cut = MAX_EDITED_STATEMENT_LENGTH;
+        // marker 长度随原始长度位数微变：先格式化取真值，再从上限里预留预算，保证输出恒 ≤ 上限
+        String marker = String.format(TRUNCATION_MARKER_TEMPLATE, statement.length(),
+                MAX_EDITED_STATEMENT_LENGTH);
+        int cut = MAX_EDITED_STATEMENT_LENGTH - marker.length();
         // 避免拆散代理对（emoji 等增补字符），宁可少 1 字符
         if (Character.isHighSurrogate(statement.charAt(cut - 1))) {
             cut--;
         }
-        return statement.substring(0, cut) + String.format(
-                "\n/* [server-truncated] 原始长度 %d 字符，超过服务端上限 %d，已截断；仅影响会话树记录展示，不影响执行 */",
-                statement.length(), MAX_EDITED_STATEMENT_LENGTH);
+        return statement.substring(0, cut) + marker;
+    }
+
+    /** 判定文本是否为（或含）服务端截断产物：truncated 标注凭据（review MEDIUM-1，替代长度变化判定） */
+    public static boolean isTruncatedEditedStatement(String statement) {
+        return statement != null && statement.contains(TRUNCATION_MARKER_TAG);
     }
 
     private static String str(Object value) {

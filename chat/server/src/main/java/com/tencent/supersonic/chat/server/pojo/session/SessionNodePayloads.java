@@ -219,11 +219,13 @@ public final class SessionNodePayloads {
         putIfNotNull(payload, "candidateId", candidateId);
         if (sql != null) {
             // item 58：sql（含 editedStatement 与 forwardedProps.uiAction.sql 两个入口）统一过
-            // 服务端长度上限，超限截断并带 truncated 标记，ui-action 节点不因超长 payload
-            // 写库失败被 onRunStart 静默吞掉
+            // 服务端长度上限（硬上限 ≤ MAX，幂等），超限截断并带 truncated 标记，ui-action 节点
+            // 不因超长 payload 写库失败被 onRunStart 静默吞掉
             String limitedSql = ChatStreamReq.limitEditedStatement(sql);
             putIfNotNull(payload, "sql", limitedSql);
-            if (limitedSql.length() != sql.length()) {
+            // truncated 判定按截断标记凭据而非本次长度变化（review MEDIUM-1）：run() 已截断的
+            // 文本二次进入时幂等返回、长度不变，长度判定会漏标
+            if (ChatStreamReq.isTruncatedEditedStatement(limitedSql)) {
                 payload.put("truncated", true);
             }
         }

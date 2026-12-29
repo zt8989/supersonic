@@ -154,8 +154,38 @@ class SessionTreeRecorderTest {
         assertEquals(ChatNodeTypes.ACTION_CORRECT_SQL, payload.get("action"));
         String sql = (String) payload.get("sql");
         assertTrue(sql.startsWith("SELECT "));
+        assertTrue(sql.length() <= ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH,
+                "截断产物必须满足硬上限");
         assertTrue(sql.contains("[server-truncated]"));
         assertEquals(Boolean.TRUE, payload.get("truncated"));
+    }
+
+    /**
+     * item 58（review MEDIUM-1）：run() 已截断的文本二次进入 recorder 时不得二次截断/改写 marker—— sql 保持原文与首次
+     * marker（原始长度仍为真值），且 truncated=true 不被长度判定漏标
+     */
+    @Test
+    void preTruncatedEditedStatementRecordedVerbatimWithTruncatedFlagKept() {
+        when(agentService.getAgent(6)).thenReturn(null);
+        when(treeService.getActiveChain(1L)).thenReturn(new ArrayList<>());
+        when(treeService.getTree(1L)).thenReturn(null);
+        when(treeService.getActiveChainForward(1L)).thenReturn(new ArrayList<>());
+
+        int originalLength = 9000;
+        String original = "SELECT " + "a".repeat(originalLength - 7);
+        String product = ChatStreamReq.limitEditedStatement(original);
+        assertTrue(product.length() <= ChatStreamReq.MAX_EDITED_STATEMENT_LENGTH);
+
+        recorder.onRunStart(1L, 6, "run-precut", 100L, null, null, product, null, user);
+
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(treeService, Mockito.times(2)).appendNode(eq(1L), eq("run-precut"), isNull(),
+                eq("custom"), captor.capture(), any());
+        Map<String, Object> payload = captor.getAllValues().get(0);
+        // 不二次截断：sql 原样保留（含首次 marker，原始长度仍为真值）
+        assertEquals(product, payload.get("sql"));
+        assertTrue(((String) payload.get("sql")).contains("原始长度 " + originalLength + " 字符"));
+        assertEquals(Boolean.TRUE, payload.get("truncated"), "预截断文本二次进入不得丢失 truncated 标记");
     }
 
     /** item 58：等于上限的 editedStatement 原样写入，不标记 truncated（边界不变行为） */
