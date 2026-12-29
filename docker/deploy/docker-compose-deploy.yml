@@ -1,0 +1,103 @@
+# =====================================================================
+# SuperSonic 部署栈 compose（前后端运行分离：webapp nginx + 应用容器 + PG 容器）
+#
+# 命名约束：文件/服务/容器/网络名一律中性，不携带端口号；对外端口只是
+# .env 可覆盖的默认值（WEB_HOST_PORT 默认 9080，PG_HOST_PORT 默认 15432）。
+#
+# 用法（详见同目录 README.md）：
+#   cp .env.example .env   # 填入 POSTGRES_PASSWORD / SUPERSONIC_JWT_SECRET
+#   podman compose --env-file .env -f docker-compose-deploy.yml up -d
+#   docker  compose --env-file .env -f docker-compose-deploy.yml up -d
+#
+# 说明：
+#   - 前后端运行分离：对外端口由 webapp nginx 容器（supersonic-webapp 服务）承载，
+#     静态资源由 nginx 直接服务，API/非静态请求反代 compose 内网的应用容器；
+#     应用容器不暴露任何宿主机端口（仅 compose 内网可见）
+#   - 后端主机名经 env 注入（BACKEND_HOST，默认 supersonic-app 即本文件应用服务名），
+#     nginx 配置不写死任何容器名；DNS resolver 启动时从 /etc/resolv.conf 自动探测
+#     （Docker=127.0.0.11，Podman netavark=网关 IP），可用 NGX_RESOLVER 显式覆盖
+#   - PG 使用持久 named volume（见 volumes 段，物理卷名沿用历史名保数据连续）
+#   - PG 对宿主机暴露 PG_HOST_PORT（默认 15432，供 pg_dump/psql 等管理），
+#     应用走 compose 内网访问 PG
+#   - 全部容器 restart: "no"（按需启停，不自动重启）
+#   - 数据库账号/密码等一律走 --env-file 注入，本文件不含任何机密
+# =====================================================================
+services:
+  supersonic-pg:
+    image: ${PG_IMAGE:-docker.io/pgvector/pgvector:0.8.0-pg17}
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-supersonic}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-supersonic}
+      TZ: Asia/Shanghai
+    ports:
+      - "${PG_HOST_PORT:-15432}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-supersonic} -d ${POSTGRES_DB:-supersonic}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: "no"
+    networks:
+      - supersonic-net
+
+  supersonic-app:
+    image: ${APP_IMAGE:-docker.io/library/supersonic-standalone:local}
+    depends_on:
+      supersonic-pg:
+        condition: service_healthy
+    environment:
+      S2_DB_TYPE: postgres
+      S2_DB_HOST: supersonic-pg
+      S2_DB_PORT: "5432"
+      S2_DB_DATABASE: ${POSTGRES_DB:-supersonic}
+      S2_DB_USER: ${POSTGRES_USER:-supersonic}
+      S2_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      SUPERSONIC_JWT_SECRET: ${SUPERSONIC_JWT_SECRET:?set SUPERSONIC_JWT_SECRET in .env}
+      JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx1536m}
+      TZ: Asia/Shanghai
+    # 前后端运行分离：应用容器不暴露宿主机端口，对外一律走 supersonic-webapp nginx
+    volumes:
+      - app_logs:/app/logs
+    healthcheck:
+      test: ["CMD-SHELL", "/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/${APP_CONTAINER_PORT:-9080}'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+    restart: "no"
+    networks:
+      - supersonic-net
+
+  supersonic-webapp:
+    image: ${WEBAPP_IMAGE:-docker.io/library/supersonic-webapp:local}
+    depends_on:
+      - supersonic-app
+    environment:
+      # 后端主机名/端口经 env 注入，nginx 配置不写死容器名（默认即本文件应用服务名）
+      BACKEND_HOST: ${BACKEND_HOST:-supersonic-app}
+      BACKEND_PORT: "${BACKEND_PORT:-9080}"
+      # DNS resolver：留空则容器启动时从 /etc/resolv.conf 自动探测（Docker/Podman 通用）
+      NGX_RESOLVER: ${NGX_RESOLVER:-}
+      TZ: Asia/Shanghai
+    ports:
+      - "${WEB_HOST_PORT:-9080}:80"
+    restart: "no"
+    networks:
+      - supersonic-net
+
+volumes:
+  # compose 内键名中性；物理卷名用 name: 钔在既有数据卷（supersonic_pg_9080_data /
+  # supersonic_app_9080_logs），保证既有部署数据连续不丢；后续如需中性物理卷名，
+  # 先 pg_dump 迁数据再改（不属于本文件职责）。
+  pg_data:
+    name: supersonic_pg_9080_data
+  app_logs:
+    name: supersonic_app_9080_logs
+
+networks:
+  supersonic-net:
+    name: supersonic-net

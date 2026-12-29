@@ -1,15 +1,15 @@
 # =====================================================================
-# SuperSonic standalone 全链路镜像（前端 pnpm/umi + 后端 Maven 逐模块分层缓存多阶段构建）
+# SuperSonic standalone 后端镜像（Maven 逐模块分层缓存多阶段构建；前端已拆分至
+# docker/Dockerfile.webapp，由独立 nginx 镜像提供静态资源并反代本镜像，构建/运行前后端分离）
 #
 # 构建（仓库根目录执行；标准 Docker 与 Podman 命令等价，同一 Dockerfile 通用）：
 #   docker build -t supersonic-standalone:local -f docker/Dockerfile.standalone .
 #   podman build --layers -t supersonic-standalone:local -f docker/Dockerfile.standalone .
 # 或用 compose（镜像源参数走 build.args/.env，见 docker/docker-compose.build.yml + docker/build.env）：
-#   podman compose --env-file docker/build.env -f docker/docker-compose.build.yml build
-#   docker compose --env-file docker/build.env -f docker/docker-compose.build.yml build
+#   podman compose --env-file docker/build.env -f docker/docker-compose.build.yml build supersonic-standalone
+#   docker compose --env-file docker/build.env -f docker/docker-compose.build.yml build supersonic-standalone
 #
 # 镜像源一律 ARG 参数化（不在 Dockerfile 硬编码）：
-#   --build-arg NPM_REGISTRY=…          npm/pnpm/corepack 仓库源（默认官方 registry.npmjs.org）
 #   --build-arg MAVEN_MIRROR_URL=…      Maven 镜像（默认不写 mirror=官方 central）
 #   --build-arg APT_MIRROR=…            debian 源替换（默认空=官方 deb.debian.org）
 #
@@ -20,11 +20,7 @@
 #     podman build --build-arg GIT_COMMIT --build-arg BUILD_DATE …
 #   验证：podman inspect --format '{{index .Labels "org.opencontainers.image.revision"}}' <镜像>
 #
-# 分层缓存策略（源码不变时绝不重拉依赖、绝不重新编译）：
-#   fe-deps        只 COPY package.json + pnpm-lock.yaml + pnpm-workspace.yaml + patches/（源自
-#                  webapp/patches/，目标相对 WORKDIR）+ 各包 package.json，`pnpm install --frozen-lockfile`；
-#                  前端源码变更不失效依赖层。
-#   fe-build       COPY 前端源码 → umi 构建（只重建该层）。
+# 分层缓存策略（源码不变时绝不重拉依赖、绝不重新编译；前端层见 docker/Dockerfile.webapp）：
 #   be-deps        只 COPY 所有 pom.xml → `mvn dependency:go-offline + resolve-plugins`；
 #                  后端源码变更不失效依赖层。
 #   be-m-common    COPY common/           → mvn -pl common install（顶层公共模块）
@@ -41,11 +37,10 @@
 #     common → auth(api→authentication→authorization) → headless-api → chat-api
 #     → headless(core→chat→server) → chat-server → launchers(common→chat→headless→standalone)
 #
-# 运行镜像布局与 native 部署目录一致：
+# 运行镜像布局（纯后端，不含前端静态资源）：
 #   /app/lib    launchers-standalone jar + 全部 runtime 依赖 jar
 #   /app/conf   launchers/standalone/src/main/resources（application*.yaml、s2-config.yaml、db 初始化脚本等）
-#   /app/webapp 前端静态资源（umi 构建产物 supersonic-webapp）
-#   classpath = /app:/app/webapp:/app/lib/*:/app/conf（与 native start-supersonic.bat 一致）
+#   classpath = /app:/app/lib/*:/app/conf（前端静态资源由 webapp nginx 镜像提供并反代 API）
 #
 # 运行时可配置项（compose/environment 注入）：
 #   S2_DB_TYPE   spring.profiles.active，默认 postgres（对应 conf/application-postgres.yaml）
@@ -54,47 +49,6 @@
 #   SUPERSONIC_JWT_SECRET  JWT 密钥（s2-config.yaml 的 ${SUPERSONIC_JWT_SECRET} 占位符）
 #   S2_DB_HOST / S2_DB_PORT / S2_DB_DATABASE / S2_DB_USER / S2_DB_PASSWORD  数据库连接
 # =====================================================================
-
-# ------------------------- 前端：基础镜像 -------------------------
-FROM docker.io/library/node:18-slim AS fe-base
-ARG PNPM_VERSION=9.15.9
-# 镜像源参数化：默认官方 registry.npmjs.org，国内由 build.args 注入（如 https://registry.npmmirror.com）
-ARG NPM_REGISTRY=https://registry.npmjs.org
-ENV COREPACK_NPM_REGISTRY=${NPM_REGISTRY} \
-    npm_config_registry=${NPM_REGISTRY}
-# debian apt 源参数化：默认空=官方 deb.debian.org，非空才替换
-ARG APT_MIRROR=""
-RUN if [ -n "${APT_MIRROR}" ]; then \
-        sed -i "s/deb.debian.org/${APT_MIRROR}/g" /etc/apt/sources.list.d/debian.sources 2>/dev/null || true; \
-        sed -i "s/deb.debian.org/${APT_MIRROR}/g" /etc/apt/sources.list 2>/dev/null || true; \
-    fi
-# 经 corepack 固定 pnpm 版本（取自 webapp/package.json 的 packageManager）
-RUN corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
-WORKDIR /build/webapp
-
-# ------------------------- 前端：依赖层 -------------------------
-FROM fe-base AS fe-deps
-# 只拷贝清单文件 + pnpm patch 补丁：前端源码变更不会使本层缓存失效，绝不重新拉依赖。
-# patches/ 必须在本层就位：package.json 的 patchedDependencies 在 install 时即时生效，
-# 缺了它 9080 镜像构建会在 pnpm install 处直接失败。目标路径是相对 WORKDIR /build/webapp
-# 的 patches/（package.json 同级），不能带 webapp/ 前缀。
-COPY webapp/package.json webapp/pnpm-lock.yaml webapp/pnpm-workspace.yaml ./
-COPY webapp/patches/ patches/
-COPY webapp/packages/chat-sdk/package.json packages/chat-sdk/package.json
-COPY webapp/packages/supersonic-fe/package.json packages/supersonic-fe/package.json
-# strict-store-pkg-content-check=false：path-to-regexp@1.8.0 的 npmmirror tarball 实际内容是
-# 1.9.0（官方 deprecation 引流，lockfile integrity 即 1.9.0 tarball 的），pnpm 9.15 严格校验会
-# 报 ERR_PNPM_UNEXPECTED_PKG_CONTENT_IN_STORE；与 build-webapp.mjs / README_CN.md 口径一致。
-RUN pnpm install --frozen-lockfile --config.strict-store-pkg-content-check=false
-
-# ------------------------- 前端：构建层 -------------------------
-FROM fe-deps AS fe-build
-# 拷贝前端源码：仅当源码变化才重建本层
-COPY webapp/ ./
-ENV NODE_OPTIONS=--max-old-space-size=2048
-RUN node scripts/build-webapp.mjs prod --skip-install --skip-tar \
-    && test -f packages/supersonic-fe/supersonic-webapp/index.html \
-    && echo "FRONTEND_BUILD_OK"
 
 # ------------------------- 后端：基础镜像 -------------------------
 FROM docker.io/library/maven:3.9-eclipse-temurin-17 AS be-base
@@ -209,7 +163,7 @@ RUN if [ -n "${APT_MIRROR}" ]; then \
         sed -i "s/deb.debian.org/${APT_MIRROR}/g" /etc/apt/sources.list 2>/dev/null || true; \
     fi
 LABEL org.opencontainers.image.title="supersonic-standalone" \
-      org.opencontainers.image.description="SuperSonic standalone (backend jar + webapp static + conf), built with per-module layered cache" \
+      org.opencontainers.image.description="SuperSonic standalone backend (jar + conf), built with per-module layered cache; frontend served by the supersonic-webapp nginx image" \
       org.opencontainers.image.source="https://github.com/tencentmusic/supersonic" \
       org.opencontainers.image.revision=${GIT_COMMIT} \
       org.opencontainers.image.created=${BUILD_DATE}
@@ -222,9 +176,8 @@ WORKDIR /app
 COPY --from=be-build /build/runtime/lib/ /app/lib/
 COPY --from=be-build /build/launchers/standalone/target/launchers-standalone-1.0.0-SNAPSHOT.jar /app/lib/
 COPY --from=be-build /build/launchers/standalone/src/main/resources/ /app/conf/
-COPY --from=fe-build /build/webapp/packages/supersonic-fe/supersonic-webapp/ /app/webapp/
 EXPOSE 9080
-# 与 native 启动方式一致：classpath = /app:/app/webapp:/app/lib/*:/app/conf
+# 纯后端 classpath（不含 /app/webapp）：
 CMD ["sh", "-c", "exec java -Dfile.encoding=UTF-8 -Duser.language=zh -Duser.region=CN -Duser.timezone=GMT+08 \
   -Dspring.profiles.active=${S2_DB_TYPE} -Dserver.port=${S2_PORT} ${JAVA_OPTS} \
-  -cp \"/app:/app/webapp:/app/lib/*:/app/conf\" com.tencent.supersonic.StandaloneLauncher"]
+  -cp \"/app:/app/lib/*:/app/conf\" com.tencent.supersonic.StandaloneLauncher"]

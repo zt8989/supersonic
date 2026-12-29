@@ -71,6 +71,11 @@ services:
   supersonic_webapp:
     image: supersonicbi/supersonic-webapp:${SUPERSONIC_VERSION:-latest}
     container_name: supersonic_webapp
+    # 前后端运行分离：nginx 对外服务，非静态请求反代后端（backend 主机名经 env 配置，不写死容器名）
+    environment:
+      BACKEND_HOST: supersonic_standalone
+      BACKEND_PORT: "9080"
+      NGX_RESOLVER: ${NGX_RESOLVER:-}
     ports:
       - "9080:80"
     depends_on:
