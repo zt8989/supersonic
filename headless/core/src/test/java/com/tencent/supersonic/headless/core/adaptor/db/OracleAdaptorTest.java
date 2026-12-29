@@ -212,4 +212,31 @@ class OracleAdaptorTest {
                 rewritten);
         assertFalse(upper.contains("<="), rewritten);
     }
+
+    /**
+     * Item 44: LLM 生成的 S2SQL 别名可能自带一层双引号（如 AS "_探测金额_"）。归一化为反引号别名后， Oracle 方言适配（反引号→双引号）不得产出双层引号（AS
+     * ""_探测金额_""），否则 JSqlParser 解析失败。
+     */
+    @Test
+    void rewriteSqlShouldNotDoubleQuoteAliasAlreadyQuotedByLlm() {
+        String s2sql = "SELECT 部门, SUM(访问次数) AS \"_探测金额_\" FROM 超音数 "
+                + "WHERE datediff('day', 数据日期, '2026-12-29') <= 3 "
+                + "GROUP BY 部门 ORDER BY \"_探测金额_\" DESC LIMIT 10";
+        String backticked = com.tencent.supersonic.common.jsqlparser.SqlReplaceHelper
+                .replaceAliasWithBackticks(s2sql);
+        assertFalse(backticked.contains("\"\""), "归一化后别名不应嵌套引号: " + backticked);
+
+        String rewritten = adaptor.rewriteSql(backticked);
+        assertFalse(rewritten.contains("\"\""), "Oracle 方言下不应出现双层引号别名: " + rewritten);
+        assertTrue(rewritten.contains("AS \"_探测金额_\""), "应保留单层双引号别名: " + rewritten);
+
+        // 反引号+双引号嵌套输入（LLM 直接回显 `` `\"_探测金额_\"` ``）同样归一化
+        String nestedS2sql = "SELECT 部门, SUM(访问次数) AS `\"_探测金额_\"` FROM 超音数 "
+                + "WHERE datediff('day', 数据日期, '2026-12-29') <= 3 GROUP BY 部门";
+        String rewrittenNested =
+                adaptor.rewriteSql(com.tencent.supersonic.common.jsqlparser.SqlReplaceHelper
+                        .replaceAliasWithBackticks(nestedS2sql));
+        assertFalse(rewrittenNested.contains("\"\""), "不应出现双层引号别名: " + rewrittenNested);
+        assertTrue(rewrittenNested.contains("AS \"_探测金额_\""), "应保留单层双引号别名: " + rewrittenNested);
+    }
 }

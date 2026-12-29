@@ -1,6 +1,7 @@
 package com.tencent.supersonic.common.jsqlparser;
 
 import com.tencent.supersonic.common.pojo.enums.AggOperatorEnum;
+import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.Assert;
 import org.junit.jupiter.api.Test;
@@ -331,6 +332,31 @@ class SqlReplaceHelperTest {
                         + "'2023-09-05') <= 3) AND 数据日期 = '2023-10-10' GROUP BY 部门, `部门数`, `部门数2` HAVING `访问次数` > 1 AND `部门数2` > 2 AND `部门数` > 1 AND `访问次数` > 1 ORDER BY `访问次数` DESC LIMIT 10",
                 replaceSql);
 
+    }
+
+    @Test
+    void testReplaceAliasWithBackticksQuotedAlias() throws Exception {
+        // LLM 生成的别名自带一层双引号（如 "_探测金额_"），归一化后不得产出双层引号
+        String sql = "select 部门, sum(访问次数) as \"_探测金额_\" from 超音数 where "
+                + "datediff('day', 数据日期, '2023-09-05') <= 3 order by \"_探测金额_\" desc limit 10";
+        String replaceSql = SqlReplaceHelper.replaceAliasWithBackticks(sql);
+        System.out.println(replaceSql);
+        Assert.assertFalse("别名不应嵌套多层引号: " + replaceSql,
+                replaceSql.contains("AS ``") || replaceSql.contains("\"\""));
+        Assert.assertEquals("SELECT 部门, sum(访问次数) AS `_探测金额_` FROM 超音数 WHERE datediff('day', 数据日期, "
+                + "'2023-09-05') <= 3 ORDER BY `_探测金额_` DESC LIMIT 10", replaceSql);
+        // 归一化结果必须能被 JSqlParser 往返解析（模拟 Oracle 方言把反引号换成双引号后同样合法）
+        String oracleSql = replaceSql.replace("`", "\"");
+        Assert.assertFalse("Oracle 方言下不应出现双层引号: " + oracleSql, oracleSql.contains("\"\""));
+        CCJSqlParserUtil.parse(oracleSql);
+
+        // 反引号内再嵌双引号（LLM 直接回显 `` `"_探测金额_"` ``）同样归一化为单层反引号
+        sql = "select 部门, sum(访问次数) as `\"_探测金额_\"` from 超音数 where "
+                + "datediff('day', 数据日期, '2023-09-05') <= 3 order by `\"_探测金额_\"` desc limit 10";
+        replaceSql = SqlReplaceHelper.replaceAliasWithBackticks(sql);
+        System.out.println(replaceSql);
+        Assert.assertEquals("SELECT 部门, sum(访问次数) AS `_探测金额_` FROM 超音数 WHERE datediff('day', 数据日期, "
+                + "'2023-09-05') <= 3 ORDER BY `_探测金额_` DESC LIMIT 10", replaceSql);
     }
 
     @Test
