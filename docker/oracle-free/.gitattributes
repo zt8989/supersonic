@@ -1,0 +1,2 @@
+# Windows checkout must keep container-side shell scripts LF (bind-mounted into Linux container)
+initdb/*.sh text eol=lf
