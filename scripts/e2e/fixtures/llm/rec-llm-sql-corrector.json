@@ -3,13 +3,13 @@
   "description": "LLMSqlCorrector（语义SQL修正，APP_KEY=S2SQL_CORRECTOR，需 agent 启用且 text2SQLType.enableLLM；AiServices 结构化输出，指纹归一截断格式后缀）代表值金样种子",
   "records": [
     {
-      "fingerprint": "70e733fd836e34689f2fcb0aa254397b849c3d072551ed67b7784a96c9c07217",
+      "fingerprint": "f1526d79ef7bd7213795f1b11f1b511c082be010113b7ab1bedc60955d530ac7",
       "recordedAt": "2026-12-28T00:00:00Z",
       "source": "synthesized:synth_call_site_goldens.py",
       "messages": [
         {
           "role": "USER",
-          "text": "#Role: You are a senior data engineer experienced in writing SQL.\n#Task: Your will be provided with a user question and the SQL written by a junior engineer,please take a review and help correct it if necessary.\n#Rules: 1.ALWAYS specify time range using `>`,`<`,`>=`,`<=` operator.2.DO NOT calculate date range using functions.3.SQL columns and values must be mentioned in the `#Schema`.\n#Question:各公司名称的探测金额是多少 #Schema:Metrics=[<探测金额 COMMENT '探测金额' AGGREGATE 'SUM'>],Dimensions=[<公司名称>] #InputSQL:SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0 #Response:"
+          "text": "#Role: You are a senior data engineer experienced in writing SQL.\n#Task: Your will be provided with a user question and the SQL written by a junior engineer,please take a review and help correct it if necessary.\n#Rules: 1.ALWAYS specify time range using `>`,`<`,`>=`,`<=` operator.2.DO NOT calculate date range using functions.3.SQL columns and values must be mentioned in the `#Schema`.4.Remove any ORDER BY on the primary key or on a column that is neither in the SELECT clause nor in the GROUP BY clause of an aggregate query.\n#Question:各公司名称的探测金额是多少 #Schema:Metrics=[<探测金额 COMMENT '探测金额' AGGREGATE 'SUM'>],Dimensions=[<公司名称>] #InputSQL:SELECT 公司名称, SUM(探测金额) FROM `E2E join 探测数据集` GROUP BY 公司名称 LIMIT 200 OFFSET 0 #Response:"
         }
       ],
       "response": {
