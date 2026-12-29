@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat`
     `create_time`   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP ,
     `last_time`     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP ,
     `creator`       varchar(30)  DEFAULT NULL,
-    `last_question` varchar(200) DEFAULT NULL,
+    `last_question` text DEFAULT NULL, -- 用户问题文本可超 200 字符（sql-update 20261229 扩面）
     `is_delete`     INT DEFAULT '0' COMMENT 'is deleted',
     `is_top`        INT DEFAULT '0' COMMENT 'is top',
     PRIMARY KEY (`chat_id`)
@@ -37,10 +37,10 @@ CREATE TABLE IF NOT EXISTS `s2_chat_query`
     `query_result` mediumtext NOT NULL ,
     `score`             int DEFAULT '0',
     `feedback`          varchar(1024) DEFAULT '',
-    `similar_queries`          varchar(1024) DEFAULT '',
-    `parse_time_cost` varchar(1024) DEFAULT '',
+    `similar_queries`          text DEFAULT '', -- LLM 相似问列表 JSON 可超 1024 字符（sql-update 20261229 扩面）
+    `parse_time_cost` text DEFAULT '', -- 解析计时 JSON 随候选数增长（sql-update 20261229 扩面）
     `parse_state`          varchar(20) DEFAULT NULL,
-    `parse_error_msg`          varchar(2000) DEFAULT NULL,
+    `parse_error_msg`          text DEFAULT NULL, -- 异常详情可超 2000 字符（sql-update 20261229 扩面）
     PRIMARY KEY (`question_id`)
 );
 
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat_parse`
     `chat_id`           INT NOT NULL ,
     `parse_id`          INT NOT NULL ,
     `create_time`       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    `query_text`          varchar(500),
+    `query_text`          text, -- 多轮改写/LLM 长输出可超 500 字符，加宽为 text（sql-update 20261229）
     `user_name`         varchar(150)  DEFAULT NULL COMMENT '',
     `parse_info` mediumtext NOT NULL ,
     `is_candidate` INT DEFAULT 1 COMMENT '1是candidate,0是selected'
@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat_statistics`
     `question_id`             BIGINT  NOT NULL,
     `chat_id`           BIGINT NOT NULL ,
     `user_name`         varchar(150)  DEFAULT NULL COMMENT '',
-    `query_text`          varchar(200),
+    `query_text`          text, -- 用户问题文本可超 200 字符（sql-update 20261229 扩面）
     `interface_name`         varchar(100)  DEFAULT NULL COMMENT '',
     `cost` INT NOT NULL ,
     `type` INT NOT NULL ,
@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat_config` (
     `model_id` INT DEFAULT NULL ,
     `chat_detail_config` varchar(655) ,
     `chat_agg_config` varchar(655)    ,
-    `recommended_questions`  varchar(1500)    ,
+    `recommended_questions`  text    , -- 推荐问题列表 JSON 可超 1500 字符（sql-update 20261229 扩面）
     `created_at` TIMESTAMP  NOT NULL   ,
     `updated_at` TIMESTAMP  NOT NULL   ,
     `created_by` varchar(100) NOT NULL   ,
@@ -87,7 +87,7 @@ COMMENT ON TABLE s2_chat_config IS 'chat config information table ';
 
 CREATE TABLE IF NOT EXISTS `s2_chat_memory` (
     `id` INT NOT NULL AUTO_INCREMENT,
-    `question` varchar(655)    ,
+    `question` text    , -- 用户问题/改写文本可超 655 字符（sql-update 20261229 扩面）
     `query_id`  BIGINT    ,
     `agent_id`  INT    ,
     `db_schema`  TEXT    ,
@@ -182,7 +182,7 @@ CREATE TABLE IF NOT EXISTS `s2_model` (
     `model_detail` LONGVARCHAR NOT  NULL ,
     `depends` varchar(500) DEFAULT NULL ,
     `source_type` varchar(128) DEFAULT NULL ,
-    `filter_sql` varchar(1000) DEFAULT NULL ,
+    `filter_sql` text DEFAULT NULL , -- SQL 过滤条件文本可超 1000 字符（sql-update 20261229 扩面）
     `ext` varchar(1000) DEFAULT NULL,
     PRIMARY KEY (`id`)
     );

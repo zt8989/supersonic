@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat` (
     `create_time` datetime DEFAULT NULL,
     `last_time` datetime DEFAULT NULL,
     `creator` varchar(30) DEFAULT NULL,
-    `last_question` varchar(200) DEFAULT NULL,
+    `last_question` text DEFAULT NULL COMMENT '用户问题文本可超 200 字符（sql-update 20261229 扩面）',
     `is_delete` tinyint DEFAULT '0' COMMENT 'is deleted',
     `is_top` tinyint DEFAULT '0' COMMENT 'is top',
     PRIMARY KEY (`chat_id`)
@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat_config` (
 
 CREATE TABLE IF NOT EXISTS `s2_chat_memory` (
                                                 `id` INT NOT NULL AUTO_INCREMENT,
-                                                `question` varchar(655)   COMMENT '用户问题' ,
+                                                `question` text   COMMENT '用户问题（可超 655 字符，sql-update 20261229 扩面）' ,
     `side_info` TEXT COMMENT '辅助信息' ,
     `query_id`  BIGINT    COMMENT '问答ID' ,
     `agent_id`  INT    COMMENT '助理ID' ,
@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat_parse` (
                                                `chat_id` int(11) NOT NULL,
     `parse_id` int(11) NOT NULL,
     `create_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    `query_text` varchar(500) DEFAULT NULL,
+    `query_text` text DEFAULT NULL COMMENT '多轮改写/LLM 长输出可超 500 字符，加宽为 text（sql-update 20261229）',
     `user_name` varchar(150) DEFAULT NULL,
     `parse_info` mediumtext NOT NULL,
     `is_candidate` int(11) DEFAULT '1' COMMENT '1是candidate,0是selected',
@@ -132,10 +132,10 @@ CREATE TABLE IF NOT EXISTS `s2_chat_query`
     `query_result`    mediumtext,
     `score`           int(11)             DEFAULT '0',
     `feedback`        varchar(1024)       DEFAULT '',
-    `similar_queries` varchar(1024)       DEFAULT '',
-    `parse_time_cost` varchar(1024)       DEFAULT '',
+    `similar_queries` text       COMMENT 'LLM 相似问列表 JSON 可超 1024 字符（sql-update 20261229 扩面）',
+    `parse_time_cost` text       COMMENT '解析计时 JSON 随候选数增长（sql-update 20261229 扩面）',
     `parse_state`     varchar(20)          DEFAULT NULL COMMENT '解析终态 PENDING/COMPLETED/FAILED',
-    `parse_error_msg` varchar(2000)        DEFAULT NULL COMMENT '解析失败原因（parse_state=FAILED 时写入）',
+    `parse_error_msg` text        COMMENT '解析失败原因（parse_state=FAILED 时写入，可超 2000 字符，sql-update 20261229 扩面）',
     PRIMARY KEY (`question_id`)
     ) ENGINE = InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -144,7 +144,7 @@ CREATE TABLE IF NOT EXISTS `s2_chat_statistics` (
                                                     `question_id` bigint(20) NOT NULL,
     `chat_id` bigint(20) NOT NULL,
     `user_name` varchar(150) DEFAULT NULL,
-    `query_text` varchar(200) DEFAULT NULL,
+    `query_text` text DEFAULT NULL COMMENT '用户问题文本可超 200 字符（sql-update 20261229 扩面）',
     `interface_name` varchar(100) DEFAULT NULL,
     `cost` int(6) DEFAULT '0',
     `type` int(11) DEFAULT NULL,
@@ -309,7 +309,7 @@ CREATE TABLE IF NOT EXISTS `s2_model` (
     `model_detail` text NOT  NULL ,
     `source_type` varchar(128) DEFAULT NULL ,
     `depends` varchar(500) DEFAULT NULL ,
-    `filter_sql` varchar(1000) DEFAULT NULL ,
+    `filter_sql` text DEFAULT NULL COMMENT 'SQL 过滤条件文本可超 1000 字符（sql-update 20261229 扩面）' ,
     `tag_object_id` int(11) DEFAULT '0',
     `ext` varchar(1000) DEFAULT NULL,
     PRIMARY KEY (`id`)

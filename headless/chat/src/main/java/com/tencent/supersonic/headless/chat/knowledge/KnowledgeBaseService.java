@@ -133,21 +133,30 @@ public class KnowledgeBaseService {
     public void reloadAllData(List<DictWord> natures) {
         lock.writeLock().lock();
         try {
-            // reload custom dictionary reads dictionary files and fills the search trie,
-            // so the trie must be cleared before reloading rather than after
-            SearchService.clear();
+            // 影子词典构建 + 原子发布：重建期间读者继续用上一次发布的完整词典，
+            // 代替旧的 clear() 清空后逐词回填（那会在重建窗口内使并发解析召回为空，
+            // DictionaryReloadTask 每分钟定时触发，全量套件 DetailTest/MetricTest 间歇性
+            // empty-filter/METRIC_MODEL 失败即由此所致）。
+            SearchService.beginBatchReload();
             try {
-                HanlpHelper.reloadCustomDictionary();
-            } catch (Exception e) {
-                log.error("reloadCustomDictionary error", e);
-            }
-
-            if (CollectionUtils.isNotEmpty(dimValueAliasMap)) {
-                for (Long dimId : dimValueAliasMap.keySet()) {
-                    natures.addAll(dimValueAliasMap.get(dimId));
+                // reload custom dictionary reads dictionary files and fills the search trie
+                try {
+                    HanlpHelper.reloadCustomDictionary();
+                } catch (Exception e) {
+                    log.error("reloadCustomDictionary error", e);
                 }
+
+                if (CollectionUtils.isNotEmpty(dimValueAliasMap)) {
+                    for (Long dimId : dimValueAliasMap.keySet()) {
+                        natures.addAll(dimValueAliasMap.get(dimId));
+                    }
+                }
+                updateSemanticKnowledgeInternal(natures);
+                SearchService.endBatchReload();
+            } finally {
+                // 失败时丢弃影子词典、保留上一次发布数据；成功发布后幂等
+                SearchService.discardBatchReload();
             }
-            updateSemanticKnowledgeInternal(natures);
         } finally {
             lock.writeLock().unlock();
         }

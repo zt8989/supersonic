@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS s2_chat (
     create_time timestamp DEFAULT NULL,
     last_time timestamp DEFAULT NULL,
     creator varchar(30) DEFAULT NULL,
-    last_question varchar(200) DEFAULT NULL,
+    last_question text DEFAULT NULL, -- 用户问题文本可超 200 字符（sql-update 20261229 扩面）
     is_delete smallint DEFAULT 0,
     is_top smallint DEFAULT 0
 );
@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS s2_chat_config (
 
 CREATE TABLE IF NOT EXISTS s2_chat_memory (
     id SERIAL PRIMARY KEY,
-    question varchar(655),
+    question text, -- 用户问题/改写文本可超 655 字符（sql-update 20261229 扩面）
     side_info TEXT,
     query_id bigint,
     agent_id INTEGER,
@@ -104,7 +104,8 @@ CREATE TABLE IF NOT EXISTS s2_chat_parse (
     chat_id integer NOT NULL,
     parse_id integer NOT NULL,
     create_time timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    query_text varchar(500) DEFAULT NULL,
+    -- 多轮改写/LLM 长输出可超 500 字符，加宽为 text（sql-update-postgres.sql 20261229）
+    query_text text DEFAULT NULL,
     user_name varchar(150) DEFAULT NULL,
     parse_info text NOT NULL,
     is_candidate integer DEFAULT 1
@@ -124,18 +125,18 @@ CREATE TABLE IF NOT EXISTS s2_chat_query (
     query_result text,
     score integer DEFAULT 0,
     feedback varchar(1024) DEFAULT '',
-    similar_queries varchar(1024) DEFAULT '',
-    parse_time_cost varchar(1024) DEFAULT '',
+    similar_queries text DEFAULT '', -- LLM 相似问列表 JSON 可超 1024 字符（sql-update 20261229 扩面）
+    parse_time_cost text DEFAULT '', -- 解析计时 JSON 随候选数增长（sql-update 20261229 扩面）
     -- 解析终态（PENDING/COMPLETED/FAILED）与失败原因，见 sql-update-postgres.sql 20261223（issue #53）
     parse_state varchar(20) DEFAULT NULL,
-    parse_error_msg varchar(2000) DEFAULT NULL
+    parse_error_msg text DEFAULT NULL -- 异常详情可超 2000 字符（sql-update 20261229 扩面）
 );
 
 CREATE TABLE IF NOT EXISTS s2_chat_statistics (
     question_id bigint NOT NULL,
     chat_id bigint NOT NULL,
     user_name varchar(150) DEFAULT NULL,
-    query_text varchar(200) DEFAULT NULL,
+    query_text text DEFAULT NULL, -- 用户问题文本可超 200 字符（sql-update 20261229 扩面）
     interface_name varchar(100) DEFAULT NULL,
     cost integer DEFAULT 0,
     type integer DEFAULT NULL,
@@ -287,7 +288,7 @@ CREATE TABLE IF NOT EXISTS s2_model (
     model_detail text NOT NULL,
     source_type varchar(128) DEFAULT NULL,
     depends varchar(500) DEFAULT NULL,
-    filter_sql varchar(1000) DEFAULT NULL,
+    filter_sql text DEFAULT NULL, -- SQL 过滤条件文本可超 1000 字符（sql-update 20261229 扩面）
     tag_object_id integer DEFAULT 0,
     ext varchar(1000) DEFAULT NULL
 );
