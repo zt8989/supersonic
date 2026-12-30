@@ -40,6 +40,7 @@ import com.tencent.supersonic.headless.api.pojo.SemanticParseInfo;
 import com.tencent.supersonic.headless.api.pojo.response.ParseResp;
 import com.tencent.supersonic.headless.api.pojo.response.ParseTimeCostResp;
 import com.tencent.supersonic.headless.api.pojo.response.QueryState;
+import com.tencent.supersonic.headless.chat.parser.llm.LlmStreamEventPublisher;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -283,6 +284,24 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         return StringUtils.defaultIfBlank(described, e.getMessage());
     }
 
+    /** 先落会话记录（questionId 预分配）：失败或非法 id 只记日志，回退 parse 内部创建（返回 null） */
+    private Long tryCreateChatQuery(ChatParseReq parseReq) {
+        try {
+            Long queryId = chatManageService.createChatQuery(parseReq);
+            if (queryId != null && queryId > 0) {
+                parseReq.setQueryId(queryId);
+                return queryId;
+            }
+            return null;
+        } catch (Exception e) {
+            log.warn(
+                    "pre-create chat query failed, fallback to parse-internal creation, "
+                            + "chatId:{}, agentId:{}",
+                    parseReq.getChatId(), parseReq.getAgentId(), e);
+            return null;
+        }
+    }
+
     /**
      * 完整 run：解析 → 逐节点 a2ui（思考过程置顶 → 意图解析 → SQL 生成 → STATE_SNAPSHOT → 数据查询）。 thinking
      * 节点在解析开始前先出现（思考中…），解析完成后折叠为已完成并补耗时；解析失败时 思考过程保留、意图解析节点带原因，后续节点不下发。
@@ -301,8 +320,66 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         // 否则 buildExecuteContext 取不到解析信息（内网 Oracle 环境执行 NPE 根因）
         parseReq.setAutoExecute(true);
 
-        ChatParseResp parseResp = chatQueryService.parse(parseReq);
+        // item 37：先落会话记录拿到 questionId，解析期间的大模型流式增量（LlmStreamEventPublisher 按
+        // questionId 关联）才能路由进本 run 的 SSE；失败时回退 parse 内部创建（行为等同旧链路）
+        Long preCreatedQueryId = tryCreateChatQuery(parseReq);
+        // 思考过程流式透传（item 37）：协议选型沿用 AG-UI 既有 TOOL_CALL_* 语义——解析开始前发
+        // TOOL_CALL_START(toolCallName=thinking)，解析链路的每个模型增量块发一条 TOOL_CALL_ARGS
+        // delta（正文原文，非 JSON），解析结束发 TOOL_CALL_END；前端状态机按 toolCallId 只累积
+        // thinking 工具的 delta 为 thinkingText，与阶段元数据整包 ARGS 互不混淆
+        String thinkingToolCallId = null;
+        StringBuilder thinkingBuffer = new StringBuilder();
+        if (preCreatedQueryId != null) {
+            final String thinkingCallId = "thinking-" + req.getRunId();
+            thinkingToolCallId = thinkingCallId;
+            sink.send(new ToolCallStartEvent(thinkingCallId, "thinking"));
+            LlmStreamEventPublisher.addListener(preCreatedQueryId,
+                    new LlmStreamEventPublisher.Listener() {
+                        @Override
+                        public void onMessageDelta(String content) {
+                            if (StringUtils.isNotEmpty(content)) {
+                                thinkingBuffer.append(content);
+                                sink.send(new ToolCallArgsEvent(thinkingCallId, content));
+                            }
+                        }
+
+                        @Override
+                        public void onError(String code, String message) {
+                            // 流错误不单独上送：解析终态（成功/FAILED+原因）由 parse 链路统一反馈
+                        }
+                    });
+        }
+        // 思考节点先于解析出现（surface + 思考中状态），大模型流式期间前端可见「思考中」
+        A2uiComposer composer;
+        if (preCreatedQueryId != null) {
+            Map<String, Object> baseModel = new LinkedHashMap<>();
+            baseModel.put("queryId", preCreatedQueryId);
+            if (StringUtils.isNotBlank(req.getQueryText())) {
+                baseModel.put("queryText", req.getQueryText());
+            }
+            composer = new A2uiComposer(preCreatedQueryId, baseModel, req.getRunId());
+            composer.emitThinkingNode(sink);
+        } else {
+            composer = null;
+        }
+        ChatParseResp parseResp;
+        try {
+            parseResp = chatQueryService.parse(parseReq);
+        } finally {
+            LlmStreamEventPublisher.removeListeners(preCreatedQueryId);
+        }
+        if (thinkingToolCallId != null) {
+            sink.send(new ToolCallEndEvent(thinkingToolCallId));
+        }
         queryIdRef.set(parseResp.getQueryId());
+        if (composer == null) {
+            Map<String, Object> baseModel = new LinkedHashMap<>();
+            baseModel.put("queryId", parseResp.getQueryId());
+            if (StringUtils.isNotBlank(req.getQueryText())) {
+                baseModel.put("queryText", req.getQueryText());
+            }
+            composer = new A2uiComposer(parseResp.getQueryId(), baseModel, req.getRunId());
+        }
         if (parseResp.getState() == ParseResp.ParseState.FAILED
                 || CollectionUtils.isEmpty(parseResp.getSelectedParses())) {
             // 解析失败：FAILED 终态与真实原因已由 parse 链路落库（issue #53）；
@@ -311,10 +388,9 @@ public class ChatStreamServiceImpl implements ChatStreamService {
                 markRunFailed(parseResp.getQueryId(), StringUtils
                         .defaultIfBlank(parseResp.getErrorMsg(), "no candidate parse produced"));
             }
-            A2uiComposer errorComposer =
-                    new A2uiComposer(parseResp.getQueryId(), new LinkedHashMap<>(), req.getRunId());
-            errorComposer.mergeParseError(parseResp.getErrorMsg());
-            errorComposer.emitIntentNode(null, parseCostMsOf(parseResp), sink);
+            composer.mergeParseError(parseResp.getErrorMsg());
+            composer.finalizeThinking();
+            composer.emitIntentNode(null, parseCostMsOf(parseResp), sink);
             sink.send(runError(req.getRunId(), resolveErrorCode(parseResp), StringUtils
                     .defaultIfBlank(parseResp.getErrorMsg(), "no candidate parse produced")));
             return;
@@ -326,8 +402,9 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         sessionTreeRecorder.onUserMessage(chatId, req.getRunId(), req.getQueryText(),
                 buildSystemReminder(top1), user);
         sessionTreeRecorder.onAssistantParse(chatId, req.getRunId(), parseResp, user);
-        A2uiComposer composer = new A2uiComposer(parseResp.getQueryId(),
-                buildBaseDataModel(parseResp, top1, req.getQueryText()), req.getRunId());
+        // 解析完成：parseInfo（含耗时）并入 dataModel，流式思考文本并入 thinking 终态
+        // （LLMResp.thought 为终态解释，优先于原始增量文本）
+        composer.mergeParseMeta(parseResp, top1);
 
         // 节点 1：意图解析（schema_mapping / intent_parse 阶段事件 → a2ui 节点出现）
         ParseTimeCostResp timeCost = parseResp.getParseTimeCost();
@@ -335,8 +412,9 @@ public class ChatStreamServiceImpl implements ChatStreamService {
                 timeCost != null && timeCost.getParseTime() > 0 ? timeCost.getParseTime() : null;
         Long sqlCostMs =
                 timeCost != null && timeCost.getSqlTime() > 0 ? timeCost.getSqlTime() : null;
-        emitIntentStageEvents(parseResp, req.getRunId(), sink);
         composer.emitIntentNode(top1, parseCostMs, sink);
+        composer.mergeStreamingThinking(thinkingBuffer.toString());
+        emitIntentStageEvents(parseResp, req.getRunId(), sink);
 
         // 节点 2：SQL 生成（sql_generate / sql_correct / sql_translate 阶段事件 → a2ui 节点出现，默认折叠）
         emitSqlStageEvents(parseResp, req.getRunId(), sink);
@@ -740,6 +818,7 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         private boolean intentEmitted;
         private boolean sqlEmitted;
         private boolean resultEmitted;
+        private boolean thinkingEmitted;
 
         A2uiComposer(Long queryId, Map<String, Object> baseDataModel, String runId) {
             this.queryId = queryId;
@@ -808,6 +887,81 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         /** 解析失败：意图解析节点显示真实原因，后续节点不再下发 */
         private String parseError;
 
+        /**
+         * 思考节点先于解析出现（item 37）：dataModel.thinking = {status:'thinking'}， 前端 ThinkingStreamContext
+         * 的流式增量实时渲染；解析完成后由 mergeThinkingData/ mergeStreamingThinking 写入终态文本。
+         */
+        synchronized void emitThinkingNode(AgUiEventSink sink) {
+            if (thinkingEmitted) {
+                return;
+            }
+            thinkingEmitted = true;
+            Map<String, Object> thinking = new LinkedHashMap<>();
+            thinking.put("status", "thinking");
+            dataModel.put("thinking", thinking);
+            refreshRoot();
+            emitComponents(sink);
+        }
+
+        /** 解析完成后并入 parseInfo（含耗时），供意图节点与思考终态 costMs 使用 */
+        @SuppressWarnings("unchecked")
+        synchronized void mergeParseMeta(ChatParseResp parseResp, SemanticParseInfo top1) {
+            if (top1 == null) {
+                return;
+            }
+            dataModel.put("parseInfo", buildParseInfoNode(
+                    (Map<String, Object>) dataModel.get("parseInfo"), top1, parseResp));
+        }
+
+        /**
+         * 流式思考文本（解析期间 TOOL_CALL_ARGS 增量累积）→ dataModel.thinking 终态； LLMResp.thought（终态解释）已写入时优先保留
+         * thought。
+         */
+        @SuppressWarnings("unchecked")
+        synchronized void mergeStreamingThinking(String streamedText) {
+            if (StringUtils.isBlank(streamedText)) {
+                return;
+            }
+            Object existing = dataModel.get("thinking");
+            if (existing instanceof Map && StringUtils
+                    .isNotBlank((String) ((Map<String, Object>) existing).get("text"))) {
+                return;
+            }
+            Map<String, Object> thinking = new LinkedHashMap<>();
+            thinking.put("status", "done");
+            thinking.put("text", streamedText.trim());
+            if (dataModel.get("parseInfo") instanceof Map) {
+                Object cost = ((Map<String, Object>) dataModel.get("parseInfo")).get("parseCostMs");
+                if (cost instanceof Number) {
+                    thinking.put("costMs", ((Number) cost).longValue());
+                }
+            }
+            dataModel.put("thinking", thinking);
+        }
+
+        /**
+         * 思考终态收敛（item 37）：没有任何思考文本（规则路径/无 thought/无增量）时不下发思考节点， 避免前端出现误导性的「已完成（0 字）」空思考卡。
+         */
+        @SuppressWarnings("unchecked")
+        synchronized void finalizeThinking() {
+            Object thinking = dataModel.get("thinking");
+            boolean hasText = thinking instanceof Map && StringUtils
+                    .isNotBlank((String) ((Map<String, Object>) thinking).get("text"));
+            if (hasText) {
+                Object cost = dataModel.get("parseInfo") instanceof Map
+                        ? ((Map<String, Object>) dataModel.get("parseInfo")).get("parseCostMs")
+                        : null;
+                if (cost instanceof Number
+                        && !((Map<String, Object>) thinking).containsKey("costMs")) {
+                    ((Map<String, Object>) thinking).put("costMs", ((Number) cost).longValue());
+                }
+                return;
+            }
+            dataModel.remove("thinking");
+            components.removeIf(
+                    component -> ("thinking_node_" + queryId).equals(component.get("id")));
+        }
+
         synchronized void mergeParseError(String errorMessage) {
             dataModel.put("parseError", StringUtils.isBlank(errorMessage) ? "解析失败：未产生候选解析"
                     : String.format("解析失败：%s", errorMessage));
@@ -844,6 +998,7 @@ public class ChatStreamServiceImpl implements ChatStreamService {
 
         /** 执行失败：数据查询节点显示红色错误 + 真实原因（前端提供「再试一次」，导出置灰） */
         synchronized void emitResultError(String errorMessage, AgUiEventSink sink) {
+            finalizeThinking();
             dataModel.put("resultError", StringUtils.defaultIfBlank(errorMessage, "执行失败"));
             for (int i = 0; i < components.size(); i++) {
                 Map<String, Object> component = components.get(i);
@@ -1053,8 +1208,9 @@ public class ChatStreamServiceImpl implements ChatStreamService {
             emitComponents(sink);
         }
 
-        /** 终态组件表：数据查询节点补耗时后整体刷新（组件 id 不变） */
+        /** 终态组件表：思考终态收敛 + 数据查询节点补耗时后整体刷新（组件 id 不变） */
         synchronized void emitFinalComponents(QueryResult queryResult, AgUiEventSink sink) {
+            finalizeThinking();
             Long cost = dataModel.get("queryCostMs") instanceof Number
                     ? ((Number) dataModel.get("queryCostMs")).longValue()
                     : null;
@@ -1120,7 +1276,8 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         // ---------- 组件工厂 ----------
         private Map<String, Object> rootComponent() {
             List<String> children = new ArrayList<>();
-            if (intentEmitted || sqlEmitted || resultEmitted) {
+            // 思考节点只在有思考数据时下发（item 37）：直播态思考中/终态有文本，规则路径不下发
+            if (dataModel.get("thinking") != null) {
                 children.add("thinking_node_" + queryId);
                 if (components.stream().noneMatch(
                         component -> ("thinking_node_" + queryId).equals(component.get("id")))) {
@@ -1211,18 +1368,6 @@ public class ChatStreamServiceImpl implements ChatStreamService {
         private Map<String, Object> binding(String path) {
             return new LinkedHashMap<>(Map.of("@path", path));
         }
-    }
-
-    /** surface dataModel 基座：queryText + parseInfo（意图解析节点先于执行结果出现） */
-    private Map<String, Object> buildBaseDataModel(ChatParseResp parseResp, SemanticParseInfo top1,
-            String queryText) {
-        Map<String, Object> model = new LinkedHashMap<>();
-        model.put("queryId", parseResp.getQueryId());
-        if (StringUtils.isNotBlank(queryText)) {
-            model.put("queryText", queryText);
-        }
-        model.put("parseInfo", buildParseInfoNode(null, top1, parseResp));
-        return model;
     }
 
     /**

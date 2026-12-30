@@ -260,6 +260,13 @@ public class ChatManageServiceImpl implements ChatManageService {
         }
         List<ChatNodeDO> segment =
                 chatSessionTreeService.findLatestRunSegment(chatId, queryResp.getQuestionId());
+        // 残卡防护（item 37）：终态为 run:error 的 run 片段不重放——失败 run 的半程 a2ui 节点
+        // （如「意图解析 数据查询失败」残卡）会驻留历史干扰阅读，失败原因由 FAILED 终态路径展示
+        for (ChatNodeDO node : segment) {
+            if (isRunErrorNode(node)) {
+                return new ArrayList<>();
+            }
+        }
         List<Map<String, Object>> messages = new ArrayList<>();
         for (ChatNodeDO node : segment) {
             if (!ChatNodeTypes.CUSTOM.equals(node.getType())) {
@@ -281,6 +288,22 @@ public class ChatManageServiceImpl implements ChatManageService {
             }
         }
         return messages;
+    }
+
+    /** run 片段节点是否为 run:error 终态（残卡防护用） */
+    private boolean isRunErrorNode(ChatNodeDO node) {
+        if (node == null || !ChatNodeTypes.CUSTOM.equals(node.getType())) {
+            return false;
+        }
+        try {
+            Map<String, Object> payload = JsonUtil.toObject(node.getPayload(), Map.class);
+            return payload != null
+                    && ChatNodeTypes.CUSTOM_RUN
+                            .equals(String.valueOf(payload.get(ChatNodeTypes.KEY_CUSTOM_TYPE)))
+                    && ChatNodeTypes.RUN_ERROR.equals(String.valueOf(payload.get("phase")));
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     @Override

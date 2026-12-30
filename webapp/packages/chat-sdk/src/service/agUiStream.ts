@@ -23,7 +23,8 @@ export type AgUiStage =
   | 'sql_generate'
   | 'sql_correct'
   | 'sql_translate'
-  | 'sql_execute';
+  | 'sql_execute'
+  | 'thinking';
 
 export interface AgUiRunArgs {
   queryText?: string;

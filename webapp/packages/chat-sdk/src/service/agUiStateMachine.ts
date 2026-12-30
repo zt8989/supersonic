@@ -66,6 +66,8 @@ export interface AgUiRunState {
   a2uiMessages: A2uiMessage[];
   /** 思考过程流式文本：TOOL_CALL_ARGS 增量累积（顶部思考过程节点逐字展示） */
   thinkingText: string;
+  /** 思考专用 TOOL_CALL（toolCallName=thinking）的 toolCallId：只累积该工具的 delta */
+  thinkingToolCallId?: string;
   /** 思考/解析进行中（RUN 未结束且无错误） */
   thinkingActive: boolean;
 }
@@ -99,11 +101,16 @@ export function applyAgUiEvent(state: AgUiRunState, event: AgUiEvent): AgUiRunSt
       break;
     case 'TOOL_CALL_START':
       next.stage = event.toolCallName as AgUiStage;
+      // 思考专用 TOOL_CALL：记录 toolCallId，后续只有它的 ARGS delta 才累积为思考文本
+      if (event.toolCallName === 'thinking' && event.toolCallId) {
+        next.thinkingToolCallId = event.toolCallId;
+      }
       break;
     case 'TOOL_CALL_ARGS': {
-      // 思考过程流式文本：解析阶段 ARGS 增量原文累积（截断防爆内存）
+      // 思考过程流式文本：仅累积 thinking 工具的正文增量原文（截断防爆内存）；
+      // 阶段元数据（schema_mapping/sql_generate 等整包 JSON ARGS）不混入思考文本
       const delta = typeof event.delta === 'string' ? event.delta : '';
-      if (delta) {
+      if (delta && state.thinkingToolCallId && event.toolCallId === state.thinkingToolCallId) {
         next.thinkingText = (state.thinkingText + delta).slice(0, 8000);
       }
       break;
@@ -111,7 +118,8 @@ export function applyAgUiEvent(state: AgUiRunState, event: AgUiEvent): AgUiRunSt
     case 'TOOL_CALL_END':
       if (event.toolCallName || state.stage) {
         const stage = (event.toolCallName || state.stage) as AgUiStage;
-        if (!next.completedStages.includes(stage)) {
+        // thinking 是贯穿解析全程的流式通道，不算已完成阶段
+        if (stage !== 'thinking' && !next.completedStages.includes(stage)) {
           next.completedStages = [...next.completedStages, stage];
         }
       }

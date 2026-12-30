@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
 import ChatItem from '../index';
 import { PARSE_TIMEOUT_TIP } from '../../../common/constants';
 import { chatQueryViaAgUiStream } from '../../../service/agUiChat';
@@ -43,13 +44,13 @@ describe('ChatItem parse failure feedback (stream only)', () => {
     const { container } = render(<ChatItem msg="超音数访问次数" conversationId={1} agentId={1} />);
 
     // 请求挂起期间展示「意图解析中」+ loading
-    expect(screen.getByText('意图解析中')).toBeInTheDocument();
+    expect(screen.getByText('意图解析中')).toBeTruthy();
     expect(container.querySelector('.ss-chat-item-loading')).not.toBeNull();
 
-    await waitFor(() => expect(screen.getByText('意图解析失败')).toBeInTheDocument());
-    expect(screen.getByText(PARSE_TIMEOUT_TIP)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('意图解析失败')).toBeTruthy());
+    expect(screen.getByText(PARSE_TIMEOUT_TIP)).toBeTruthy();
     // 转圈必须结束：不再渲染「意图解析中」与 loading
-    expect(screen.queryByText('意图解析中')).not.toBeInTheDocument();
+    expect(screen.queryByText('意图解析中')).not.toBeTruthy();
     expect(container.querySelector('.ss-chat-item-loading')).toBeNull();
     // 不回退同步 REST：只发起流式 run
     expect(chatQueryViaAgUiStream).toHaveBeenCalledTimes(1);
@@ -62,9 +63,9 @@ describe('ChatItem parse failure feedback (stream only)', () => {
     );
     render(<ChatItem msg="超音数访问次数" conversationId={1} agentId={1} />);
 
-    await waitFor(() => expect(screen.getByText('意图解析失败')).toBeInTheDocument());
-    expect(screen.getByText(`解析请求失败，请稍后重试或联系管理员：${runErrorMsg}`)).toBeInTheDocument();
-    expect(screen.queryByText('意图解析中')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('意图解析失败')).toBeTruthy());
+    expect(screen.getByText(`解析请求失败，请稍后重试或联系管理员：${runErrorMsg}`)).toBeTruthy();
+    expect(screen.queryByText('意图解析中')).not.toBeTruthy();
     expect(chatQueryViaAgUiStream).toHaveBeenCalledTimes(1);
   });
 
@@ -86,8 +87,8 @@ describe('ChatItem parse failure feedback (stream only)', () => {
       />
     );
 
-    await waitFor(() => expect(screen.getByText(LLM_TIMEOUT_MSG)).toBeInTheDocument());
-    expect(screen.queryByText('查询出错啦，数据库可能出现异常或者负载繁忙')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(LLM_TIMEOUT_MSG)).toBeTruthy());
+    expect(screen.queryByText('查询出错啦，数据库可能出现异常或者负载繁忙')).not.toBeTruthy();
     expect(chatQueryViaAgUiStream).not.toHaveBeenCalled();
   });
 });

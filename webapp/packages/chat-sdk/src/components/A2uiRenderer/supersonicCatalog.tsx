@@ -218,6 +218,10 @@ export const CandidateSelectorComponent = createComponentImplementation(
     const candidates =
       (props.candidates as { parseId?: number; s2sql?: string; dataSet?: string }[] | undefined) ||
       [];
+    // 空值窗口防御（item 37）：数据未就绪（candidates 缺失/为空）时不下发空候选卡
+    if (candidates.length === 0) {
+      return null;
+    }
     return (
       <Card size="small" title="候选查询">
         <List
@@ -374,13 +378,13 @@ export const ThinkingProcessComponent = createComponentImplementation(
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 思考中…
               </Typography.Text>
-            ) : (
+            ) : displayText ? (
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {`已完成（${(displayText || '').length} 字${
+                {`已完成（${displayText.length} 字${
                   props.costMs != null ? `，耗时: ${props.costMs} ms` : ''
                 }）`}
               </Typography.Text>
-            )}
+            ) : null}
           </Space>
           {everDone && (
             <Button

@@ -30,6 +30,7 @@ import com.tencent.supersonic.headless.api.pojo.SqlInfo;
 import com.tencent.supersonic.headless.api.pojo.request.QueryFilters;
 import com.tencent.supersonic.headless.api.pojo.response.ParseResp;
 import com.tencent.supersonic.headless.api.pojo.response.QueryState;
+import com.tencent.supersonic.headless.chat.parser.llm.LlmStreamEventPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -304,8 +305,9 @@ class ChatStreamServiceImplTest {
         Map<String, Object> rootComponent = findComponent(components, "root");
         assertNotNull(rootComponent);
         assertEquals("Column", rootComponent.get("component"));
-        assertEquals(List.of("thinking_node_100", "intent_node_100", "sql_node_100",
-                "result_node_100", "selector_100"), rootComponent.get("children"));
+        // 终态组件表：无思考内容（规则路径无 thought）不下发思考节点（item 37），组件 id 稳定
+        assertEquals(List.of("intent_node_100", "sql_node_100", "result_node_100", "selector_100"),
+                rootComponent.get("children"));
         // 数据查询节点终态带耗时
         Map<String, Object> resultNodeFinal = findComponent(components, "result_node_100");
         assertNotNull(resultNodeFinal.get("costMs"));
@@ -513,8 +515,8 @@ class ChatStreamServiceImplTest {
     }
 
     /**
-     * item 58（review MEDIUM-1/MINOR-2）：截断契约——null 安全；等于/小于上限原样返回；
-     * 输出硬上限 ≤ 上限且幂等（二次应用不变、marker 原始长度准确）；覆盖 8001-9999 与 10000+ 原文
+     * item 58（review MEDIUM-1/MINOR-2）：截断契约——null 安全；等于/小于上限原样返回； 输出硬上限 ≤ 上限且幂等（二次应用不变、marker
+     * 原始长度准确）；覆盖 8001-9999 与 10000+ 原文
      */
     @Test
     void editedStatementLimitBoundaryContract() {
@@ -540,8 +542,8 @@ class ChatStreamServiceImplTest {
     }
 
     /**
-     * item 58（review MINOR-1）：截断边界落在代理对中间时不拆散增补字符（emoji）： 两种奇偶布局保证必有一次命中
-     * Character.isHighSurrogate 回退分支，产物无孤立代理且满足硬上限与幂等
+     * item 58（review MINOR-1）：截断边界落在代理对中间时不拆散增补字符（emoji）： 两种奇偶布局保证必有一次命中 Character.isHighSurrogate
+     * 回退分支，产物无孤立代理且满足硬上限与幂等
      */
     @Test
     void truncationAtSurrogateBoundaryNeverSplitsPair() {
@@ -733,6 +735,99 @@ class ChatStreamServiceImplTest {
         org.mockito.Mockito.verify(chatQueryService).parse(captor.capture());
         assertTrue(captor.getValue().isAutoExecute(),
                 "stream parse must set autoExecute so candidates persist before execute");
+    }
+
+    /** item 37：解析期间大模型增量按 TOOL_CALL_ARGS delta 流式透传，终态并入 dataModel.thinking */
+    @Test
+    void thinkingStreamsAsToolCallArgsDeltasAndLandsInDataModel() throws Exception {
+        when(chatManageService.createChatQuery(any())).thenReturn(100L);
+        when(chatQueryService.parse(any())).thenAnswer(invocation -> {
+            LlmStreamEventPublisher.fireMessageStart(100L);
+            LlmStreamEventPublisher.fireMessageDelta(100L, "逐步推理：");
+            LlmStreamEventPublisher.fireMessageDelta(100L, "先召回了访问量指标");
+            LlmStreamEventPublisher.fireMessageEnd(100L);
+            return completedParseResp();
+        });
+        when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
+
+        List<Event> events = run(ChatStreamReq.builder().runId("run-think").queryText("各部门访问量")
+                .chatId(3).agentId(1).build());
+
+        // thinking TOOL_CALL 先于阶段 TOOL_CALL（解析开始前开启）
+        List<String> toolNames = new ArrayList<>();
+        for (Event event : events) {
+            if (event instanceof ToolCallStartEvent toolStart) {
+                toolNames.add(toolStart.toolCallName());
+            }
+        }
+        assertEquals("thinking", toolNames.get(0));
+
+        // 增量正文原文逐块透传（非整包 JSON），可被前端逐字渲染
+        List<String> deltas = new ArrayList<>();
+        String thinkingCallId = null;
+        for (Event event : events) {
+            if (event instanceof ToolCallStartEvent toolStart
+                    && "thinking".equals(toolStart.toolCallName())) {
+                thinkingCallId = toolStart.toolCallId();
+            }
+            if (event instanceof com.agui.community.core.event.ToolCallArgsEvent args
+                    && args.toolCallId().equals(thinkingCallId)) {
+                deltas.add(args.delta());
+            }
+        }
+        assertEquals(2, deltas.size());
+        assertEquals("逐步推理：", deltas.get(0));
+        assertEquals("先召回了访问量指标", deltas.get(1));
+
+        // 终态：thinking 保留在 dataModel（刷新后一致），文本为增量累积
+        List<CustomEvent> a2ui = a2uiEvents(events);
+        Map<String, Object> lastDataModel = null;
+        for (CustomEvent event : a2ui) {
+            Object updateDataModel = ((Map<String, Object>) event.value()).get("updateDataModel");
+            if (updateDataModel instanceof Map) {
+                lastDataModel =
+                        (Map<String, Object>) ((Map<String, Object>) updateDataModel).get("value");
+            }
+        }
+        Map<String, Object> thinking = (Map<String, Object>) lastDataModel.get("thinking");
+        assertNotNull(thinking, "终态 dataModel 应保留 thinking");
+        assertEquals("done", thinking.get("status"));
+        assertEquals("逐步推理：先召回了访问量指标", thinking.get("text"));
+    }
+
+    /** item 37：规则路径无思考内容时终态不下发思考节点（不再出现「已完成（0 字）」空思考卡） */
+    @Test
+    void rulePathWithoutThoughtDropsThinkingNodeInFinalComponents() throws Exception {
+        when(chatManageService.createChatQuery(any())).thenReturn(100L);
+        when(chatQueryService.parse(any())).thenReturn(completedParseResp());
+        when(chatQueryService.execute(any())).thenReturn(executedQueryResult());
+
+        List<Event> events = run(ChatStreamReq.builder().runId("run-rule").queryText("各部门访问量")
+                .chatId(3).agentId(1).build());
+
+        List<CustomEvent> a2ui = a2uiEvents(events);
+        assertFalse(a2ui.isEmpty());
+        // 终态批次：最后一条 updateComponents 不含 thinking_node，最后一份 dataModel 无 thinking 键
+        Map<String, Object> lastDataModel = null;
+        List<Map<String, Object>> lastComponents = null;
+        for (CustomEvent event : a2ui) {
+            Map<String, Object> payload = (Map<String, Object>) event.value();
+            if (payload.get("updateDataModel") instanceof Map) {
+                lastDataModel =
+                        (Map<String, Object>) ((Map<String, Object>) payload.get("updateDataModel"))
+                                .get("value");
+            }
+            if (payload.get("updateComponents") instanceof Map) {
+                lastComponents = (List<Map<String, Object>>) ((Map<String, Object>) payload
+                        .get("updateComponents")).get("components");
+            }
+        }
+        assertFalse(lastDataModel.containsKey("thinking"), "无思考内容不应留下 thinking 键");
+        assertTrue(lastComponents.stream().noneMatch(c -> "thinking_node_100".equals(c.get("id"))),
+                "无思考内容终态不应下发思考节点");
+        // 数据查询节点不受影响
+        assertNotNull(lastComponents.stream().filter(c -> "result_node_100".equals(c.get("id")))
+                .findFirst().orElse(null));
     }
 
     /** 执行失败：RUN_ERROR 之外同步落 FAILED 终态 + 真实原因（历史刷新后显示真实原因） */

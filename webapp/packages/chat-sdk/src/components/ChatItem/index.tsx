@@ -371,6 +371,13 @@ const ChatItem: React.FC<Props> = ({
       if (msgData.a2uiMessages?.length) {
         setA2uiMessages(msgData.a2uiMessages);
       }
+      // 刷新后与直播态一致（item 37）：多候选历史项恢复顶部候选卡（ExpandParseTip）状态，
+      // 否则刷新后顶部候选卡丢失、只剩底部 CandidateSelector
+      if (parseInfoOptionsValue.length > 1) {
+        setPreParseInfoOptions(parseInfoOptionsValue.slice(0, 5));
+        setShowExpandParseTip(true);
+        setPreParseMode(true);
+      }
       updateData({ code: 200, data: msgData, msg: 'success' });
     } else if (msg) {
       sendMsg();

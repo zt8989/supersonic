@@ -119,4 +119,41 @@ describe('agUiStateMachine', () => {
     expect(state.a2uiMessages).toHaveLength(0);
     expect(state.finalSql).toBeUndefined();
   });
+
+  test('item 37: only thinking tool ARGS deltas accumulate as thinkingText', () => {
+    let state = initialAgUiState();
+    // 思考专用 TOOL_CALL 的增量正文逐字累积
+    state = applyAgUiEvent(
+      state,
+      ev('TOOL_CALL_START', { toolCallId: 'th1', toolCallName: 'thinking' })
+    );
+    state = applyAgUiEvent(state, ev('TOOL_CALL_ARGS', { toolCallId: 'th1', delta: '逐步推理：' }));
+    state = applyAgUiEvent(state, ev('TOOL_CALL_ARGS', { toolCallId: 'th1', delta: '召回了指标' }));
+    expect(state.thinkingText).toBe('逐步推理：召回了指标');
+
+    // 阶段元数据整包 ARGS（非 thinking 工具）不混入思考文本
+    state = applyAgUiEvent(
+      state,
+      ev('TOOL_CALL_START', { toolCallId: 's1', toolCallName: 'sql_generate' })
+    );
+    state = applyAgUiEvent(
+      state,
+      ev('TOOL_CALL_ARGS', { toolCallId: 's1', delta: '{"parsedS2SQL":"SELECT 1"}' })
+    );
+    expect(state.thinkingText).toBe('逐步推理：召回了指标');
+    // thinking TOOL_CALL END 不进已完成阶段，阶段 TOOL_CALL END 正常记录
+    state = applyAgUiEvent(state, ev('TOOL_CALL_END', { toolCallId: 's1', toolCallName: 'sql_generate' }));
+    state = applyAgUiEvent(state, ev('TOOL_CALL_END', { toolCallId: 'th1', toolCallName: 'thinking' }));
+    expect(state.completedStages).not.toContain('thinking');
+    expect(state.completedStages).toContain('sql_generate');
+  });
+
+  test('item 37: ARGS before thinking TOOL_CALL_START are not accumulated', () => {
+    let state = initialAgUiState();
+    state = applyAgUiEvent(
+      state,
+      ev('TOOL_CALL_ARGS', { toolCallId: 'x', delta: '孤儿增量' })
+    );
+    expect(state.thinkingText).toBe('');
+  });
 });
